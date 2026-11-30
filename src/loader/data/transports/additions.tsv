@@ -1,0 +1,6 @@
+# Origin	Destination	menuOption menuTarget objectID	Skills	Items	Quests	Varbits	VarPlayers	Duration	Display info
+# Crash Site Cavern (Monkey Madness II): the Gnome Stronghold fence, the cavern entrance and the rope back out
+2435 3519 0	1987 5568 0	Pass-through Opening 28807			Monkey Madness II			4	
+1987 5568 0	2435 3519 0	Pass-through Opening 28807			Monkey Madness II			4	
+2026 5611 0	2128 5647 0	Enter Cavern entrance 28686			Monkey Madness II			4	
+2128 5647 0	2026 5611 0	Climb-up Rope 28687			Monkey Madness II			4	

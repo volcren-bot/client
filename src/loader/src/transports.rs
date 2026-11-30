@@ -70,6 +70,8 @@ fn correct(file: &File, rows: &mut [Transport]) {
     }
 }
 
+const TRANSPORTS_ADDITIONS: &str = include_str!("../data/transports/additions.tsv");
+
 macro_rules! transports_file {
     ($name:literal) => {
         transports_file!($name, None, None)
@@ -236,7 +238,13 @@ enum Parsed {
 fn validate(file: &File, text: &str) -> Result<Parsed, String> {
     match file.kind {
         Kind::Transports => {
-            let (mut rows, skipped) = transports::parse_file(file.name, text)?;
+            let (mut rows, mut skipped) = transports::parse_file(file.name, text)?;
+            if file.name == "transports" {
+                let (added, added_skipped) =
+                    transports::parse_file(file.name, TRANSPORTS_ADDITIONS)?;
+                rows.extend(added);
+                skipped.extend(added_skipped);
+            }
             for why in skipped {
                 eprintln!("transports: skipped {why}");
             }
@@ -543,6 +551,22 @@ mod tests {
             if file.kind == Kind::Transports {
                 let (_, skipped) = transports::parse_file(file.name, file.bundled).unwrap();
                 assert!(skipped.is_empty(), "{}: {skipped:?}", file.name);
+            }
+        }
+    }
+
+    #[test]
+    fn additions_join_every_copy_of_transports() {
+        let (added, skipped) = transports::parse_file("transports", TRANSPORTS_ADDITIONS).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(added.len(), 4);
+        let file = FILES.iter().find(|file| file.name == "transports").unwrap();
+        for text in [file.bundled.to_owned(), good(file)] {
+            let Ok(Parsed::Transports(rows, _)) = validate(file, &text) else {
+                panic!("parses");
+            };
+            for row in &added {
+                assert!(rows.contains(row), "{} kept as a trip", row.menu);
             }
         }
     }

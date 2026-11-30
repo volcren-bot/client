@@ -6,3 +6,6 @@ it is offline and has no cache. Bump them together with `COMMIT` in `src/transpo
 `teleportation_levers.tsv` follows that copy except for the wilderness lever, which the game
 now offers with a destination option instead of `Pull`: its single row is split into the two
 options, each pulled in game to confirm where it lands.
+
+`additions.tsv` is ours, not upstream's: rows upstream doesn't have, in its format, added to every
+copy of `transports.tsv` (bundled or downloaded).
