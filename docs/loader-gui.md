@@ -26,6 +26,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `notifications.rs` | Webhook notifications (`settings/network/webhooks/`): settings, filters, the Discord body and the sender thread |
 | `proxies.rs` | Saved proxies (`settings/network/proxies/`, sealed `proxies.bin`) and each client's chosen proxy |
 | `form.rs` | Form spec rendering |
+| `loot.rs` | `loot_table` fields: wiki drop tables, their cache, GE prices and default picks |
 | `queue.rs`, `app/queue_page.rs` | Queue model and pure rules (when an entry ends, what follows an exit, break carry-over); Queue page, start checks and the per-client runner |
 | `http.rs`, `whitelist.rs` | Script HTTP requests, whitelist |
 | `transports.rs` | Transport data versions |
@@ -135,6 +136,17 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Settings persisted: `helper`, `lib_dir`, `antiban`, `include_system_info`, `log_lines`, `log_timestamps`. `helper` is replaced by the detected file on start (see Update flow).
 - Cursor preference is passed to `injector load`; the injector leaves it in an `AGENT_CURSOR_<pid>` mapping the agent reads.
 - The agent exists only inside `injector.exe`, so every load runs `injector.exe load`, on Windows too, and the outdated check compares clients against `injector.exe agent-version` (cached per file size and mtime on Windows). Under Wine the long-lived `serve` processes are restarted when `injector.exe` changes on disk; otherwise a rebuilt injector would keep loading the old agent from the process still running.
+
+## Loot tables
+
+- A `loot_table` field ([host.md](../sdk/luau/docs/host.md)) becomes a Take/Leave grid when its form is first drawn. The form keeps the manifest's spec and holds the grid beside it, since Restart compares the two specs to decide whether a configuring run is needed.
+- Rows are keyed by item name, not item id: the wiki lists drops by name, and one item can have many ids (noted forms, variants). Ids are only used to look prices up.
+- Data comes from the wiki's `api.php?action=bucket`, through the loader's own HTTP agent and user agent: `infobox_monster` maps the NPC ids to pages (`bucket.Or` of every id in one query) and `dropsline` gives each page's lines (`page_name`, `item_name`, `drop_json`). A query returns 500 rows unless it asks for more, at most 5000 per query (a bigger `limit` is cut to 5000 without an error), so `loot.rs` pages with `.limit(5000).offset(n)` until a page comes back short. An id with no page, or a page with no lines, fails the table.
+- A page's sections (location variants) are all merged in, so any id on the page gets every section's drops; the wiki already copies shared drop tables into each page's lines, and monsters with a drop table of their own have a page of their own. Lines merge into one row per item across sections and pages; a row's quantity is the line with the biggest stack (ties go to the likelier one). Noted drops have the plain item name, with "(noted)" only in the quantity text, so they share the item's row. About 1% of lines have no quantity and count as 1.
+- `Drop Value` in `drop_json` is the item's high-alchemy value, per item, not a GE price or the stack's worth.
+- Defaults: Take when the item isn't in the price API's item list (untradeable), when its price times the line's average quantity reaches the field's `default`, or when the row came only from the manifest's `items` (no quantity to price); otherwise Leave. The price is the GE price (average of the latest high and low), else the wiki's high-alchemy value for an item with no recent trades. When the price API can't be reached, tradeability is unknown and every row is valued at high alchemy. Rows show only the item name. Picks are saved on Start like any grid, so later price changes only reach rows added since.
+- Cache: `<data>/loot/1-<lowest id>-<first 16 hex of SHA-256 of the sorted ids joined with ",">.json`, holding the ids, the UTC date fetched and the merged rows. A file whose ids differ is ignored. Nothing refreshes by itself: the form fetches only when the file is missing or the user presses Update, and an update is written through a temporary file only after every query succeeded, so a failed one keeps the old table. `items` rows are never cached. Prices are fetched once a day per process and kept in memory.
+- Runs that take defaults without a form (`loader mcp`'s `run_luau`) read the cache or fetch, and send `{}` for a table that fails, saying so in the tool's answer. The window's default paths only serve manifests without settings, so they never meet a loot table.
 
 ## HTTP whitelist
 

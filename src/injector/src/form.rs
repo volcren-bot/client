@@ -362,7 +362,7 @@ pub fn take_resume() -> Option<BreakPlan> {
         .take()
 }
 
-pub const KINDS: [&str; 11] = [
+pub const KINDS: [&str; 12] = [
     "label",
     "check",
     "number",
@@ -370,6 +370,7 @@ pub const KINDS: [&str; 11] = [
     "choice",
     "list",
     "grid",
+    "loot_table",
     "tasks",
     "equipment",
     "inventory",
@@ -789,6 +790,95 @@ impl Grid {
                 .map(|(item, &c)| (item.id.clone(), json!(self.columns[c].id)))
                 .collect(),
         )
+    }
+}
+
+pub const MAX_LOOT_NPCS: usize = 20;
+
+pub fn loot_row_id(name: &str) -> String {
+    let mut id = String::with_capacity(name.len());
+    let mut gap = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c.to_ascii_lowercase());
+            gap = false;
+        } else if !gap {
+            id.push('_');
+            gap = true;
+        }
+    }
+    id
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LootTable {
+    pub npcs: Vec<u32>,
+    pub items: Vec<String>,
+    pub default: u64,
+}
+
+impl LootTable {
+    pub fn parse(field: &Value) -> Result<Self, String> {
+        let npc_id = |id: &Value| {
+            id.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n <= i32::MAX as u32)
+                .ok_or_else(|| format!("`npc` {id} is not an NPC id"))
+        };
+        let npcs = match field.get("npc") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(ids)) if (1..=MAX_LOOT_NPCS).contains(&ids.len()) => {
+                ids.iter().map(npc_id).collect::<Result<Vec<_>, _>>()?
+            }
+            Some(Value::Array(_)) => {
+                return Err(format!(
+                    "`npc` is one NPC id or a list of 1 to {MAX_LOOT_NPCS}"
+                ));
+            }
+            Some(id) => vec![npc_id(id)?],
+        };
+        if let Some((i, id)) = npcs
+            .iter()
+            .enumerate()
+            .find(|(i, id)| npcs[..*i].contains(id))
+            .map(|(i, id)| (i, *id))
+        {
+            return Err(format!("`npc` lists {id} twice (entry {})", i + 1));
+        }
+        let items = match field.get("items") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(names)) => names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| match name.as_str().map(str::trim) {
+                    Some(name) if !name.is_empty() => Ok(name.to_owned()),
+                    _ => Err(format!("`items` entry {} is not an item name", i + 1)),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => return Err("`items` is a list of item names".into()),
+        };
+        for (i, name) in items.iter().enumerate() {
+            let id = loot_row_id(name);
+            if let Some(other) = items[..i].iter().find(|o| loot_row_id(o) == id) {
+                return Err(format!(
+                    "`items` names \"{other}\" and \"{name}\", the same row"
+                ));
+            }
+        }
+        if npcs.is_empty() && items.is_empty() {
+            return Err("a loot table needs `npc`, `items` or both".into());
+        }
+        let default = match field.get("default") {
+            Some(value) => value.as_u64().ok_or_else(|| {
+                format!("`default` {value} is not a GE value in coins, 0 or more")
+            })?,
+            None => return Err("a loot table needs a `default` GE value in coins".into()),
+        };
+        Ok(Self {
+            npcs,
+            items,
+            default,
+        })
     }
 }
 
@@ -1269,6 +1359,9 @@ pub fn validate(spec: &Value) -> Result<(), String> {
         if kind == "tasks" {
             Tasks::parse(field).map_err(|e| format!("field \"{id}\": {e}"))?;
         }
+        if kind == "loot_table" {
+            LootTable::parse(field).map_err(|e| format!("field \"{id}\": {e}"))?;
+        }
         if field.get("required").is_some() && !matches!(kind, "equipment" | "inventory") {
             return Err(format!(
                 "field \"{id}\": only equipment and inventory fields take `required`"
@@ -1313,6 +1406,7 @@ pub fn default_value(field: &Value) -> Option<Value> {
         "tasks" => Tasks::parse(field)
             .ok()
             .map(|tasks| tasks.value(&tasks.defaults)),
+        "loot_table" => Some(json!({})),
         "list" => Some(Value::Object(
             items(field)
                 .into_iter()
@@ -1697,6 +1791,57 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn checks_loot_tables_and_names_the_bad_entry() {
+        let spec = |field: Value| {
+            let mut full = json!({ "id": "loot", "kind": "loot_table", "default": 100_000 });
+            full.as_object_mut()
+                .unwrap()
+                .extend(field.as_object().unwrap().clone());
+            json!({ "fields": [full] })
+        };
+        for good in [
+            json!({ "npc": 101 }),
+            json!({ "npc": [101, 102, 201] }),
+            json!({ "npc": 101, "items": ["Item S"] }),
+            json!({ "items": ["Item A", "Item K"], "default": 0 }),
+        ] {
+            assert_eq!(validate(&spec(good.clone())), Ok(()), "{good}");
+        }
+        let parsed = LootTable::parse(&fields(&spec(json!({ "npc": [8, 11] })))[0]).unwrap();
+        assert_eq!((parsed.npcs, parsed.default), (vec![8, 11], 100_000));
+        let error = |field: Value| validate(&spec(field)).unwrap_err();
+        assert!(error(json!({})).contains("needs `npc`, `items` or both"));
+        assert!(error(json!({ "npc": (1..=21).collect::<Vec<u32>>() })).contains("1 to 20"));
+        assert!(error(json!({ "npc": [8, 11, 8] })).contains("lists 8 twice"));
+        assert!(error(json!({ "npc": [8, -3] })).contains("`npc` -3"));
+        assert!(error(json!({ "npc": "8" })).contains("`npc` \"8\""));
+        assert!(error(json!({ "items": ["Item A", " "] })).contains("entry 2"));
+        assert!(
+            error(json!({ "items": ["Item 2h sword", "item 2h-sword"] }))
+                .contains("\"item 2h-sword\"")
+        );
+        assert!(error(json!({ "npc": 1, "default": -1 })).contains("`default` -1"));
+        let mut missing = spec(json!({ "npc": 1 }));
+        missing["fields"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("default");
+        assert!(
+            validate(&missing)
+                .unwrap_err()
+                .contains("needs a `default`")
+        );
+        assert_eq!(defaults(&spec(json!({ "npc": 1 }))), json!({ "loot": {} }));
+    }
+
+    #[test]
+    fn loot_row_ids_follow_the_scripts_rule() {
+        assert_eq!(loot_row_id("Item 2h sword"), "item_2h_sword");
+        assert_eq!(loot_row_id("Someone's key"), "someone_s_key");
+        assert_eq!(loot_row_id("Item (u)"), "item_u_");
     }
 
     fn task_list(extra: Value) -> Value {

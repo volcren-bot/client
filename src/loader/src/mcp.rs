@@ -669,7 +669,7 @@ fn run_luau(context: &Context, args: &Value) -> Result<String, String> {
         }
         _ => return Err("Give either source or path.".into()),
     };
-    let launch = launch(args, text(args, "path")?.map(Path::new))?;
+    let (launch, notes) = launch(args, text(args, "path")?.map(Path::new))?;
     let title = match text(args, "path")? {
         Some(_) => path.file_name().map_or_else(
             || "agent file".to_owned(),
@@ -677,9 +677,14 @@ fn run_luau(context: &Context, args: &Value) -> Result<String, String> {
         ),
         None => "agent snippet".to_owned(),
     };
-    start(
+    let output = start(
         context, pid, waiting, &saved, &source, &path, &title, &launch, history,
-    )
+    )?;
+    Ok(notes
+        .into_iter()
+        .chain([output])
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -735,22 +740,45 @@ fn start(
         .text())
 }
 
-fn launch(args: &Value, path: Option<&Path>) -> Result<crate::script::Launch, String> {
+fn launch(
+    args: &Value,
+    path: Option<&Path>,
+) -> Result<(crate::script::Launch, Vec<String>), String> {
     let manifest = match path {
         Some(path) => injector::manifest::Manifest::beside(path)?.unwrap_or_default(),
         None => injector::manifest::Manifest::default(),
     };
-    let mut values = manifest.defaults();
-    match args.get("settings") {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(given)) => {
-            if let Value::Object(values) = &mut values {
-                values.extend(given.clone());
-            }
-        }
+    let given = match args.get("settings") {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(given)) => given.clone(),
         Some(_) => return Err("settings must be an object.".into()),
+    };
+    let mut values = manifest.defaults();
+    let mut notes = Vec::new();
+    let fields = manifest
+        .settings
+        .as_ref()
+        .map_or(&[][..], injector::form::fields);
+    for field in fields {
+        let Some(id) = injector::form::id(field)
+            .filter(|id| !given.contains_key(*id) && injector::form::kind(field) == "loot_table")
+        else {
+            continue;
+        };
+        let Ok(spec) = injector::form::LootTable::parse(field) else {
+            continue;
+        };
+        match crate::loot::picks(&spec) {
+            Ok(picks) => values[id] = picks,
+            Err(error) => notes.push(format!(
+                "Loot table \"{id}\" couldn't load, so it was sent empty: {error}"
+            )),
+        }
     }
-    Ok(crate::script::Launch::with(values))
+    if let Value::Object(values) = &mut values {
+        values.extend(given);
+    }
+    Ok((crate::script::Launch::with(values), notes))
 }
 
 fn run(context: &Context, args: &Value) -> Result<Arc<runs::Run>, String> {

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
@@ -12,6 +13,7 @@ use injector::form::{self as spec_form};
 use serde_json::{Map, Value, json};
 
 use crate::layouts::{self, Kind, Known, Rules, ScriptLayouts};
+use crate::loot;
 use crate::ui::fields::{self, NumberField, Range, TextField};
 use crate::ui::{theme, widgets};
 
@@ -57,6 +59,7 @@ pub enum FieldValue {
     Text(String),
     List(Vec<(String, String, bool)>),
     Grid(GridValue),
+    Loot(Box<LootValue>),
     Tasks(TasksValue),
     Layout(Option<String>),
 }
@@ -70,6 +73,110 @@ pub struct GridValue {
     grid: spec_form::Grid,
     picked: Vec<usize>,
     query: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fetching {
+    Waiting,
+    Loading,
+    Updating,
+    Done,
+}
+
+type Loaded = (Result<loot::Table, String>, Option<Arc<loot::Prices>>);
+
+pub struct LootValue {
+    spec: spec_form::LootTable,
+    saved: Option<Value>,
+    table: Option<loot::Table>,
+    prices: Option<Arc<loot::Prices>>,
+    grid: Option<GridValue>,
+    fetching: Fetching,
+    error: Option<String>,
+}
+
+impl LootValue {
+    fn new(spec: spec_form::LootTable, saved: Option<&Value>) -> Self {
+        let mut value = Self {
+            fetching: if spec.npcs.is_empty() {
+                Fetching::Done
+            } else {
+                Fetching::Waiting
+            },
+            spec,
+            saved: saved.cloned(),
+            table: None,
+            prices: None,
+            grid: None,
+            error: None,
+        };
+        if value.fetching == Fetching::Done {
+            value.expand();
+        }
+        value
+    }
+
+    fn updatable(&self) -> bool {
+        !self.spec.npcs.is_empty()
+    }
+
+    fn value(&self) -> Value {
+        match &self.grid {
+            Some(grid) => grid.grid.value(&grid.picked),
+            None => self.saved.clone().unwrap_or_else(|| json!({})),
+        }
+    }
+
+    fn expand(&mut self) {
+        let rows = loot::with_items(
+            self.table.as_ref().map_or(&[][..], |t| &t.rows),
+            &self.spec.items,
+        );
+        let prices = self.prices.as_deref();
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "id": row.id,
+                    "label": row.name,
+                    "default": loot::pick(row, prices, self.spec.default),
+                })
+            })
+            .collect();
+        let field = json!({
+            "columns": [
+                { "id": loot::TAKE, "label": "Take", "color": "#9ece6a" },
+                { "id": loot::LEAVE, "label": "Leave", "color": "#f7768e" }
+            ],
+            "items": items,
+            "search": "Search items",
+        });
+        let saved = Some(self.value());
+        match spec_form::Grid::parse(&field) {
+            Ok(grid) => {
+                let query = self.grid.take().map(|g| g.query).unwrap_or_default();
+                self.grid = Some(GridValue {
+                    picked: grid.picked(saved.as_ref()),
+                    grid,
+                    query,
+                });
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn arrived(&mut self, (table, prices): Loaded) {
+        self.fetching = Fetching::Done;
+        match table {
+            Ok(table) => {
+                self.table = Some(table);
+                self.prices = prices;
+                self.error = None;
+                self.expand();
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
 }
 
 fn layout_kind(field: &Value) -> Option<Kind> {
@@ -116,6 +223,7 @@ fn collect_one(value: &FieldValue) -> Value {
                 .collect(),
         ),
         FieldValue::Grid(value) => value.grid.value(&value.picked),
+        FieldValue::Loot(value) => value.value(),
         FieldValue::Tasks(value) => value.tasks.value(&value.picked),
         FieldValue::Layout(name) => json!(name),
     }
@@ -148,6 +256,10 @@ fn value_of(field: &Value, saved: Option<&Value>) -> Option<FieldValue> {
             grid,
             query: String::new(),
         }));
+    }
+    if spec_form::kind(field) == "loot_table" {
+        let spec = spec_form::LootTable::parse(field).ok()?;
+        return Some(FieldValue::Loot(Box::new(LootValue::new(spec, saved))));
     }
     if spec_form::kind(field) == "tasks" {
         let tasks = spec_form::Tasks::parse(field).ok()?;
@@ -322,6 +434,23 @@ impl Form {
             .child(column(show_fields(others, values, &mut place, window, cx)))
             .child(column(show_fields(checks, values, &mut place, window, cx)))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+impl Form {
+    pub fn loot_shown(
+        &mut self,
+        id: &str,
+        table: Option<Result<loot::Table, String>>,
+        prices: Option<loot::Prices>,
+    ) {
+        if let Some(FieldValue::Loot(value)) = self.values.get_mut(id) {
+            match table {
+                Some(table) => value.arrived((table, prices.map(Arc::new))),
+                None => value.fetching = Fetching::Loading,
+            }
+        }
     }
 }
 
@@ -522,7 +651,10 @@ fn field_ui(
                 .into_any_element()
         }
         ("grid", Some(FieldValue::Grid(value))) => {
-            grid_ui(&id, label, value, usable, change, place, window, cx)
+            grid_ui(&id, label, value, None, usable, change, place, window, cx)
+        }
+        ("loot_table", Some(FieldValue::Loot(value))) => {
+            loot_ui(&id, label, value, usable, change, place, window, cx)
         }
         ("tasks", Some(FieldValue::Tasks(value))) => {
             tasks_ui(&id, label, value, usable, change, place, window, cx)
@@ -714,6 +846,7 @@ fn grid_ui(
     id: &str,
     label: &str,
     value: &GridValue,
+    footer: Option<AnyElement>,
     usable: bool,
     change: Change,
     place: &mut Place,
@@ -923,9 +1056,156 @@ fn grid_ui(
                 .gap_x(px(12.0))
                 .text_size(theme::SMALL)
                 .child(summary)
-                .when_some(grid.note.clone(), |this, note| this.child(small(note))),
+                .when_some(grid.note.clone(), |this, note| this.child(small(note)))
+                .children(footer),
         )
         .into_any_element()
+}
+
+fn fetch_loot(npcs: Vec<u32>, update: bool, change: Change, cx: &mut App) {
+    let (send, receive) = async_channel::bounded::<Loaded>(1);
+    std::thread::spawn(move || {
+        let table = if update {
+            loot::update(&npcs)
+        } else {
+            loot::table(&npcs)
+        };
+        let prices = table.as_ref().ok().and_then(|_| loot::prices().ok());
+        send.send_blocking((table, prices)).ok();
+    });
+    cx.spawn(async move |cx| {
+        let Ok(loaded) = receive.recv().await else {
+            return;
+        };
+        let mut loaded = Some(loaded);
+        cx.update(|cx| {
+            change(cx, &mut |value| {
+                if let FieldValue::Loot(value) = value
+                    && let Some(loaded) = loaded.take()
+                {
+                    value.arrived(loaded);
+                }
+            })
+        });
+    })
+    .detach();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn loot_ui(
+    id: &str,
+    label: &str,
+    value: &mut LootValue,
+    usable: bool,
+    change: Change,
+    place: &mut Place,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if value.fetching == Fetching::Waiting {
+        value.fetching = Fetching::Loading;
+        fetch_loot(value.spec.npcs.clone(), false, change.clone(), cx);
+    }
+    let retry = {
+        let (change, npcs, update) = (
+            change.clone(),
+            value.spec.npcs.clone(),
+            value.grid.is_some(),
+        );
+        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+            let started = std::cell::Cell::new(false);
+            change(cx, &mut |value| {
+                if let FieldValue::Loot(value) = value
+                    && value.fetching == Fetching::Done
+                {
+                    value.fetching = if update {
+                        Fetching::Updating
+                    } else {
+                        Fetching::Loading
+                    };
+                    started.set(true);
+                }
+            });
+            if started.get() {
+                fetch_loot(npcs.clone(), update, change.clone(), cx);
+            }
+        }
+    };
+    let failure = value.error.clone().map(|error| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme::ITEM_GAP)
+            .child(widgets::error(error))
+            .child(widgets::button(
+                format!("form-loot-retry-{id}"),
+                "Retry",
+                value.fetching == Fetching::Done,
+                retry.clone(),
+            ))
+    });
+    let Some(grid) = &value.grid else {
+        let waiting = div()
+            .flex()
+            .items_center()
+            .gap(theme::ITEM_GAP)
+            .child(gpui_kit::component::spinner::Spinner::new())
+            .child(widgets::weak("Loading drops from the wiki\u{2026}"));
+        return div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(6.0))
+            .p(px(6.0))
+            .border_1()
+            .border_color(theme::BORDER)
+            .rounded(px(2.0))
+            .child(widgets::strong(label.to_owned()))
+            .map(|this| match failure {
+                Some(failure) if value.fetching == Fetching::Done => this.child(failure),
+                _ => this.child(waiting),
+            })
+            .into_any_element();
+    };
+    let footer = value.updatable().then(|| {
+        let fetched = value
+            .table
+            .as_ref()
+            .map(|t| format!("fetched {}", t.fetched))
+            .unwrap_or_default();
+        let small = |text: String| {
+            div()
+                .text_size(theme::SMALL)
+                .text_color(theme::COMMENT)
+                .child(text)
+        };
+        let update = small("Update from wiki".to_owned())
+            .id(format!("form-loot-update-{id}"))
+            .when(usable && value.fetching == Fetching::Done, |this| {
+                let retry = retry.clone();
+                this.cursor_pointer()
+                    .hover(|style| style.text_color(theme::FG))
+                    .on_click(retry)
+            });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .gap_x(px(4.0))
+            .map(|this| {
+                if value.fetching == Fetching::Updating {
+                    this.child(small("Updating from the wiki\u{2026}".to_owned()))
+                } else {
+                    this.child(update)
+                }
+            })
+            .child(small("\u{b7}".to_owned()))
+            .child(small(fetched))
+            .children(failure)
+            .into_any_element()
+    });
+    grid_ui(id, label, grid, footer, usable, change, place, window, cx)
 }
 
 type EditTasks = Rc<dyn Fn(&mut App, &dyn Fn(&spec_form::Tasks, &mut Vec<spec_form::Task>))>;
@@ -1218,6 +1498,135 @@ fn tasks_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(name: &str, qty: u64, wiki_value: u64) -> loot::Row {
+        loot::Row {
+            id: spec_form::loot_row_id(name),
+            name: name.into(),
+            rarity: "1/128".into(),
+            qty_low: qty,
+            qty_high: qty,
+            wiki_value,
+            monsters: vec!["Monster A".into()],
+        }
+    }
+
+    fn table(rows: Vec<loot::Row>) -> loot::Table {
+        loot::Table {
+            npcs: vec![101],
+            fetched: "2026-12-05".into(),
+            rows,
+        }
+    }
+
+    fn loot_spec(field: Value) -> Value {
+        let mut full = json!({ "id": "loot", "kind": "loot_table", "default": 100_000 });
+        full.as_object_mut()
+            .unwrap()
+            .extend(field.as_object().unwrap().clone());
+        json!({ "fields": [full] })
+    }
+
+    fn loot(form: &mut Form) -> &mut LootValue {
+        match form.values.get_mut("loot") {
+            Some(FieldValue::Loot(value)) => value,
+            _ => unreachable!(),
+        }
+    }
+
+    fn picks(form: &Form) -> Value {
+        Value::Object(form.remembered())["loot"].clone()
+    }
+
+    #[test]
+    fn a_custom_only_table_is_ready_without_the_wiki() {
+        let mut form = Form::new(loot_spec(json!({ "items": ["Item A", "Item K"] })), None);
+        let value = loot(&mut form);
+        assert_eq!(value.fetching, Fetching::Done);
+        assert!(!value.updatable() && value.table.is_none());
+        assert_eq!(picks(&form), json!({ "item_a": "take", "item_k": "take" }));
+    }
+
+    #[test]
+    fn a_loading_table_keeps_what_was_saved() {
+        let mut form = Form::new(loot_spec(json!({ "npc": 101 })), None);
+        assert_eq!(loot(&mut form).fetching, Fetching::Waiting);
+        assert_eq!(picks(&form), json!({}));
+        let saved = json!({ "loot": { "item_a": "leave" } });
+        let form = Form::new(loot_spec(json!({ "npc": 101 })), saved.as_object());
+        assert_eq!(picks(&form), json!({ "item_a": "leave" }));
+    }
+
+    #[test]
+    fn saved_picks_hold_through_price_changes_and_updates() {
+        let spec = loot_spec(json!({ "npc": 101, "items": ["item a", "Item S"] }));
+        let mut form = Form::new(spec.clone(), None);
+        let cheap = loot::Prices::of(&[("Item R", Some(100)), ("Item O", Some(100))]);
+        loot(&mut form).arrived((
+            Ok(table(vec![
+                row("Item A", 500, 1),
+                row("Item R", 50, 180),
+                row("Item O", 1, 1),
+            ])),
+            Some(Arc::new(cheap)),
+        ));
+        assert_eq!(
+            picks(&form),
+            json!({ "item_a": "take", "item_r": "leave", "item_o": "leave", "item_s": "take" })
+        );
+        let grid = &loot(&mut form).grid.as_ref().unwrap().grid;
+        assert_eq!(grid.items.iter().filter(|i| i.id == "item_a").count(), 1);
+        assert_eq!(grid.items[0].label, "item a");
+
+        let saved = form.remembered();
+        let mut form = Form::new(spec, Some(&saved));
+        let dear = loot::Prices::of(&[
+            ("Item R", Some(3_000)),
+            ("Item O", Some(100)),
+            ("Item W", Some(10)),
+        ]);
+        loot(&mut form).arrived((
+            Ok(table(vec![
+                row("Item A", 500, 1),
+                row("Item R", 50, 180),
+                row("Item O", 1, 1),
+            ])),
+            Some(Arc::new(dear.clone())),
+        ));
+        assert_eq!(picks(&form)["item_r"], "leave");
+
+        let value = loot(&mut form);
+        let at = value
+            .grid
+            .as_ref()
+            .unwrap()
+            .grid
+            .items
+            .iter()
+            .position(|i| i.id == "item_o")
+            .unwrap();
+        value.grid.as_mut().unwrap().picked[at] = 0;
+        value.fetching = Fetching::Updating;
+        value.arrived((
+            Ok(table(vec![row("Item O", 1, 1), row("Item W", 50, 3_000)])),
+            Some(Arc::new(dear)),
+        ));
+        assert_eq!(
+            picks(&form),
+            json!({ "item_o": "take", "item_w": "leave", "item_a": "take", "item_s": "take" })
+        );
+    }
+
+    #[test]
+    fn a_failed_update_keeps_the_table() {
+        let mut form = Form::new(loot_spec(json!({ "npc": 101 })), None);
+        let value = loot(&mut form);
+        value.arrived((Ok(table(vec![row("Item O", 1, 1)])), None));
+        value.arrived((Err("couldn't reach the wiki".into()), None));
+        assert_eq!(value.error.as_deref(), Some("couldn't reach the wiki"));
+        assert_eq!(value.table.as_ref().unwrap().rows.len(), 1);
+        assert_eq!(picks(&form), json!({ "item_o": "leave" }));
+    }
 
     #[test]
     fn remembered_tasks_are_submitted_in_order() {

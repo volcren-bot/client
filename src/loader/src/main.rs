@@ -23,6 +23,7 @@ mod inventory;
 mod layouts;
 mod log_view;
 mod logo;
+mod loot;
 mod mcp;
 mod notifications;
 mod packet_defs;

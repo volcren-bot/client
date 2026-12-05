@@ -774,6 +774,23 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
             run.form = Some(crate::form::Form::new(fakes::grid_spec(), None));
         }),
+        ("run-loot", |app| {
+            let id = fakes::add_run(app, None, true);
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.form = Some(fakes::loot_form(Some(Ok(fakes::loot_table()))));
+        }),
+        ("run-loot-loading", |app| {
+            let id = fakes::add_run(app, None, true);
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.form = Some(fakes::loot_form(None));
+        }),
+        ("run-loot-failed", |app| {
+            let id = fakes::add_run(app, None, true);
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.form = Some(fakes::loot_form(Some(Err(
+                "couldn't reach the wiki: timed out".into(),
+            ))));
+        }),
         ("run-tasks", |app| {
             let id = fakes::add_run(app, None, true);
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
@@ -987,6 +1004,52 @@ mod fakes {
                   "items": [{ "id": "bones", "label": "Bones" }, { "id": "coins", "label": "Coins" }, { "id": "herbs", "label": "Herbs", "default": "drop" }] }
             ]
         })
+    }
+
+    pub(super) fn loot_table() -> crate::loot::Table {
+        let rows = [
+            ("Item A", 1, 1, 900_000),
+            ("Item B", 25, 100, 20),
+            ("Item C", 1, 1, 4_000),
+            ("Item D", 5, 7, 180),
+            ("Item E", 1, 1, 30_000),
+            ("Item F", 1, 1, 50),
+        ]
+        .into_iter()
+        .map(|(name, low, high, value)| crate::loot::Row {
+            id: injector::form::loot_row_id(name),
+            name: name.into(),
+            rarity: "1/128".into(),
+            qty_low: low,
+            qty_high: high,
+            wiki_value: value,
+            monsters: vec!["Monster A".into()],
+        })
+        .collect();
+        crate::loot::Table {
+            npcs: vec![101],
+            fetched: "2026-12-05".into(),
+            rows,
+        }
+    }
+
+    pub(super) fn loot_form(
+        table: Option<Result<crate::loot::Table, String>>,
+    ) -> crate::form::Form {
+        let spec = serde_json::json!({ "fields": [{
+            "kind": "loot_table", "id": "loot", "label": "Loot",
+            "npc": 101, "default": 100_000, "items": ["Item G"]
+        }] });
+        let mut form = crate::form::Form::new(spec, None);
+        let prices = crate::loot::Prices::of(&[
+            ("Item A", Some(1_500_000)),
+            ("Item B", Some(90)),
+            ("Item C", Some(8_500)),
+            ("Item D", Some(1_100)),
+            ("Item E", Some(140_000)),
+        ]);
+        form.loot_shown("loot", table, Some(prices));
+        form
     }
 
     pub(super) fn tasks_spec() -> serde_json::Value {
