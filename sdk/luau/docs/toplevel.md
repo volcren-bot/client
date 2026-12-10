@@ -26,7 +26,7 @@ Definition:
 ```luau
 function Toplevel.interfaces(): { Open }?
 ```
-Every open main screen window, ordered modal, floater, crm. `nil` when the layout is unknown or state is unavailable.
+Every open main screen window, ordered modal, floater, crm. A crm window with nothing shown is left out: the game can keep a promotional popup open with all its content hidden, and it neither covers the screen nor closes with Escape. `nil` when the layout is unknown or state is unavailable.
 
 Example:
 ```luau

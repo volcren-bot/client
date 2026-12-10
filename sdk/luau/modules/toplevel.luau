@@ -9,6 +9,7 @@ local Keyboard = require("@volcren/keyboard")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
+local Widgets = require("@volcren/widgets")
 local Box = Geometry.Box
 type Box = Geometry.Box
 type Point = Geometry.Point
@@ -37,6 +38,26 @@ Toplevel.LAYOUT = {
 
 local ORDER: { Slot } = { "modal", "floater", "crm" }
 
+local function shows_anything(group: number): boolean
+	local child = 0
+	local w = Host.widget(group, child)
+	while w ~= nil do
+		if not w.hidden then
+			if w.kind ~= Widgets.LAYER then
+				return true
+			end
+			for _, inner in Host.widget_children(group, child) or {} do
+				if not inner.hidden then
+					return true
+				end
+			end
+		end
+		child += 1
+		w = Host.widget(group, child)
+	end
+	return false
+end
+
 local function interfaces_of(root: number?): { Open }?
 	if root == nil then
 		return {}
@@ -52,7 +73,8 @@ local function interfaces_of(root: number?): { Open }?
 	local found: { Open } = {}
 	for _, slot: Slot in ORDER do
 		for _, s in open do
-			if s.parent_group == root and s.parent_child == slots[slot] then
+			local in_slot = s.parent_group == root and s.parent_child == slots[slot]
+			if in_slot and (slot ~= "crm" or shows_anything(s.group)) then
 				table.insert(found, { group = s.group, slot = slot })
 			end
 		end
