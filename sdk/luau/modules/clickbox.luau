@@ -652,6 +652,7 @@ function Clickbox.hover(clickbox: Aim, hovered: () -> boolean, what: string, til
 		local list = if box then stable_triangles(box) else nil
 		local index = if box and list and visible then pick_index(box, list, Mouse.position(), visible) else nil
 		if index == nil then
+			Log.log("Clickbox", if box then `no part of {what} can be aimed at` else `{what} isn't drawn`)
 			return false
 		end
 		local ok, why = Track.hover(function(): { Polygon }?
@@ -1019,10 +1020,15 @@ function Clickbox.approach(
 		local to, within = goal()
 		return to ~= nil and Walker.plain_walk(to, within)
 	end
+	local under = #candidates > 0
+		and math.floor(at.x) == me.x
+		and math.floor(at.y) == me.y
+		and not stands_on(candidates, me)
 	local close = stands_on(candidates, me) or Walker.distance(me, at) <= near
-	local pick_now = if #candidates > 0
-		then (close or aimable(clickbox, what)) and ready()
-		else close or (aimable(clickbox, what) and ready())
+	local pick_now = not under
+		and if #candidates > 0
+			then (close or aimable(clickbox, what)) and ready()
+			else close or (aimable(clickbox, what) and ready())
 	if not pick_now then
 		stand = stand_goal(candidates, me)
 		local last_try: number? = nil
