@@ -73,16 +73,19 @@ Sailing.WAIT_MS = 2400
 Sailing.POLL_MS = 120
 Sailing.ATTEMPTS = 3
 Sailing.TRIM_REACTION_MS = { 300, 1800 }
+Sailing.SHARK_TILES = 6
+Sailing.KRAKEN_TILES = 18
+export type Hostile = { hit: number, radius: number }
 Sailing.HOSTILE = {
-	["Hammerhead shark"] = 7,
-	["Tiger shark"] = 9,
-	["Pygmy kraken"] = 10,
-	["Spined kraken"] = 14,
-	["Great white shark"] = 15,
-	["Armoured kraken"] = 18,
-	["Veiled kraken"] = 19,
-	["Vampyre kraken"] = 22,
-} :: { [string]: number }
+	["Hammerhead shark"] = { hit = 7, radius = Sailing.SHARK_TILES },
+	["Tiger shark"] = { hit = 9, radius = Sailing.SHARK_TILES },
+	["Pygmy kraken"] = { hit = 10, radius = Sailing.KRAKEN_TILES },
+	["Spined kraken"] = { hit = 14, radius = Sailing.KRAKEN_TILES },
+	["Great white shark"] = { hit = 15, radius = Sailing.SHARK_TILES },
+	["Armoured kraken"] = { hit = 18, radius = Sailing.KRAKEN_TILES },
+	["Veiled kraken"] = { hit = 19, radius = Sailing.KRAKEN_TILES },
+	["Vampyre kraken"] = { hit = 22, radius = Sailing.KRAKEN_TILES },
+} :: { [string]: Hostile }
 Sailing.BOAT_VARBIT = 18554
 Sailing.KEEL_VARBIT = 19262
 Sailing.SLOT_STRIDE = 38
@@ -96,7 +99,6 @@ Sailing.HARMLESS_COLOR = Draw.GREEN
 Sailing.HAZARD_COLOR = Draw.color(255, 140, 0)
 Sailing.POOL_COLOR = Draw.YELLOW
 Sailing.LEARNED_COLOR = Draw.color(190, 90, 255)
-Sailing.DANGER_TILES = 18
 Sailing.ATTACK_TILES = 16
 Sailing.CLEAR_TILES = 20
 local function ids(from: number, to: number): { number }
@@ -566,8 +568,8 @@ function Sailing.armour(): number
 end
 
 function Sailing.harms(name: string, armour: number?): boolean
-	local hit = Sailing.HOSTILE[name]
-	return hit ~= nil and hit > (armour or Sailing.armour())
+	local hostile = Sailing.HOSTILE[name]
+	return hostile ~= nil and hostile.hit > (armour or Sailing.armour())
 end
 
 type Seen = { danger: Host.Danger, avoid: boolean, creature: boolean, color: Draw.Color, label: string }
@@ -746,9 +748,10 @@ local function sighted(): { Seen }
 	local sights: { Seen } = {}
 	local armour = Sailing.armour()
 	for _, npc in ipairs(Host.npcs() or {}) do
-		local hit = Sailing.HOSTILE[npc.name]
-		if hit then
-			local danger: Host.Danger = { x = npc.x, y = npc.y, radius = Sailing.DANGER_TILES }
+		local hostile = Sailing.HOSTILE[npc.name]
+		if hostile then
+			local hit = hostile.hit
+			local danger: Host.Danger = { x = npc.x, y = npc.y, radius = hostile.radius }
 			if hit > armour and pressing then
 				table.insert(sights, seen(danger, Sailing.HOSTILE_COLOR, `{npc.name}\npushing through`, false, true))
 			elseif hit > armour then
