@@ -95,7 +95,7 @@ Definition:
 ```luau
 function Toplevel.escape_clear(timeout_ms: number?): boolean
 ```
-Closes whatever is open with Escape (`timeout_ms` per try, 600 by default), using the same tries and switch as `close`. `true` at once when nothing is open; `false` if it stayed open or Escape is off.
+Closes whatever is open. It tries Escape first (`timeout_ms` per try, 600 by default) when the client's "Esc to close" setting is on and Escape is still enabled, using the same tries and switch as `close`. Otherwise, or if Escape fails, it clicks each open interface's close button, found as the first shown widget whose action is "Close" or "Exit". `true` at once when nothing is open; `false` if an interface has no such button or stayed open.
 
 Example:
 ```luau

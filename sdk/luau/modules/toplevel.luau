@@ -142,19 +142,66 @@ local function escape_close(closed: () -> boolean, timeout_ms: number, name: () 
 	return false
 end
 
+local CLOSE_ACTIONS = { Close = true, Exit = true }
+local MAX_STATIC_CHILDREN = 512
+
+local function is_close_button(w: Widget): boolean
+	return not w.hidden and w.action ~= nil and CLOSE_ACTIONS[w.action] == true and w.width > 0 and w.height > 0
+end
+
+local function close_button_of(group: number): Widget?
+	for child = 0, MAX_STATIC_CHILDREN - 1 do
+		local w = Host.widget(group, child)
+		if w == nil then
+			return nil
+		end
+		if is_close_button(w) then
+			return w
+		end
+		for _, k in ipairs(Host.widget_children(group, child) or {}) do
+			if is_close_button(k) then
+				return k
+			end
+		end
+	end
+	return nil
+end
+
+local function mouse_clear(timeout_ms: number?): boolean
+	for _ = 1, #ORDER do
+		local group = Toplevel.interface()
+		if group == nil then
+			return true
+		end
+		local function button(): Widget?
+			return close_button_of(group)
+		end
+		if not Toplevel.close(group, button, 0, timeout_ms) then
+			return false
+		end
+	end
+	return not Toplevel.has_interface()
+end
+
 function Toplevel.escape_clear(timeout_ms: number?): boolean
 	if not Toplevel.has_interface() then
 		return true
 	end
-	return escape_close(
-		function()
-			return not Toplevel.has_interface()
-		end,
-		timeout_ms or CLOSE_CLEAR_MS,
-		function()
-			return Toplevel.interface_name() or tostring(Toplevel.interface())
-		end
-	)
+	if
+		Host.varbit(ESC_TO_CLOSE_VARBIT) ~= 0
+		and escape_close(
+			function()
+				return not Toplevel.has_interface()
+			end,
+			timeout_ms or CLOSE_CLEAR_MS,
+			function()
+				return Toplevel.interface_name() or tostring(Toplevel.interface())
+			end
+		)
+	then
+		return true
+	end
+	return mouse_clear(timeout_ms)
 end
 
 function Toplevel.close(
