@@ -39,6 +39,17 @@ SailingSidepanel.SHOWN_VARBIT = 19151
 SailingSidepanel.SECTION_VARBIT = 19152
 SailingSidepanel.HP_VARBIT = 19181
 SailingSidepanel.HP_MAX_VARBIT = 19177
+SailingSidepanel.REPAIR_HP_VARBIT = 19210
+SailingSidepanel.VIEWPORT = 24
+SailingSidepanel.ROWS = 27
+SailingSidepanel.CREW_BUTTONS = 20
+SailingSidepanel.CREW_ROWS = 21
+SailingSidepanel.BACK = 29
+SailingSidepanel.REPAIRS_ROW = "Repairs:"
+SailingSidepanel.ASSIGN_OPTION = "Assign"
+SailingSidepanel.UNASSIGN_OPTION = "Unassign"
+SailingSidepanel.BACK_OPTION = "Back"
+SailingSidepanel.DECKHANDINESS = "D(%d+)"
 
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
@@ -79,6 +90,10 @@ function SailingSidepanel.hp(): (number?, number?)
 		return nil, nil
 	end
 	return (Host.varbit(SailingSidepanel.HP_VARBIT)), (Host.varbit(SailingSidepanel.HP_MAX_VARBIT))
+end
+
+function SailingSidepanel.repair_hp(): number
+	return Host.varbit(SailingSidepanel.REPAIR_HP_VARBIT) or 0
 end
 
 function SailingSidepanel.boat_name(): string?
@@ -165,6 +180,118 @@ function SailingSidepanel.open_section(section: Section): boolean
 	end
 	Log.log("SailingSidepanel", `the {section} section didn't open`)
 	return false
+end
+
+local function shown_children(child: number): { Widget }
+	local shown: { Widget } = {}
+	for _, w in ipairs(Host.widget_children(SailingSidepanel.GROUP, child) or {}) do
+		if not w.hidden then
+			table.insert(shown, w)
+		end
+	end
+	return shown
+end
+
+local function beside(button: Widget, text: Widget): boolean
+	local middle = text.y + text.height / 2
+	return middle >= button.y and middle < button.y + button.height
+end
+
+local function repairs_button(): Widget?
+	local row: Widget? = nil
+	for _, w in ipairs(shown_children(SailingSidepanel.ROWS)) do
+		if w.text and string.sub(w.text, 1, #SailingSidepanel.REPAIRS_ROW) == SailingSidepanel.REPAIRS_ROW then
+			row = w
+		end
+	end
+	local viewport = widget(SailingSidepanel.GROUP, SailingSidepanel.VIEWPORT)
+	if row == nil or viewport == nil then
+		return nil
+	end
+	for _, w in ipairs(shown_children(SailingSidepanel.CONTROLS)) do
+		if
+			w.action == SailingSidepanel.ASSIGN_OPTION
+			and beside(w, row)
+			and w.y >= viewport.y
+			and w.y + w.height <= viewport.y + viewport.height
+		then
+			return w
+		end
+	end
+	return nil
+end
+
+local function picker_shown(): boolean
+	for _, w in ipairs(shown_children(SailingSidepanel.CREW_BUTTONS)) do
+		if w.action == SailingSidepanel.ASSIGN_OPTION or w.action == SailingSidepanel.UNASSIGN_OPTION then
+			return true
+		end
+	end
+	return false
+end
+
+local function handiest_crewmate(): Widget?
+	local best: Widget? = nil
+	local best_level = -1
+	local rows = shown_children(SailingSidepanel.CREW_ROWS)
+	for _, button in ipairs(shown_children(SailingSidepanel.CREW_BUTTONS)) do
+		if button.action == SailingSidepanel.ASSIGN_OPTION then
+			for _, row in ipairs(rows) do
+				local level = row.text and tonumber((string.match(row.text, SailingSidepanel.DECKHANDINESS)))
+				if level and beside(button, row) and level > best_level then
+					best, best_level = button, level
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function leave_picker()
+	for _, w in ipairs(shown_children(SailingSidepanel.BACK)) do
+		if w.action == SailingSidepanel.BACK_OPTION then
+			Interact.with(w, SailingSidepanel.BACK_OPTION, owns(SailingSidepanel.GROUP, SailingSidepanel.BACK), false)
+			return
+		end
+	end
+end
+
+function SailingSidepanel.repair(): boolean
+	if SailingSidepanel.repair_hp() <= 0 then
+		return false
+	end
+	if not SailingSidepanel.open_section("facilities") then
+		return false
+	end
+	local button = repairs_button()
+	if button == nil then
+		Log.log("SailingSidepanel", "the hull repairs button isn't shown")
+		return false
+	end
+	if
+		not Interact.with(
+			button,
+			SailingSidepanel.ASSIGN_OPTION,
+			owns(SailingSidepanel.GROUP, SailingSidepanel.CONTROLS),
+			false
+		) or not wait(picker_shown)
+	then
+		return false
+	end
+	local crewmate = handiest_crewmate()
+	if crewmate == nil then
+		Log.log("SailingSidepanel", "no crewmate is free to make repairs")
+		leave_picker()
+		return false
+	end
+	return Interact.with(
+		crewmate,
+		SailingSidepanel.ASSIGN_OPTION,
+		owns(SailingSidepanel.GROUP, SailingSidepanel.CREW_BUTTONS),
+		false
+	) and wait(function(): boolean
+		return not picker_shown()
+	end)
 end
 
 return SailingSidepanel

@@ -8,7 +8,9 @@ local SailingSidepanel = require("@volcren/sailing_sidepanel")
 
 The combat tab shows either the sailing panel or the combat options (group 593), and each has a "View" button in its top left corner that switches to the other: "Combat Options" on the panel, "Sailing Options" on the combat options. The tab's button is named after the view it shows. Varbit 19151 (`sailing_sidepanel_visible`) says whether the panel is the one shown, and varbit 19153 (`sailing_sidepanel_visible_from_combat_tab`) whether the panel can be shown at all; it stays 1 off a boat, where the panel says "Not on boat" with empty stats. The game shows the panel by itself on boarding and the combat options on disembarking. [Combat](combat.md)'s `open` switches back to the combat options, so combat code works aboard.
 
-The open section is varbit 19152 (`sailing_sidepanel_tabs`): 0 Facilities, 1 Stats, 2 Crewmates. It's kept while the combat options show, and across boarding. The hull health is varbits 19181 and 19177 (`sailing_sidepanel_boat_hp` and `_hp_max`), which keep the last boat's health after disembarking, so `hp` reads them only aboard.
+The open section is varbit 19152 (`sailing_sidepanel_tabs`): 0 Facilities, 1 Stats, 2 Crewmates. It's kept while the combat options show, and across boarding. The hull health is varbits 19181 and 19177 (`sailing_sidepanel_boat_hp` and `_hp_max`), which keep the last boat's health after disembarking, so `hp` reads them only aboard. Boats don't regenerate.
+
+Repairs come from repair kits. The player can "Apply" one from the inventory, or a crewmate applies one from the cargo hold when assigned to hull repairs on the Facilities section: the row's "Assign" opens a crew list, and assigning a crewmate there spends one kit, after which they go back to what they were doing and the row offers "Assign" again. The player can keep steering meanwhile, which is why `repair` uses the crew. A crewmate heals a kit's amount plus a bonus that grows with their Deckhandiness (the "D" in their row), so `repair` picks the handiest one free. Varbit 19210 (`sailing_sidepanel_repairkits`) is the hitpoints the kits in the hold can heal, shown on the row as "Repairs: N HP" or "No kits"; the game refuses crew repairs at 0.
 
 ## Constants
 
@@ -30,10 +32,21 @@ SailingSidepanel.SHOWN_VARBIT = 19151
 SailingSidepanel.SECTION_VARBIT = 19152
 SailingSidepanel.HP_VARBIT = 19181
 SailingSidepanel.HP_MAX_VARBIT = 19177
+SailingSidepanel.REPAIR_HP_VARBIT = 19210
+SailingSidepanel.VIEWPORT = 24
+SailingSidepanel.ROWS = 27
+SailingSidepanel.CREW_BUTTONS = 20
+SailingSidepanel.CREW_ROWS = 21
+SailingSidepanel.BACK = 29
+SailingSidepanel.REPAIRS_ROW = "Repairs:"
+SailingSidepanel.ASSIGN_OPTION = "Assign"
+SailingSidepanel.UNASSIGN_OPTION = "Unassign"
+SailingSidepanel.BACK_OPTION = "Back"
+SailingSidepanel.DECKHANDINESS = "D(%d+)"
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
 ```
-The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks.
+The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks. The Facilities section shows its rows' texts in `ROWS` and their buttons in `CONTROLS`, matched by height, inside the scrolling `VIEWPORT`; a facility's crew list shows its buttons in `CREW_BUTTONS`, each crewmate's name and levels in `CREW_ROWS`, and "Back" in `BACK`.
 
 ## SailingSidepanel.is_available
 
@@ -113,6 +126,21 @@ local hp, max = SailingSidepanel.hp()
 print(hp, max)
 ```
 
+## SailingSidepanel.repair_hp
+
+Definition:
+```luau
+function SailingSidepanel.repair_hp(): number
+```
+The hitpoints the repair kits in the boat's cargo hold can heal; 0 with none.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+print(SailingSidepanel.repair_hp())
+```
+
 ## SailingSidepanel.boat_name
 
 Definition:
@@ -173,4 +201,22 @@ Example:
 local SailingSidepanel = require("@volcren/sailing_sidepanel")
 
 print(SailingSidepanel.open_section("stats"))
+```
+
+## SailingSidepanel.repair
+
+Definition:
+```luau
+function SailingSidepanel.repair(): boolean
+```
+Orders one repair: assigns the free crewmate with the most Deckhandiness to hull repairs, who then spends one kit from the cargo hold. Opens the panel on Facilities. The hitpoints land a couple of seconds after it returns; call again for the next kit once `repair_hp` has dropped. False with no kits in the hold, no free crewmate (it backs out of the crew list) or the repairs row scrolled out of view.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+local hp, max = SailingSidepanel.hp()
+if hp and max and hp < max / 2 then
+	SailingSidepanel.repair()
+end
 ```

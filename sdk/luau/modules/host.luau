@@ -547,6 +547,7 @@ export type MovementState = {
 
 export type Npc = {
 	index: number,
+	view: number,
 	id: number,
 	name: string,
 	x: number,
@@ -618,6 +619,7 @@ export type CacheLoc = {
 
 export type CacheLocFilter = {
 	plane: number?,
+	ids: { number }?,
 	names: { string }?,
 	actions: { string }?,
 }
@@ -772,6 +774,13 @@ export type Hull = {
 	y: number,
 	width: number,
 	length: number,
+}
+
+export type Danger = {
+	x: number,
+	y: number,
+	radius: number,
+	slow: number?,
 }
 
 export type Boat = {
@@ -992,7 +1001,7 @@ return {
 		points: { FinePoint },
 		shift: { x: number, y: number, plane: number? }?,
 		view: CameraView?
-	) -> { ScreenPoint }?,
+	) -> ({ ScreenPoint }?, string?),
 	settings = g.settings :: () -> { [string]: any },
 	finish_requested = g.finish_requested :: () -> boolean,
 	script_debugging = g.script_debugging :: () -> boolean,
@@ -1054,7 +1063,7 @@ return {
 	reach_tiles = g.reach_tiles :: (to: ReachTarget) -> ({ Tile }?, string?),
 	world_route = g.world_route :: (from: NavTile, to: NavTile, allow_climbs: { string }?) -> WorldRoute?,
 	world_reach = g.world_reach :: (points: { NavTile }, allow_climbs: { string }?) -> (WorldReach?, string?),
-	sea_route = g.sea_route :: (from: Tile, to: Tile, hull: Hull) -> ({ Tile }?, string?),
+	sea_route = g.sea_route :: (from: Tile, to: Tile, hull: Hull, dangers: { Danger }?) -> ({ Tile }?, string?),
 	boat = g.boat :: () -> (Boat?, string?),
 	nav_plan = g.nav_plan :: (from: Tile | NavTile, to: Tile | NavTile, options: NavOptions?) -> (NavPlan?, string?),
 	loc_model = g.loc_model :: (loc: Loc) -> NpcModel?,

@@ -22,7 +22,7 @@ All are plain tables; see `host.luau` for every field.
 | `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `action`, `name`, `item_id`/`item_quantity`. |
 | `ItemSlot` | `slot`, item `id`, `quantity`. |
 | `ItemChange` / `Packet` / `ScriptRun` | What `Host.on_item_change`, `Host.on_packet` and `Host.on_script` pass. |
-| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none) and `head_icons`; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
+| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), whose index only works with the other NPC functions in the boat's view; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
 | `NpcModel` | On-screen outline of an actor or object this frame (box corners, hull, faces). |
 | `Hitsplat` | `slot`, `kind`, `damage`, `cycle`. |
 | `Collision` | Corner `x`, `y`, `width`, `height`, `plane`, per-tile `flags`. |
@@ -41,6 +41,7 @@ All are plain tables; see `host.luau` for every field.
 | `World` / `WorldSelect` / `WorldPanel` / `PanelRect` | World list and switcher state. |
 | `Tile` / `NavTile` / `Area` / `Corners` / `ScreenPoint` / `FinePoint` | Coordinate shapes. |
 | `Boat` / `Hull` | The player's boat: world tile `x`, `y`, fine position `local_x`, `local_y` in the sea's scene, `heading` (0 to 2047, 0 south, 512 west), and its type's `hull`: offsets `x`, `y` and `width`, `length` in fine units, before turning by the heading. |
+| `Danger` | A circle a sea route keeps clear of: world tile `x`, `y` and `radius` in tiles, and `slow` for one it may cross at a cost. |
 | `CameraView` | A camera yaw and zoom to project with (`project`). |
 | `SceneRoute` / `WorldRoute` / `NavPlan` / `NavOptions` / `SceneRouteOptions` | Pathing results and options. |
 | `ReachTarget` | What `Host.reach_route` walks to: `kind` `"npc"` (south-west tile, `size`), `"loc"` (`size_x`, `size_y`, `shape`, `rotation` as on `Loc`) or `"tile"` (a ground item). |
@@ -315,9 +316,9 @@ Host.project: (
 	points: { FinePoint },
 	shift: { x: number, y: number, plane: number? }?,
 	view: CameraView?
-) -> { ScreenPoint }?
+) -> ({ ScreenPoint }?, string?)
 ```
-Projects fine world points to the screen. `shift` (fine units, optional landing `plane`) projects as the camera will be once the player has moved that far. `view` (`{ yaw: number?, zoom: number? }`, in `Camera.yaw` and `Camera.zoom` units) projects as if the camera had turned to `yaw` around its focal point and zoomed to `zoom`, keeping its pitch, so a script can work out a camera move before making it.
+Projects fine world points to the screen; nil and why when the scene can't be read, as while it loads. `shift` (fine units, optional landing `plane`) projects as the camera will be once the player has moved that far. `view` (`{ yaw: number?, zoom: number? }`, in `Camera.yaw` and `Camera.zoom` units) projects as if the camera had turned to `yaw` around its focal point and zoomed to `zoom`, keeping its pitch, so a script can work out a camera move before making it.
 
 A point's `world_view` names the map its fine coordinates are in: nil is the player's own (the boat's while aboard), and a loc's `view` for objects of another map. Boat points are turned and moved to where the boat is in the sea before projecting.
 
@@ -710,9 +711,9 @@ end
 
 Definition:
 ```luau
-Host.sea_route: (from: Tile, to: Tile, hull: Hull) -> ({ Tile }?, string?)
+Host.sea_route: (from: Tile, to: Tile, hull: Hull, dangers: { Danger }?) -> ({ Tile }?, string?)
 ```
-A route for a boat with `hull` from `from` to `to` across the sea: the tiles where it changes course, without `from`. Sea is the cache's open water joined to `from`, and every point of the route keeps the whole hull, at its heading and through each turn, a tile clear of land and rocks. Near an end the hull fits at no heading (a berth), only the boat's own tile must be water. A `to` without room ends at the nearest water within 16 tiles where the hull fits. The ends must lie within 1950 tiles of each other on each axis; the error says when `from` isn't at sea or no route joins them.
+A route for a boat with `hull` from `from` to `to` across the sea: the tiles where it changes course, without `from`. Each of `dangers` (`{ x, y, radius, slow? }`) counts as land out to its radius, except one over `from` or `to`, which can't be kept clear of. One with `slow` is water that slows the boat: each step on it costs `slow` times a normal one, so the route goes around it when that's shorter and crosses it otherwise. Sea is the cache's open water joined to `from`, and every point of the route keeps the whole hull, at its heading and through each turn, a tile clear of land and rocks. Near an end the hull fits at no heading (a berth), only the boat's own tile must be water. A `to` without room ends at the nearest water within 16 tiles where the hull fits. A `to` the hull can't reach at all ends at the closest reachable tile within 24 tiles of it. The ends must lie within 1950 tiles of each other on each axis; the error says when `from` isn't at sea or no route joins them.
 
 Example:
 ```luau
@@ -995,7 +996,7 @@ Definition:
 ```luau
 Host.cache_locs: (area: Corners, filter: CacheLocFilter?) -> { CacheLoc }?
 ```
-Objects the cache places inside `area` (corners included) on every plane, loaded or not. `plane` is the one the object is walked on: an object on a bridge tile is a plane lower than the cache stores it, as in the game and the collision data. The filter matches `plane`, substrings of `names` and whole `actions` (case-insensitive). At most 64 map squares. Reflects the cache only: no runtime changes, transforming objects as their first form. 80 x 80 tiles takes about 50 ms.
+Objects the cache places inside `area` (corners included) on every plane, loaded or not. `plane` is the one the object is walked on: an object on a bridge tile is a plane lower than the cache stores it, as in the game and the collision data. The filter matches `plane`, object `ids`, substrings of `names` and whole `actions` (case-insensitive); `ids` is the quick way to find unnamed objects. At most 64 map squares. Reflects the cache only: no runtime changes, transforming objects as their first form. 80 x 80 tiles takes about 50 ms.
 
 Example:
 ```luau

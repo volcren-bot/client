@@ -248,7 +248,7 @@ fn dispatch(args: &[&str]) -> String {
                 let (from, to) = ([num(x1)?, num(y1)?], [num(x2)?, num(y2)?]);
                 Some(injector::boat(pid).and_then(|boat| {
                     let hull = boat.ok_or("not aboard a boat")?.hull;
-                    injector::sea_route(pid, from, to, &hull)
+                    injector::sea_route(pid, from, to, &hull, &[])
                 }))
             })
         }

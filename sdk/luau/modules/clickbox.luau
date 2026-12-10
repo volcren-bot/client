@@ -476,8 +476,25 @@ end
 
 type Framing = { yaw: number, zoom: number, turn: number, cost: number, share: number }
 
-local function framings(at: Tile, yaw: number, zoom: number): { Framing }?
-	local base, view, blockers = Projection.base(), Toplevel.viewport(), Toplevel.blockers()
+local function frame(at: Tile): (Tile?, Tile?)
+	local me = game_state().position
+	local boat = Host.boat()
+	if me == nil or boat == nil then
+		return me, Projection.base()
+	end
+	local from_boat = math.max(math.abs(at.x - boat.x), math.abs(at.y - boat.y))
+	local from_me = math.max(math.abs(at.x - me.x), math.abs(at.y - me.y))
+	if from_me <= from_boat then
+		return me, Projection.base()
+	end
+	return { x = boat.x, y = boat.y }, {
+		x = boat.x - boat.local_x // Projection.TILE,
+		y = boat.y - boat.local_y // Projection.TILE,
+	}
+end
+
+local function framings(at: Tile, base: Tile?, yaw: number, zoom: number): { Framing }?
+	local view, blockers = Toplevel.viewport(), Toplevel.blockers()
 	if base == nil or view == nil or blockers == nil then
 		return nil
 	end
@@ -549,17 +566,20 @@ function Clickbox.reveal(clickbox: Aim, tile: () -> Tile?, what: string): boolea
 	if range == nil then
 		return false
 	end
-	local state = game_state()
-	local me, at = state.position, tile()
+	local at = tile()
 	local yaw, zoom = Camera.yaw(), Camera.zoom()
-	if me == nil or at == nil or yaw == nil or zoom == nil then
+	if at == nil or yaw == nil or zoom == nil then
+		return false
+	end
+	local me, base = frame(at)
+	if me == nil then
 		return false
 	end
 	local away = math.max(math.abs(at.x - me.x), math.abs(at.y - me.y))
 	if away > range then
 		return false
 	end
-	local options = framings(at, yaw, zoom)
+	local options = framings(at, base, yaw, zoom)
 	local framing = if options then pick_framing(options) else nil
 	if framing == nil then
 		Log.log("Clickbox", `can't frame {what}: the view isn't readable`)
@@ -607,7 +627,7 @@ function Clickbox.hover(clickbox: Aim, hovered: () -> boolean, what: string, til
 	if tile then
 		local at = tile()
 		if at then
-			Camera.face(at)
+			Camera.face(at, nil, (frame(at)))
 		end
 		Clickbox.reveal(clickbox, tile, what)
 	end

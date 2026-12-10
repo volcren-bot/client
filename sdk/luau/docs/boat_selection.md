@@ -25,9 +25,9 @@ BoatSelection.LIST = 19
 BoatSelection.RECENT = 21
 BoatSelection.MODE_VARBIT = 18553
 BoatSelection.MODES = { [3] = "board", [5] = "recover" }
-BoatSelection.LAST_BOAT_VARBIT = 18554
+BoatSelection.LAST_BOAT_VARBIT = Sailing.BOAT_VARBIT
 BoatSelection.PORT_VARBIT = 19260
-BoatSelection.PORT_VARBIT_STRIDE = 38
+BoatSelection.PORT_VARBIT_STRIDE = Sailing.SLOT_STRIDE
 BoatSelection.UNAVAILABLE_COLOR = 0x9f9f9f
 BoatSelection.GANGPLANK = "Gangplank"
 BoatSelection.BOARD_OPTION = "Board"

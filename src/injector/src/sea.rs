@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, VecDeque},
+    collections::{BinaryHeap, HashMap, HashSet, VecDeque},
     f32::consts::{PI, TAU},
 };
 
@@ -15,6 +15,8 @@ pub const MARGIN: i32 = 48;
 pub const MAX_SPAN: i32 = 2048;
 pub const START_SNAP: i32 = 2;
 pub const GOAL_SNAP: i32 = 16;
+pub const APPROACH: i32 = 24;
+const WIDER: i32 = 4;
 const STRAIGHT: u32 = 10;
 const DIAGONAL: u32 = 14;
 const CRAMPED: u32 = 12;
@@ -87,6 +89,7 @@ struct Chart {
     height: i32,
     comfort: u8,
     clearance: Vec<u8>,
+    slow: Vec<u32>,
 }
 
 impl Chart {
@@ -95,12 +98,8 @@ impl Chart {
         from: Tile,
         to: Tile,
         comfort: u8,
-    ) -> Result<Self, SeaError> {
-        let span = (from.0 - to.0).abs().max((from.1 - to.1).abs());
-        if span + 2 * MARGIN >= MAX_SPAN {
-            return Err(SeaError::TooFar);
-        }
-        let margin = (MARGIN + span / 2).min((MAX_SPAN - 1 - span) / 2);
+        margin: i32,
+    ) -> Self {
         let x = from.0.min(to.0) - margin;
         let y = from.1.min(to.1) - margin;
         let width = (from.0 - to.0).abs() + 2 * margin + 1;
@@ -134,14 +133,27 @@ impl Chart {
                 }
             }
         }
-        Ok(Self {
+        Self {
             x,
             y,
             width,
             height,
             comfort,
+            slow: vec![1; clearance.len()],
             clearance,
-        })
+        }
+    }
+
+    fn slow_down(&mut self, slowed: &HashMap<Tile, u32>) {
+        for (&tile, &slow) in slowed {
+            if let Some(i) = self.index(tile) {
+                self.slow[i] = slow;
+            }
+        }
+    }
+
+    fn slow(&self, t: Tile) -> u32 {
+        self.index(t).map_or(1, |i| self.slow[i])
     }
 
     fn index(&self, (x, y): Tile) -> Option<usize> {
@@ -237,6 +249,23 @@ impl<'a> Plan<'a> {
         })
     }
 
+    fn slowed_on(&self, a: Tile, b: Tile) -> usize {
+        let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+        let steps = (dx.hypot(dy) / SAMPLE).ceil().max(1.0) as i32;
+        let mut tiles: Vec<Tile> = (0..=steps)
+            .map(|i| {
+                let t = i as f32 / steps as f32;
+                (
+                    (a.0 as f32 + 0.5 + dx * t).floor() as i32,
+                    (a.1 as f32 + 0.5 + dy * t).floor() as i32,
+                )
+            })
+            .filter(|&t| self.chart.slow(t) > 1)
+            .collect();
+        tiles.dedup();
+        tiles.len()
+    }
+
     fn turn_fits(&self, at: Tile, from: f32, to: f32) -> bool {
         let point = (at.0 as f32 + 0.5, at.1 as f32 + 0.5);
         let delta = (to - from + PI).rem_euclid(TAU) - PI;
@@ -252,14 +281,88 @@ impl<'a> Plan<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Danger {
+    pub at: Tile,
+    pub radius: i32,
+    pub slow: u32,
+}
+
+impl Danger {
+    fn covers(&self, (x, y): Tile) -> bool {
+        let (dx, dy) = (x - self.at.0, y - self.at.1);
+        dx * dx + dy * dy <= self.radius * self.radius
+    }
+
+    fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
+        let r = self.radius;
+        (-r..=r)
+            .flat_map(move |dx| (-r..=r).map(move |dy| (self.at.0 + dx, self.at.1 + dy)))
+            .filter(|&t| self.covers(t))
+    }
+}
+
 pub fn sea_route(
     open: impl Fn(i32, i32) -> bool,
     from: Tile,
     to: Tile,
     hull: &Hull,
+    dangers: &[Danger],
 ) -> Result<Vec<Tile>, SeaError> {
+    let blocked: HashSet<Tile> = dangers
+        .iter()
+        .filter(|d| d.slow == 0 && !d.covers(from) && !d.covers(to))
+        .flat_map(Danger::tiles)
+        .collect();
+    let mut slowed: HashMap<Tile, u32> = HashMap::new();
+    for danger in dangers.iter().filter(|d| d.slow > 0) {
+        for tile in danger.tiles() {
+            let slow = slowed.entry(tile).or_insert(1);
+            *slow = (*slow).max(danger.slow);
+        }
+    }
+    let open = |x, y| open(x, y) && !blocked.contains(&(x, y));
     let shape = Shape::of(hull);
-    let chart = Chart::new(&open, from, to, shape.need + ROOM)?;
+    let margins = margins(from, to)?;
+    let widest = margins.len() - 1;
+    for (i, &margin) in margins.iter().enumerate() {
+        let approach = if i == widest { APPROACH } else { 0 };
+        match route_within(&open, &slowed, from, to, &shape, margin, approach) {
+            Err(SeaError::NoRoute) => continue,
+            result => return result,
+        }
+    }
+    Err(SeaError::NoRoute)
+}
+
+fn margins(from: Tile, to: Tile) -> Result<Vec<i32>, SeaError> {
+    let span = (from.0 - to.0).abs().max((from.1 - to.1).abs());
+    if span + 2 * MARGIN >= MAX_SPAN {
+        return Err(SeaError::TooFar);
+    }
+    let widest = (MAX_SPAN - 1 - span) / 2;
+    let first = (MARGIN + span / 2).min(widest);
+    let mut margins = vec![first];
+    if first * WIDER < widest {
+        margins.push(first * WIDER);
+    }
+    if first < widest {
+        margins.push(widest);
+    }
+    Ok(margins)
+}
+
+fn route_within(
+    open: &impl Fn(i32, i32) -> bool,
+    slowed: &HashMap<Tile, u32>,
+    from: Tile,
+    to: Tile,
+    shape: &Shape,
+    margin: i32,
+    approach: i32,
+) -> Result<Vec<Tile>, SeaError> {
+    let mut chart = Chart::new(open, from, to, shape.need + ROOM, margin);
+    chart.slow_down(slowed);
     let start = chart
         .nearest(from, START_SNAP, 1)
         .ok_or(SeaError::NotAtSea(from))?;
@@ -271,12 +374,23 @@ pub fn sea_route(
             .or_else(|| chart.nearest(to, GOAL_SNAP, 1))
             .ok_or(SeaError::NoWater(to))?
     };
-    let plan = Plan::new(chart, &shape, [start, goal]);
-    let path = search(&plan, start, goal)?;
+    let plan = Plan::new(chart, shape, [start, goal]);
+    let path = search(&plan, start, goal, approach)?;
     Ok(straighten(&plan, &path))
 }
 
-fn search(plan: &Plan, start: Tile, goal: Tile) -> Result<Vec<Tile>, SeaError> {
+fn trace(chart: &Chart, came: &[u32], end: usize) -> Vec<Tile> {
+    let mut path = vec![chart.tile(end)];
+    let mut at = end;
+    while came[at] != u32::MAX {
+        at = came[at] as usize;
+        path.push(chart.tile(at));
+    }
+    path.reverse();
+    path
+}
+
+fn search(plan: &Plan, start: Tile, goal: Tile, approach: i32) -> Result<Vec<Tile>, SeaError> {
     let chart = &plan.chart;
     let steps: Vec<(Tile, Vec<(f32, f32)>)> = DIRECTIONS
         .iter()
@@ -292,20 +406,16 @@ fn search(plan: &Plan, start: Tile, goal: Tile) -> Result<Vec<Tile>, SeaError> {
     let mut open = BinaryHeap::new();
     let start_i = chart.index(start).ok_or(SeaError::NotAtSea(start))?;
     let goal_i = chart.index(goal).ok_or(SeaError::NoRoute)?;
+    let away = |(x, y): Tile| (x - goal.0).abs().max((y - goal.1).abs());
+    let mut closest = (away(start), start_i);
     cost[start_i] = 0;
     open.push(Reverse((estimate(start), start_i)));
     while let Some(Reverse((_, i))) = open.pop() {
         if i == goal_i {
-            let mut path = vec![chart.tile(i)];
-            let mut at = i;
-            while came[at] != u32::MAX {
-                at = came[at] as usize;
-                path.push(chart.tile(at));
-            }
-            path.reverse();
-            return Ok(path);
+            return Ok(trace(chart, &came, i));
         }
         let here = chart.tile(i);
+        closest = closest.min((away(here), i));
         for ((dx, dy), hull) in &steps {
             let next = (here.0 + dx, here.1 + dy);
             let Some(n) = chart.index(next) else {
@@ -326,6 +436,7 @@ fn search(plan: &Plan, start: Tile, goal: Tile) -> Result<Vec<Tile>, SeaError> {
             } else {
                 STRAIGHT
             } + u32::from(chart.comfort - room) * CRAMPED;
+            let step = step * chart.slow[n];
             let total = cost[i] + step;
             if total < cost[n] {
                 cost[n] = total;
@@ -334,11 +445,18 @@ fn search(plan: &Plan, start: Tile, goal: Tile) -> Result<Vec<Tile>, SeaError> {
             }
         }
     }
+    if closest.0 <= approach {
+        return Ok(trace(chart, &came, closest.1));
+    }
     Err(SeaError::NoRoute)
 }
 
 fn straighten(plan: &Plan, path: &[Tile]) -> Vec<Tile> {
     let heading = |a: Tile, b: Tile| angle_of((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+    let mut slowed = vec![0; path.len() + 1];
+    for (i, &tile) in path.iter().enumerate() {
+        slowed[i + 1] = slowed[i] + usize::from(plan.chart.slow(tile) > 1);
+    }
     let mut legs = Vec::new();
     let mut anchor = 0;
     let mut previous: Option<f32> = None;
@@ -353,7 +471,10 @@ fn straighten(plan: &Plan, path: &[Tile]) -> Vec<Tile> {
             let turn_ok = previous.is_none_or(|from| {
                 plan.turn_fits(path[anchor], from, heading(path[anchor], path[j]))
             });
-            if !turn_ok || !plan.leg_fits(path[anchor], path[j], room) {
+            if !turn_ok
+                || !plan.leg_fits(path[anchor], path[j], room)
+                || plan.slowed_on(path[anchor], path[j]) > slowed[j + 1] - slowed[anchor]
+            {
                 break;
             }
             reach = j;
@@ -403,19 +524,19 @@ mod tests {
 
     #[test]
     fn open_water_is_one_leg() {
-        let route = sea_route(sea(&[]), (100, 100), (160, 130), &SLOOP).unwrap();
+        let route = sea_route(sea(&[]), (100, 100), (160, 130), &SLOOP, &[]).unwrap();
         assert_eq!(route, vec![(160, 130)]);
     }
 
     #[test]
     fn an_island_is_passed_with_the_whole_hull_clear() {
         let open = sea(&[(120, 80, 140, 120)]);
-        let route = sea_route(&open, (100, 100), (160, 100), &SLOOP).unwrap();
+        let route = sea_route(&open, (100, 100), (160, 100), &SLOOP, &[]).unwrap();
         assert!(route.len() >= 2);
         assert_eq!(*route.last().unwrap(), (160, 100));
         let shape = Shape::of(&SLOOP);
         let plan = Plan::new(
-            Chart::new(&open, (100, 100), (160, 100), shape.need + ROOM).unwrap(),
+            Chart::new(&open, (100, 100), (160, 100), shape.need + ROOM, MARGIN),
             &shape,
             [(100, 100), (160, 100)],
         );
@@ -430,7 +551,7 @@ mod tests {
     fn a_rock_seven_tiles_ahead_touches_the_bow() {
         let rock = sea(&[(100, 100, 100, 100)]);
         let shape = Shape::of(&SLOOP);
-        let chart = Chart::new(&rock, (100, 120), (100, 90), shape.need + ROOM).unwrap();
+        let chart = Chart::new(&rock, (100, 120), (100, 90), shape.need + ROOM, MARGIN);
         let south = shape.cells(0.0);
         assert!(!chart.fits(&shape, &south, (100.5, 108.5)));
         assert!(chart.fits(&shape, &south, (100.5, 110.5)));
@@ -439,7 +560,7 @@ mod tests {
     #[test]
     fn a_boat_at_sea_keeps_its_whole_hull_clear_from_the_first_tile() {
         let rocks = sea(&[(127, 122, 128, 123)]);
-        let route = sea_route(&rocks, (126, 134), (126, 100), &SLOOP).unwrap();
+        let route = sea_route(&rocks, (126, 134), (126, 100), &SLOOP, &[]).unwrap();
         assert!(route.len() >= 2, "{route:?}");
     }
 
@@ -450,51 +571,166 @@ mod tests {
             (100, 102, 110, 105),
             (111, 95, 111, 105),
         ]);
-        assert!(sea_route(&dock, (105, 100), (40, 100), &SLOOP).is_ok());
+        assert!(sea_route(&dock, (105, 100), (40, 100), &SLOOP, &[]).is_ok());
     }
 
     #[test]
     fn a_gap_narrower_than_the_hull_is_refused() {
-        let wall = sea(&[(140, 0, 141, 97), (140, 102, 141, 300)]);
-        assert!(sea_route(&wall, (100, 100), (180, 100), &DOT).is_ok());
+        let wall = sea(&[(140, -2000, 141, 97), (140, 102, 141, 2200)]);
+        assert!(sea_route(&wall, (100, 100), (180, 100), &DOT, &[]).is_ok());
         assert_eq!(
-            sea_route(&wall, (100, 100), (180, 100), &SLOOP),
+            sea_route(&wall, (100, 100), (180, 100), &SLOOP, &[]),
             Err(SeaError::NoRoute)
         );
     }
 
     #[test]
     fn a_goal_on_land_ends_at_the_nearest_open_water() {
-        let route = sea_route(sea(&[(150, 90, 200, 110)]), (100, 100), (155, 100), &SLOOP).unwrap();
+        let route = sea_route(
+            sea(&[(150, 90, 200, 110)]),
+            (100, 100),
+            (155, 100),
+            &SLOOP,
+            &[],
+        )
+        .unwrap();
         assert_eq!(*route.last().unwrap(), (147, 100));
     }
 
     #[test]
-    fn a_closed_lagoon_has_no_route() {
+    fn a_closed_lagoon_far_from_its_shore_has_no_route() {
+        let ring = sea(&[
+            (110, 60, 112, 140),
+            (188, 60, 190, 140),
+            (110, 60, 190, 62),
+            (110, 138, 190, 140),
+        ]);
+        assert_eq!(
+            sea_route(ring, (80, 100), (150, 100), &DOT, &[]),
+            Err(SeaError::NoRoute)
+        );
+    }
+
+    #[test]
+    fn a_berth_the_hull_cannot_reach_is_approached_from_outside() {
         let ring = sea(&[
             (140, 80, 142, 120),
             (158, 80, 160, 120),
             (140, 80, 160, 82),
             (140, 118, 160, 120),
         ]);
-        assert_eq!(
-            sea_route(ring, (100, 100), (150, 100), &DOT),
-            Err(SeaError::NoRoute)
+        let route = sea_route(ring, (100, 100), (150, 100), &DOT, &[]).unwrap();
+        let &(x, y) = route.last().unwrap();
+        assert!(
+            x < 140 && (x - 150).abs().max((y - 100).abs()) <= APPROACH,
+            "{route:?}"
         );
+    }
+
+    #[test]
+    fn a_detour_beyond_the_first_box_is_found() {
+        let wall = sea(&[(-400, 118, 300, 122)]);
+        let route = sea_route(wall, (100, 100), (100, 140), &DOT, &[]).unwrap();
+        assert_eq!(*route.last().unwrap(), (100, 140));
+        assert!(route.iter().any(|&(x, _)| x > 300), "{route:?}");
     }
 
     #[test]
     fn a_start_inland_is_not_at_sea() {
         assert_eq!(
-            sea_route(sea(&[(90, 90, 110, 110)]), (100, 100), (160, 100), &SLOOP),
+            sea_route(
+                sea(&[(90, 90, 110, 110)]),
+                (100, 100),
+                (160, 100),
+                &SLOOP,
+                &[]
+            ),
             Err(SeaError::NotAtSea((100, 100)))
         );
+    }
+
+    fn clear_of(route: &[Tile], from: Tile, danger: Danger) -> bool {
+        let mut at = (from.0 as f32, from.1 as f32);
+        route.iter().all(|&(x, y)| {
+            let (ax, ay) = at;
+            let (bx, by) = (x as f32, y as f32);
+            at = (bx, by);
+            (0..=40).all(|i| {
+                let t = i as f32 / 40.0;
+                let (px, py) = (ax + (bx - ax) * t, ay + (by - ay) * t);
+                let (dx, dy) = (px - danger.at.0 as f32, py - danger.at.1 as f32);
+                dx * dx + dy * dy > (danger.radius * danger.radius) as f32
+            })
+        })
+    }
+
+    #[test]
+    fn a_danger_on_the_way_is_passed_outside_its_radius() {
+        let danger = Danger {
+            at: (130, 100),
+            radius: 8,
+            slow: 0,
+        };
+        let route = sea_route(sea(&[]), (100, 100), (160, 100), &SLOOP, &[danger]).unwrap();
+        assert_eq!(*route.last().unwrap(), (160, 100));
+        assert!(clear_of(&route, (100, 100), danger), "{route:?}");
+    }
+
+    #[test]
+    fn a_danger_over_either_end_is_ignored() {
+        let over_boat = Danger {
+            at: (102, 100),
+            radius: 8,
+            slow: 0,
+        };
+        let over_goal = Danger {
+            at: (158, 100),
+            radius: 8,
+            slow: 0,
+        };
+        assert_eq!(
+            sea_route(
+                sea(&[]),
+                (100, 100),
+                (160, 100),
+                &SLOOP,
+                &[over_boat, over_goal]
+            ),
+            Ok(vec![(160, 100)])
+        );
+    }
+
+    #[test]
+    fn a_small_slow_patch_is_sailed_around() {
+        let patch = Danger {
+            at: (130, 100),
+            radius: 2,
+            slow: 4,
+        };
+        let route = sea_route(sea(&[]), (100, 100), (160, 100), &DOT, &[patch]).unwrap();
+        assert_eq!(*route.last().unwrap(), (160, 100));
+        assert!(clear_of(&route, (100, 100), patch), "{route:?}");
+    }
+
+    #[test]
+    fn a_slow_band_too_long_to_go_around_is_crossed() {
+        let band: Vec<Danger> = (-300..=500)
+            .step_by(2)
+            .map(|y| Danger {
+                at: (130, y),
+                radius: 1,
+                slow: 2,
+            })
+            .collect();
+        let route = sea_route(sea(&[]), (100, 100), (160, 100), &DOT, &band).unwrap();
+        assert_eq!(*route.last().unwrap(), (160, 100));
+        assert!(route.iter().all(|&(_, y)| (y - 100).abs() <= 3), "{route:?}");
     }
 
     #[test]
     fn too_far_apart_is_refused() {
         assert_eq!(
-            sea_route(sea(&[]), (0, 0), (3000, 0), &DOT),
+            sea_route(sea(&[]), (0, 0), (3000, 0), &DOT, &[]),
             Err(SeaError::TooFar)
         );
     }

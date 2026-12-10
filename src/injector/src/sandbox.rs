@@ -165,7 +165,7 @@ mod offline {
         fn loc_shown(u32, &[u32]) -> Vec<crate::LocView>;
         fn cache_locs(u32, [i32; 4], &crate::CacheLocFilter) -> Vec<crate::CacheLoc>;
         fn find_path(u32, i32, [i32; 2], [i32; 2], Option<usize>) -> Vec<[i32; 2]>;
-        fn sea_route(u32, [i32; 2], [i32; 2], &decode::world::Hull) -> Vec<[i32; 2]>;
+        fn sea_route(u32, [i32; 2], [i32; 2], &decode::world::Hull, &[crate::sea::Danger]) -> Vec<[i32; 2]>;
         fn boat(u32) -> Option<decode::world::Boat>;
         fn server_tile(u32) -> Option<crate::ServerTile>;
         fn movement(u32) -> Option<crate::Movement>;
@@ -2065,17 +2065,36 @@ pub fn run_with_modules(
     )?;
     s.query(
         "sea_route",
-        |pid, (from, to, hull): (mlua::Table, mlua::Table, mlua::Table)| {
+        |pid,
+         (from, to, hull, dangers): (
+            mlua::Table,
+            mlua::Table,
+            mlua::Table,
+            Option<Vec<mlua::Table>>,
+        )| {
             let hull = decode::world::Hull {
                 x: get(&hull, "x")?,
                 y: get(&hull, "y")?,
                 width: get(&hull, "width")?,
                 length: get(&hull, "length")?,
             };
-            Ok(sea_route(pid, tile_arg(&from)?, tile_arg(&to)?, &hull)?
-                .into_iter()
-                .map(|[x, y]| PathTile { x, y })
-                .collect::<Vec<_>>())
+            let dangers = dangers
+                .unwrap_or_default()
+                .iter()
+                .map(|d| {
+                    Ok(crate::sea::Danger {
+                        at: (get(d, "x")?, get(d, "y")?),
+                        radius: get(d, "radius")?,
+                        slow: get::<Option<u32>>(d, "slow")?.unwrap_or(0),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(
+                sea_route(pid, tile_arg(&from)?, tile_arg(&to)?, &hull, &dangers)?
+                    .into_iter()
+                    .map(|[x, y]| PathTile { x, y })
+                    .collect::<Vec<_>>(),
+            )
         },
     )?;
     s.read("boat", boat)?;
@@ -2087,6 +2106,7 @@ pub fn run_with_modules(
             let filter = match filter {
                 Some(t) => crate::CacheLocFilter {
                     plane: get(&t, "plane")?,
+                    ids: get(&t, "ids")?,
                     names: get(&t, "names")?,
                     actions: get(&t, "actions")?,
                 },
@@ -4557,7 +4577,7 @@ assert(not T.failed_lately(piece))
              assert(s.tables[1][5] == 1)\n\
              assert(Cs2.script('not a script at all, just text') == nil)\n\
              assert(Cs2.script(string.sub(bytes, 1, #bytes - 5)) == nil)\n\
-             local row = '\\4\\0' .. '\\3\\50' .. string.char(2, 1, 36, 1) .. 'Demon Slayer\\0' .. string.char(19, 1, 0, 1) .. string.pack('>i4', 3) .. string.char(255, 0)\n\
+             local row = '\\4\\197\\1' .. '\\3\\50' .. string.char(2, 1, 36, 1) .. 'Demon Slayer\\0' .. string.char(19, 1, 0, 1) .. string.pack('>i4', 3) .. string.char(255, 0)\n\
              local r = Cs2.dbrow(row)\n\
              assert(r and r[2].values[1][1] == 'Demon Slayer' and r[19].values[1][1] == 3, 'row')\n\
              assert(Cs2.dbrow('\\9\\9\\9') == nil and Cs2.dbrow('') == nil)\n\

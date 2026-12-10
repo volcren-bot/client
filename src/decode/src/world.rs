@@ -166,6 +166,7 @@ fn ground_items_in(memory: &impl Memory, layout: &Layout, view: u64) -> Option<V
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Npc {
     pub index: i32,
+    pub view: i32,
     pub id: i32,
     pub name: String,
     pub x: i32,
@@ -553,10 +554,27 @@ fn actors<M: Memory, T>(
 type ActorList = ((u64, u64, i32), (i32, i32));
 
 fn npc_list(memory: &impl Memory, layout: &WorldLayout) -> Option<ActorList> {
-    let (view, base) = world_view_with_base(memory, layout, client(memory, layout)?)?;
+    npc_list_in(memory, layout, world_view(memory, layout, client(memory, layout)?)?)
+}
+
+fn npc_list_in(memory: &impl Memory, layout: &WorldLayout, view: u64) -> Option<ActorList> {
+    let base = i32_pair(memory, view + layout.base_x as u64)?;
     let indices = memory.ptr(view + layout.npc_indices as u64)?;
     let count = memory.i32(view + layout.npc_indices as u64 + 8)?;
     Some(((view + layout.npc_table as u64, indices, count), base))
+}
+
+fn npc_lists(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<(ActorList, i32)>> {
+    let client = client(memory, layout)?;
+    let own = memory.i32(client + layout.world_view_id as u64)?;
+    let mut lists = vec![(npc_list(memory, layout)?, own)];
+    if own != TOP_LEVEL_VIEW
+        && let Some(top) = table_get(memory, client + layout.world_views as u64, TOP_LEVEL_VIEW)
+        && let Some(list) = npc_list_in(memory, layout, top)
+    {
+        lists.push((list, TOP_LEVEL_VIEW));
+    }
+    Some(lists)
 }
 
 fn player_list(memory: &impl Memory, layout: &WorldLayout) -> Option<ActorList> {
@@ -612,7 +630,20 @@ pub fn player_objects(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<
 }
 
 pub fn npcs(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Npc>> {
-    let (list, base) = npc_list(memory, layout)?;
+    let mut found = Vec::new();
+    for ((list, base), view) in npc_lists(memory, layout)? {
+        found.extend(npcs_in(memory, layout, list, base, view)?);
+    }
+    Some(found)
+}
+
+fn npcs_in(
+    memory: &impl Memory,
+    layout: &WorldLayout,
+    list: (u64, u64, i32),
+    base: (i32, i32),
+    view: i32,
+) -> Option<Vec<Npc>> {
     actors(
         memory,
         layout,
@@ -637,6 +668,7 @@ pub fn npcs(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Npc>> {
                 .unwrap_or_default();
             Npc {
                 index: a.index,
+                view,
                 id,
                 name,
                 x: a.x,
@@ -1469,6 +1501,7 @@ mod tests {
             npcs[0],
             Npc {
                 index: 25400,
+                view: 0,
                 id: 2149,
                 name: "Grand Exchange Clerk".into(),
                 x: 3164,

@@ -159,6 +159,7 @@ pub struct LocView {
 #[derive(Debug, Clone, Default)]
 pub struct CacheLocFilter {
     pub plane: Option<i32>,
+    pub ids: Option<Vec<u32>>,
     pub names: Option<Vec<String>>,
     pub actions: Option<Vec<String>>,
 }

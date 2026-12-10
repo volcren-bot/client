@@ -103,7 +103,7 @@ Definition:
 ```luau
 function Clickbox.reveal(clickbox: Aim, tile: () -> Tile?, what: string): boolean
 ```
-Brings an off-screen thing within `CAMERA_RANGE` into view with one camera move, worked out before moving. It projects a one-tile box `ANCHOR_HEIGHT` tall on `tile()` for every yaw and zoom in its search (`Host.project` with a view), keeping the pitch, then turns and zooms once to one of the cheapest views that show it. Zoom only scales the view about its centre, so each yaw needs two projections, at the current and farthest zoom, and the zooms between are interpolated. When no view shows it, it turns to the one that shows the most and logs it. True when the thing can then be targeted; false otherwise, so the caller can walk closer.
+Brings an off-screen thing within `CAMERA_RANGE` into view with one camera move, worked out before moving. It projects a one-tile box `ANCHOR_HEIGHT` tall on `tile()` for every yaw and zoom in its search (`Host.project` with a view), keeping the pitch, then turns and zooms once to one of the cheapest views that show it. Zoom only scales the view about its centre, so each yaw needs two projections, at the current and farthest zoom, and the zooms between are interpolated. When no view shows it, it turns to the one that shows the most and logs it. True when the thing can then be targeted; false otherwise, so the caller can walk closer. Aboard, the player stands on the boat's own tiles, numbered far from the main map's, so a target nearer the boat's place on the map than the player's tile is a main-map one: it is measured, faced and projected from the boat's tile and the main scene.
 
 Example:
 ```luau

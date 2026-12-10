@@ -114,6 +114,9 @@ local function read_dbrow(bytes: string): { [number]: Column }?
 		if op == 0 then
 			return columns
 		elseif op == 4 then
+			while string.byte(bytes, p) >= 128 do
+				p += 1
+			end
 			p += 1
 		elseif op == 3 then
 			p += 1

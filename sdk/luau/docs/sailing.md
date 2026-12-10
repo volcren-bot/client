@@ -42,7 +42,9 @@ Sailing.LOWER_SPEED = "Lower speed"
 Sailing.HEADINGS = 2048
 Sailing.DIRECTIONS = 16
 Sailing.TILE = 128
-Sailing.AIM_TILES = { 9, 7, 11, 6, 13 }
+Sailing.AIM_TILES = { 9, 7, 11, 6, 13, 5, 4 }
+Sailing.AIM_SIDES = { 0, 1, -1, 2, -2 }
+Sailing.AIM_ZOOM = 300
 Sailing.ARRIVE = 3
 Sailing.LOOKAHEAD = 6
 Sailing.SHARP_TURN = 3
@@ -57,8 +59,78 @@ Sailing.WAIT_MS = 2400
 Sailing.POLL_MS = 120
 Sailing.ATTEMPTS = 3
 Sailing.TRIM_REACTION_MS = { 300, 1800 }
+Sailing.HOSTILE = {
+	["Hammerhead shark"] = 7,
+	["Tiger shark"] = 9,
+	["Pygmy kraken"] = 10,
+	["Spined kraken"] = 14,
+	["Great white shark"] = 15,
+	["Armoured kraken"] = 18,
+	["Veiled kraken"] = 19,
+	["Vampyre kraken"] = 22,
+}
+Sailing.BOAT_VARBIT = 18554
+Sailing.KEEL_VARBIT = 19262
+Sailing.SLOT_STRIDE = 38
+Sailing.KEEL_ARMOUR = { 1, 2, 3, 4, 6, 8, 10 }
+Sailing.SHOW_LAYER = "sailing"
+Sailing.SHOW_TILES = 48
+Sailing.ROUTE_COLOR = Draw.CYAN
+Sailing.STEER_COLOR = Draw.MAGENTA
+Sailing.HOSTILE_COLOR = Draw.RED
+Sailing.HARMLESS_COLOR = Draw.GREEN
+Sailing.HAZARD_COLOR = Draw.color(255, 140, 0)
+Sailing.POOL_COLOR = Draw.YELLOW
+Sailing.LEARNED_COLOR = Draw.color(190, 90, 255)
+Sailing.DANGER_TILES = 18
+Sailing.ATTACK_TILES = 16
+Sailing.CLEAR_TILES = 20
+Sailing.STORM_RESIST_VARBIT = 19248
+Sailing.RAPIDS_RESIST_VARBIT = 19249
+Sailing.FETID_RESIST_VARBIT = 19252
+Sailing.CRYSTAL_RESIST_VARBIT = 19253
+Sailing.ICY_RESIST_VARBIT = 19255
+Sailing.HAZARDS = {
+	{ name = "stormy seas", ids = 60426..60430, radius = 12, resist = STORM_RESIST_VARBIT, need = 1, upgrade = "an oak mast and linen sails or better" },
+	{ name = "fetid waters", ids = 60356..60358, radius = 4, resist = FETID_RESIST_VARBIT, need = 1, upgrade = "an Innoculation station" },
+	{ name = "crystal-flecked waters", ids = 60415..60423, radius = 3, resist = CRYSTAL_RESIST_VARBIT, need = 1, upgrade = "an adamant keel or better" },
+	{ name = "icy seas", ids = 60390..60400, radius = 3, resist = ICY_RESIST_VARBIT, need = 1, upgrade = "an Eternal brazier" },
+	{ name = "gentle rapids", ids = { 60352 }, radius = 2, resist = RAPIDS_RESIST_VARBIT, need = 1, upgrade = "an iron helm or better" },
+	{ name = "strong rapids", ids = { 60353 }, radius = 2, resist = RAPIDS_RESIST_VARBIT, need = 2, upgrade = "a stronger helm" },
+	{ name = "powerful rapids", ids = { 60354 }, radius = 2, resist = RAPIDS_RESIST_VARBIT, need = 3, upgrade = "a stronger helm" },
+	{ name = "deadly rapids", ids = { 60355 }, radius = 2, resist = RAPIDS_RESIST_VARBIT, need = 4, upgrade = "a stronger helm" },
+	{ name = "eternal cold", ids = 60401..60408, radius = 3, need = 1 },
+	{ name = "sunbaked seas", ids = 60377..60382, radius = 2, need = 1 },
+	{ name = "profane waters", ids = 60364..60370, radius = 4, need = 1 },
+	{ name = "cursed seas", ids = 60383..60389, radius = 3, need = 1 },
+	{ name = "scalding seas", ids = 60409..60414, radius = 3, need = 1 },
+}
+Sailing.RAPIDS = {
+	["Gentle rapids"] = "gentle rapids",
+	["Strong rapids"] = "strong rapids",
+	["Powerful rapids"] = "powerful rapids",
+	["Deadly rapids"] = "deadly rapids",
+}
+Sailing.FETID_POOLS = { 60359, 60360, 60361, 60362, 60363 }
+Sailing.POOL_SLOW = 4
+Sailing.HAZARD_MARGIN = 256
+Sailing.HAZARD_CHUNK = 512
+Sailing.WARNINGS = {
+	"not strong enough",
+	"No boat can withstand",
+	"No hull nor keel",
+	"Without an inoculation station",
+	"Without a brazier's warmth",
+	"sunbaked seas",
+}
+Sailing.LEARNED_TILES = 6
+Sailing.RETREAT_TILES = 10
+Sailing.ESCAPE = "Escape"
+Sailing.MAIN_VIEW = 0
 ```
-The varbits and move modes above, and the options of the helm, the sea and the sail controls. `AIM_TILES` are the distances ahead tried, in order, for a heading click: far enough that the boat's own deck and sails aren't under the cursor. `sail_to` steers toward the point `LOOKAHEAD` tiles further along its route, searching `SEGMENTS_AHEAD` legs for where the boat is; it stops before a turn of `SHARP_TURN` directions or more, because a boat turning under way swings its hull wide, and un-sets the sails `STOP_DRIFT` tiles early. A boat that moved under `STUCK_TILES` in `STUCK_MS` while sailing, or never finished a turn, is stuck: it reverses for `REVERSE_MS` to 1.5 times that and routes again, up to `ATTEMPTS` times. `LEAVE_MS` is how long it reverses out of a berth waiting for a route. `TRIM_REACTION_MS` is the range of the pause before trimming.
+The varbits and move modes above, and the options of the helm, the sea and the sail controls. `AIM_TILES` are the distances ahead tried, in order, for a heading click: far enough that the boat's own deck and sails aren't under the cursor, with the nearest last, for a berth or coast whose farther tiles are all off screen or under an interface. Each is tried straight ahead and then `AIM_SIDES` tiles to either side, as long as the tile still snaps to the same heading, so a creature, an island or the coast in line doesn't block the click. Heading south, the tiles ahead can be under the chatbox, so a heading that finds none turns the camera toward it and tries again; zoomed in closer than `AIM_ZOOM`, those tiles can be off screen or under the sail, so it then zooms out to it and tries once more. While the client reloads the scene, as the boat sails into a new map area, no tile projects: a heading waits up to `WAIT_MS` for it, and gives up if it still can't. `sail_to` steers toward the point `LOOKAHEAD` tiles further along its route, searching `SEGMENTS_AHEAD` legs for where the boat is; it stops before a turn of `SHARP_TURN` directions or more, because a boat turning under way swings its hull wide, and un-sets the sails `STOP_DRIFT` tiles early. A boat that moved under `STUCK_TILES` in `STUCK_MS` while sailing, or never finished a turn, is stuck: it reverses for `REVERSE_MS` to 1.5 times that and routes again, up to `ATTEMPTS` times. `LEAVE_MS` is how long it reverses out of a berth waiting for a route. `TRIM_REACTION_MS` is the range of the pause before trimming. `HOSTILE` are the sea creatures that attack a boat unprovoked (every kraken and every shark but the bull shark), each with its max hit on a boat with no keel. The keel's armour takes that much off every hit, so a creature whose max hit is no more than the armour can't damage the boat (a rune keel stops hammerhead sharks; a dragon keel also stops tiger sharks and pygmy krakens) and is ignored. `BOAT_VARBIT` is the slot of the boat last boarded; each slot's varbits are `SLOT_STRIDE` apart, and `KEEL_VARBIT` (slot 1's) holds its keel tier, 1 for bronze through 7 for dragon, whose armour is `KEEL_ARMOUR`. Routes keep the hull `DANGER_TILES` from each creature in sight that can harm the boat, past the range krakens hit from; when a pack leaves no way around, the route goes straight through it, pushing on as below. While Script debugging is on, `sail_to` shows what it routes by on the `SHOW_LAYER` [DebugDraw](debug_draw.md) layer until it returns: the legs of the planned route still ahead, the point it last steered for, and every danger within `SHOW_TILES` of the boat as a labelled circle in the color of its kind, with creatures the keel makes harmless labelled but not circled. One can still surface beside the boat and attack it, often with others of its kind around: when the boat loses hitpoints with one within `ATTACK_TILES` (krakens hit from beyond `DANGER_TILES`), `sail_to` pushes on through, routing as if no creature were there, because stopping or turning away among a pack only takes more hits. It routes around creatures again once none that can harm the boat is within `CLEAR_TILES`.
+
+Hazard seas damage or stop a boat that lacks the upgrade for them; a low-level boat sank in stormy seas. Where they are is decided by the server, but the game marks them with unnamed, unclickable objects placed in the map, which the cache lists, so routes read each `HAZARDS` kind's marker `ids` from the cache (in `HAZARD_CHUNK`-tile squares, once per script, within `HAZARD_MARGIN` tiles of the route's ends) and keep clear of every kind the boat isn't protected against. The boat's protection is its `resist` varbit reaching `need`; kinds without one can't be crossed by any boat yet. Each marker counts as land out to `radius` tiles past its footprint. The markers are dense for most kinds, but storm markers sit 7 to 10 tiles apart and the border of the Storm Tempor was measured 11 tiles beyond the outermost one, hence its wider radius; the other radii and the rapid tiers above gentle are guesses. Charting rapids aren't where the cache places them, so rapids in sight are also matched by name (`RAPIDS`). Fetid pools (`FETID_POOLS`, 1x1 to 3x3) slow even a protected boat a lot; routes cross them only when going around costs more, counting each pool step as `POOL_SLOW` steps, a guess. If the game still warns about a hazard while sailing (a chat message containing one of `WARNINGS`), the boat turns back `RETREAT_TILES` along its wake, avoids `LEARNED_TILES` around the spot for the rest of the script and routes again. Seen from aboard, main-map objects have view `MAIN_VIEW`, the boat's own objects another. `ESCAPE` is the helm option that abandons the boat for the port it's docked at: the boat must then be recovered and task crates in the hold are lost, but the player is safe.
 
 ## Sailing.is_aboard
 
@@ -217,7 +289,7 @@ Definition:
 ```luau
 function Sailing.navigate(): boolean
 ```
-Takes the helm with "Navigate" unless already navigating, and waits until the player is at it. False when not aboard or the helm can't be clicked.
+Takes the helm with "Navigate" unless already navigating, and waits until the player is at it. "Navigate" and "Escape" are picked from the right-click menu, because the crew stand in front of the helm. The game refuses the helm while the player holds cargo. False when not aboard or the helm can't be clicked.
 
 Example:
 ```luau
@@ -279,7 +351,7 @@ Definition:
 ```luau
 function Sailing.set_heading(direction: number): boolean
 ```
-Takes the helm and sets the heading to one of the 16 directions by clicking the sea that way. It doesn't wait for the turn. When something else shares the spot (a bird, a ship), it picks "Set heading" from the menu.
+Takes the helm and sets the heading to one of the 16 directions by clicking the sea that way. It doesn't wait for the turn. When something else shares the spot (a bird, a ship), it picks "Set heading" from the menu. With no sea that way on screen, even zoomed out to `AIM_ZOOM`, it returns false, as when heading into land.
 
 Example:
 ```luau
@@ -326,7 +398,7 @@ Definition:
 ```luau
 function Sailing.route(to: Tile): ({ Tile }?, string?)
 ```
-A sea route for the player's boat to `to` (`Host.sea_route` with its hull): the tiles where it changes course, without its own tile. A `to` on land or too close to it ends at the nearest water the boat fits.
+A sea route for the player's boat to `to` (`Host.sea_route` with its hull): the tiles where it changes course, without its own tile. A `to` on land or too close to it ends at the nearest water the boat fits. A `to` the hull can't reach at all, such as a berth in a pocket narrower than the boat, ends at the closest reachable water within 24 tiles of it. It keeps clear of `dangers(to)`. With no route, `why` says so; when only hazards the boat isn't protected against are in the way, it names each one and the upgrade it needs.
 
 Example:
 ```luau
@@ -336,19 +408,105 @@ local legs, why = Sailing.route({ x = 1995, y = 2790 })
 print(legs and #legs, why)
 ```
 
-## Sailing.sail_to
+## Sailing.dangers
 
 Definition:
 ```luau
-function Sailing.sail_to(to: Tile, options: SailOptions?): boolean
+function Sailing.dangers(to: Tile): { Host.Danger }
 ```
-Sails the player's boat to within `arrive` tiles of `to` (default `ARRIVE`) and stops it there, routing around land. From a berth with no route, it reverses out first. It trims the sails at every gust on the way. Gives up after `timeout_ms` (default `SAIL_TIMEOUT_MS`), leaving the boat stopped. It doesn't dock.
+What `route` keeps clear of on the way from the boat to `to`: the `HOSTILE` sea creatures in sight that can harm the boat (`harms`), a circle of `DANGER_TILES` each; rapids in sight too strong for the boat; the cached markers of every hazard the boat isn't protected against; spots where the game warned about a hazard this script; and the fetid pools, as slow water covering each pool.
 
 Example:
 ```luau
 local Sailing = require("@volcren/sailing")
 
-if not Sailing.sail_to({ x = 1995, y = 2790 }) then
+for _, danger in ipairs(Sailing.dangers({ x = 3090, y = 2740 })) do
+	print(danger.x, danger.y, danger.radius)
+end
+```
+
+## Sailing.sail_to
+
+Definition:
+```luau
+function Sailing.sail_to(to: Tile, options: SailOptions?): (boolean, string?)
+```
+Sails the player's boat to within `arrive` tiles of where `route` ends (default `ARRIVE`) and stops it there, routing around land. From a berth with no route, it reverses out first. It trims the sails at every gust on the way, and routes again whenever a hostile creature or rapids too strong for the boat come into sight on the way ahead, steering around them rather than stopping. If the game warns about a hazard anyway, it turns back out of it and routes around the spot; if a hostile creature attacks the boat, it sails on through until clear of them. When only hazards the boat can't cross stand between it and `to`, it stops and returns false with why, naming them and the upgrades they need; retrying won't help until the boat is upgraded. Gives up after `timeout_ms` (default `SAIL_TIMEOUT_MS`), or when a heading can't be set, leaving the boat stopped. It doesn't dock. `underway`, if given, is called between steering looks, for work done at the helm while sailing, such as ordering crew repairs; keep it short, because the boat isn't steered while it runs.
+
+Example:
+```luau
+local Sailing = require("@volcren/sailing")
+
+local sailed, blocked = Sailing.sail_to({ x = 1995, y = 2790 })
+if blocked then
+	print("can't get there:", blocked)
+elseif not sailed then
 	print("didn't get there")
+end
+```
+
+## Sailing.escape
+
+Definition:
+```luau
+function Sailing.escape(): boolean
+```
+Abandons the boat with the helm's "Escape", returning the player to the port the boat was docked at. The boat has to be recovered from a shipwright, and the task crates in its hold are lost, so it's for when staying aboard would kill the player. True once the player is off the boat.
+
+Example:
+```luau
+local Player = require("@volcren/player")
+local Sailing = require("@volcren/sailing")
+
+local hp, max = Player.hitpoints()
+if hp and max and hp < max / 4 then
+	Sailing.escape()
+end
+```
+
+## Sailing.armour
+
+Definition:
+```luau
+function Sailing.armour(): number
+```
+The flat armour of the last boarded boat's keel, from `KEEL_ARMOUR`: what it takes off each hit a sea creature lands on the boat. 0 when no boat was boarded.
+
+Example:
+```luau
+local Sailing = require("@volcren/sailing")
+
+print("keel armour", Sailing.armour())
+```
+
+## Sailing.harms
+
+Definition:
+```luau
+function Sailing.harms(name: string, armour: number?): boolean
+```
+Whether the `HOSTILE` sea creature called `name` can damage the boat: its max hit is above `armour` (the boat's own `armour()` by default). False for any other name.
+
+Example:
+```luau
+local Sailing = require("@volcren/sailing")
+
+print("avoid tiger sharks", Sailing.harms("Tiger shark"))
+```
+
+## Sailing.protected
+
+Definition:
+```luau
+function Sailing.protected(hazard: Hazard): boolean
+```
+Whether the boat the player is aboard is upgraded enough to cross `hazard`, one of `HAZARDS`. Off a boat, the resistance varbits read 0.
+
+Example:
+```luau
+local Sailing = require("@volcren/sailing")
+
+for _, hazard in ipairs(Sailing.HAZARDS) do
+	print(hazard.name, Sailing.protected(hazard))
 end
 ```

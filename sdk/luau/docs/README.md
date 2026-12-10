@@ -105,6 +105,7 @@
 - [BoatSelection](boat_selection.md)
 - [Boltpouch](boltpouch.md)
 - [Canoe](canoe.md)
+- [CargoHold](cargo_hold.md)
 - [Certer](certer.md)
 - [Chartering](chartering.md)
 - [Depositbox](depositbox.md)

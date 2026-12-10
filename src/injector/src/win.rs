@@ -2031,7 +2031,10 @@ pub fn cache_locs(
     area: [i32; 4],
     filter: &crate::CacheLocFilter,
 ) -> Result<Vec<crate::CacheLoc>, String> {
-    let found = cache_placements(pid, area, filter.plane)?;
+    let mut found = cache_placements(pid, area, filter.plane)?;
+    if let Some(wanted) = &filter.ids {
+        found.retain(|(p, _, _)| wanted.contains(&p.id));
+    }
     let ids: Vec<u32> = found.iter().map(|(p, _, _)| p.id).collect();
     read_loc_texts(pid, &ids)?;
 
@@ -2427,10 +2430,11 @@ pub fn sea_route(
     from: [i32; 2],
     to: [i32; 2],
     hull: &world::Hull,
+    dangers: &[crate::sea::Danger],
 ) -> Result<Vec<[i32; 2]>, String> {
     let world = world_movement(pid)?;
     let open = |x, y| world.flags(0, x, y).is_some_and(|m| m.0 == 0);
-    crate::sea::sea_route(open, (from[0], from[1]), (to[0], to[1]), hull)
+    crate::sea::sea_route(open, (from[0], from[1]), (to[0], to[1]), hull, dangers)
         .map(|legs| legs.into_iter().map(|(x, y)| [x, y]).collect())
         .map_err(|e| e.to_string())
 }
