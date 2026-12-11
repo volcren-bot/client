@@ -116,3 +116,7 @@ The graphical app (built with egui). It lists the running game clients, loads, r
 agent, shows its connection state and version, and starts, pauses and stops scripts, each in its
 own `injector run` process. On Linux it detects the Wine prefix of each game client and runs the
 Windows helper inside it; on Windows it calls the injector directly.
+
+## License
+
+GPL-3.0-only ([LICENSE](LICENSE)), except the Luau SDK in `sdk/luau`, which is MIT ([sdk/luau/LICENSE](sdk/luau/LICENSE)) so scripts that require it can use any license.

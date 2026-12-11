@@ -3,6 +3,9 @@ resolver = "2"
 members = ["src/injector", "src/loader", "src/agent", "src/ipc", "src/decode"]
 default-members = ["src/injector", "src/loader"]
 
+[workspace.package]
+license = "GPL-3.0-only"
+
 [profile.release]
 strip = true
 lto = true
