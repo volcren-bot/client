@@ -66,18 +66,19 @@ local function move(
 	child: number,
 	item: number,
 	count: () -> number,
-	amount: number?
+	amount: number?,
+	into: (() -> number)?
 ): boolean
 	local have = count()
 	local goal = have - math.min(amount or have, have)
 	while count() > goal do
 		local slot = slots(group, child, item)[1]
-		local before = count()
+		local before, received = count(), if into then into() else 0
 		if
 			slot == nil
 			or not Interact.with(slot, option(prefix, slot, before - goal, before), nil, false)
 			or not wait(function(): boolean
-				return count() < before
+				return count() < before and (into == nil or into() >= received + before - count())
 			end)
 		then
 			Log.log("CargoHold", `couldn't {string.lower(prefix)} item {item}`)
@@ -158,9 +159,19 @@ end
 
 function CargoHold.deposit(item: number, amount: number?): boolean
 	return CargoHold.open()
-		and move(CargoHold.DEPOSIT, CargoHold.INVENTORY_GROUP, CargoHold.INVENTORY_ITEMS, item, function(): number
-			return Inventory.count(item) or 0
-		end, amount)
+		and move(
+			CargoHold.DEPOSIT,
+			CargoHold.INVENTORY_GROUP,
+			CargoHold.INVENTORY_ITEMS,
+			item,
+			function(): number
+				return Inventory.count(item) or 0
+			end,
+			amount,
+			function(): number
+				return CargoHold.count(item) or 0
+			end
+		)
 end
 
 function CargoHold.deposit_held(): boolean

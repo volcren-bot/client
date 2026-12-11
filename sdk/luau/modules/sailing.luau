@@ -77,6 +77,7 @@ Sailing.SEGMENTS_AHEAD = 8
 Sailing.STOP_DRIFT = 3
 Sailing.STUCK_MS = 3600
 Sailing.STUCK_TILES = 0.5
+Sailing.BERTH_TILES = 3
 Sailing.LEAVE_MS = 15000
 Sailing.REVERSE_MS = 2400
 Sailing.SAIL_TIMEOUT_MS = 600000
@@ -394,6 +395,9 @@ function Sailing.control(option: string): boolean
 			return entry.id == id
 		end, false)
 	then
+		if option == Sailing.SET_SAILS and Sailing.can(Sailing.UNSET_SAILS) then
+			return true
+		end
 		Log.log("Sailing", `couldn't press {option}`)
 		return false
 	end
@@ -737,7 +741,9 @@ local function paint()
 			if item.avoid then
 				circle(d, item.color)
 			end
-			DebugDraw.label({ x = d.x + 0.5, y = d.y + 0.5 }, item.label, item.color, true)
+			if item.creature then
+				DebugDraw.label({ x = d.x + 0.5, y = d.y + 0.5 }, item.label, item.color, true)
+			end
 		end
 	end
 end
@@ -1112,7 +1118,7 @@ local function lay_still(x: number, y: number): boolean
 		return false
 	end
 	local bx, by = Sailing.position(boat)
-	return math.sqrt((bx - x) ^ 2 + (by - y) ^ 2) < Sailing.STUCK_TILES
+	return math.sqrt((bx - x) ^ 2 + (by - y) ^ 2) < Sailing.BERTH_TILES
 end
 
 local function pursue(line: { Point }, x: number, y: number, from: number): (number, Point)
@@ -1123,7 +1129,7 @@ local function pursue(line: { Point }, x: number, y: number, from: number): (num
 		local length = dx * dx + dy * dy
 		local t = if length == 0 then 1 else math.clamp(((x - a.x) * dx + (y - a.y) * dy) / length, 0, 1)
 		local gap = (x - a.x - dx * t) ^ 2 + (y - a.y - dy * t) ^ 2
-		if gap < best then
+		if gap <= best then
 			best, segment, along = gap, i, t
 		end
 	end
