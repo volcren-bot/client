@@ -299,7 +299,7 @@ fn shown(
     Some((name, height))
 }
 
-pub fn locs(request: i32) -> Result<Locs, Unavailable> {
+pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
     let memory = OwnMemory;
     let (Some(layout), Some(rules)) = (LAYOUT.get(), RULES.get()) else {
         return Err(Unavailable::NotFound);
@@ -307,8 +307,7 @@ pub fn locs(request: i32) -> Result<Locs, Unavailable> {
     if read::current_game_state(&memory, layout) != Some(game_state::LOGGED_IN) {
         return Err(Unavailable::NotInGame);
     }
-    let main = request & locs_request::MAIN_VIEW != 0;
-    let view = view(&memory, rules, main.then_some(decode::world::TOP_LEVEL_VIEW))
+    let view = view(&memory, rules, (view_id != ipc::state::OWN_VIEW).then_some(view_id))
         .ok_or(Unavailable::NotInGame)?;
     let definitions = super::definitions::get()?;
     let s = &rules.scene;

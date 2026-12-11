@@ -20,7 +20,7 @@ const SCENE_COORD: std::ops::Range<i32> = 0..256;
 pub fn args(request: &ModelRequest) -> Option<[i32; 4]> {
     match request.target {
         model_target::NPC | model_target::PLAYER => {
-            Some([request.target as i32, request.index, 0, 0])
+            Some([request.target as i32, request.index, 0, request.view])
         }
         model_target::LOC
             if request.loc_kind < 256
@@ -31,7 +31,7 @@ pub fn args(request: &ModelRequest) -> Option<[i32; 4]> {
                 model_target::LOC as i32,
                 (request.loc_kind as i32) << 16 | request.loc_x << 8 | request.loc_y,
                 request.loc_id,
-                request.loc_view,
+                request.view,
             ])
         }
         _ => None,
@@ -43,6 +43,7 @@ pub fn request(args: [i32; 4]) -> Option<ModelRequest> {
         target @ (model_target::NPC | model_target::PLAYER) => Some(ModelRequest {
             target,
             index: args[1],
+            view: args[3],
             ..ModelRequest::default()
         }),
         model_target::LOC => Some(ModelRequest {
@@ -51,7 +52,7 @@ pub fn request(args: [i32; 4]) -> Option<ModelRequest> {
             loc_x: args[1] >> 8 & 0xff,
             loc_y: args[1] & 0xff,
             loc_id: args[2],
-            loc_view: args[3],
+            view: args[3],
             ..ModelRequest::default()
         }),
         _ => None,
@@ -227,12 +228,13 @@ mod tests {
             loc_x: 52,
             loc_y: 103,
             loc_id: 5296,
-            loc_view: 321,
+            view: 321,
             ..ModelRequest::default()
         };
         let npc = ModelRequest {
             target: model_target::NPC,
             index: 1234,
+            view: 9,
             ..ModelRequest::default()
         };
         for model in [loc, npc] {

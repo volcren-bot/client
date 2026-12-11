@@ -624,7 +624,7 @@ pub mod model_target {
 pub const OWN_VIEW: i32 = -1;
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelRequest {
     pub index: i32,
     pub target: u32,
@@ -632,8 +632,23 @@ pub struct ModelRequest {
     pub loc_x: i32,
     pub loc_y: i32,
     pub loc_id: i32,
-    pub loc_view: i32,
+    pub view: i32,
     pub reserved: u32,
+}
+
+impl Default for ModelRequest {
+    fn default() -> Self {
+        Self {
+            index: 0,
+            target: 0,
+            loc_kind: 0,
+            loc_x: 0,
+            loc_y: 0,
+            loc_id: 0,
+            view: OWN_VIEW,
+            reserved: 0,
+        }
+    }
 }
 
 pub mod worker_kind {

@@ -33,7 +33,7 @@ pub fn on_work(done: HANDLE) {
                 }
             }
             Some(_) if request.kind == worker_kind::LOCS => {
-                match decode::worker::put(&super::scene::locs(request.args[0]), &mut reply.data) {
+                match decode::worker::put(&super::scene::locs(request.args[0], request.args[1]), &mut reply.data) {
                     Ok(length) => {
                         reply.length = length as u32;
                         worker_status::OK

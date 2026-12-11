@@ -267,7 +267,7 @@ fn world_mesh(state: &mut State, layout: &ipc::state::Layout) -> Option<Mesh> {
         .copied()
         .collect();
     let screen = projection::project_world(&OwnMemory, layout, &mut state.terrain, &points, || {
-        super::scene::locs(decode::locs::request::PLAYER_PLANE)
+        super::scene::locs(decode::locs::request::PLAYER_PLANE, ipc::state::OWN_VIEW)
             .ok()
             .map(|locs| projection::decorations(&locs))
     })

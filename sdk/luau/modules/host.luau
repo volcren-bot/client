@@ -588,6 +588,8 @@ export type Loc = {
 	kind: number,
 	x: number,
 	y: number,
+	map_x: number,
+	map_y: number,
 	plane: number,
 	scene_x: number,
 	scene_y: number,
@@ -1026,7 +1028,7 @@ return {
 	item_params = g.item_params :: (ids: { number }) -> { { [number]: CacheValue }? }?,
 	selected_widget = g.selected_widget :: () -> SelectedWidget?,
 	npcs = g.npcs :: () -> { Npc }?,
-	npc_model = g.npc_model :: (index: number) -> NpcModel?,
+	npc_model = g.npc_model :: (index: number, view: number?) -> NpcModel?,
 	npc_type_model = g.npc_type_model :: (
 		id: number,
 		animation: number,

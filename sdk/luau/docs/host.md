@@ -22,12 +22,12 @@ All are plain tables; see `host.luau` for every field.
 | `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `action`, `name`, `item_id`/`item_quantity`. |
 | `ItemSlot` | `slot`, item `id`, `quantity`. |
 | `ItemChange` / `Packet` / `ScriptRun` | What `Host.on_item_change`, `Host.on_packet` and `Host.on_script` pass. |
-| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), whose index only works with the other NPC functions in the boat's view; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
+| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), and another boat's view for the NPCs aboard it, listed last with their tile on the main map; an index only works with the other NPC functions together with its view; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
 | `NpcModel` | On-screen outline of an actor or object this frame (box corners, hull, faces). |
 | `Hitsplat` | `slot`, `kind`, `damage`, `cycle`. |
 | `Collision` | Corner `x`, `y`, `width`, `height`, `plane`, per-tile `flags`. |
 | `CacheLoc` / `CacheLocFilter` | An object the cache places on the map (`name`, tile, `plane`, size, `shape`, `rotation`, `actions`), and the filter for `Host.cache_locs`. |
-| `Loc` / `LocView` | A scene object with tile, size, shape and `clickable`; how an object id looks now (`name`, `actions`). |
+| `Loc` / `LocView` | A scene object with tile, `map_x`/`map_y` (its tile in its own view's map, which menu entries use), size, shape and `clickable`; how an object id looks now (`name`, `actions`). |
 | `GroundItem` | An item on the ground. |
 | `Projectile` | Graphic `id`, endpoints, start/end `cycle`, current position. See [Projectiles](projectiles.md). |
 | `SpotAnim` | Graphic `id`, tile, `plane`, start. See [Spot animations](spot_anims.md). |
@@ -836,14 +836,14 @@ end
 
 Definition:
 ```luau
-Host.npc_model: (index: number) -> NpcModel?
+Host.npc_model: (index: number, view: number?) -> NpcModel?
 ```
-On-screen outline of an NPC by `index`.
+On-screen outline of an NPC by `index` in `view` (default the player's own), as `Host.npcs` lists them.
 
 Example:
 ```luau
 local npc = (Host.npcs() or {})[1]
-print(npc and Host.npc_model(npc.index))
+print(npc and Host.npc_model(npc.index, npc.view))
 ```
 
 ## Host.npc_type_model
@@ -981,7 +981,7 @@ Host.locs: (plane: number?) -> { Loc }?
 ```
 Scene objects on a plane (default yours). `clickable` is the client's flag, which also makes the minimap draw a wall red: a clickable wall is a door, gate or curtain.
 
-Aboard a boat, the list also holds the objects of the sea and docks around it, on the player's plane of that map, with `view` set to that map (0). Their `x`, `y` and `scene_x`, `scene_y` are in that map, not the boat's, so distances to the player's tile mean nothing. `view` is nil for objects of the player's own map.
+Aboard a boat, the list also holds the objects of the sea and docks around it, on the player's plane of that map, with `view` set to that map (0). Their `x`, `y` and `scene_x`, `scene_y` are in that map, not the boat's, so distances to the player's tile mean nothing. Objects aboard other boats follow, with `view` set to that boat's map and `x`, `y` on the main map where the boat now is, while `map_x`, `map_y` stay in the boat's own map, as its menu entries name them. `view` is nil for objects of the player's own map.
 
 Example:
 ```luau

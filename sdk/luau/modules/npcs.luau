@@ -88,7 +88,7 @@ function Npcs.refresh(npc: Npc): Npc?
 		return nil
 	end
 	for _, other in ipairs(all) do
-		if other.index == npc.index then
+		if other.index == npc.index and other.view == npc.view then
 			return other
 		end
 	end
@@ -96,7 +96,7 @@ function Npcs.refresh(npc: Npc): Npc?
 end
 
 function Npcs.model(npc: Npc): NpcModel?
-	return (Host.npc_model(npc.index))
+	return (Host.npc_model(npc.index, npc.view))
 end
 
 function Npcs.clickbox(npc: Npc): Clickbox?
@@ -131,7 +131,7 @@ function Npcs.hovered(npc: Npc): boolean
 end
 
 function Npcs.projected(npc: Npc, at: Tile): Clickbox?
-	local cuboid = Projection.cuboid(npc.local_x, npc.local_y, 1, nil, at)
+	local cuboid = Projection.cuboid(npc.local_x, npc.local_y, 1, nil, at, nil, nil, npc.view)
 	if cuboid == nil then
 		return nil
 	end
@@ -143,7 +143,7 @@ local function clickbox_of(npc: Npc): Clickbox.Aim
 		return Npcs.clickbox(npc)
 	end, function()
 		local now = Npcs.refresh(npc)
-		return if now then { x = now.local_x, y = now.local_y } else nil
+		return if now then { x = now.local_x, y = now.local_y, world_view = now.view } else nil
 	end, npc.name)
 end
 
@@ -184,7 +184,10 @@ function Npcs.click(npc: Npc, button: Mouse.Button?, spam: number?): boolean
 end
 
 local function act_of(npc: Npc): Clickbox.ActTarget
-	return { model = { target = "npc", index = npc.index }, entry = { kind = MENU_NPC, index = npc.index } }
+	return {
+		model = { target = "npc", index = npc.index, view = npc.view },
+		entry = { kind = MENU_NPC, index = npc.index },
+	}
 end
 
 function Npcs.interact(

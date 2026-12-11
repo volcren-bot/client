@@ -259,7 +259,7 @@ fn dispatch(args: &[&str]) -> String {
             })
         }
         ["npc-model", pid, index] => checked(args, "npc-model command", || {
-            Some(injector::npc_model(num(pid)?, num(index)?))
+            Some(injector::npc_model(num(pid)?, num(index)?, None))
         }),
         ["player-model", pid, index] => checked(args, "player-model command", || {
             Some(injector::player_model(num(pid)?, num(index)?))

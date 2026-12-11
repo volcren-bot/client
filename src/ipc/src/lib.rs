@@ -21,7 +21,7 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 76;
+pub const PROTOCOL_VERSION: u8 = 77;
 
 pub struct Mapped<'a, T> {
     ptr: NonNull<T>,

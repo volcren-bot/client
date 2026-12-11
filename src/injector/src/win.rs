@@ -1096,12 +1096,17 @@ pub(crate) fn act_state(pid: u32) -> Result<ActState, String> {
         .ok_or_else(|| "the agent kept rewriting its act state".to_owned())
 }
 
-pub fn npc_model(pid: u32, npc_index: i32) -> Result<Option<crate::EntityModel>, String> {
+pub fn npc_model(
+    pid: u32,
+    npc_index: i32,
+    view: Option<i32>,
+) -> Result<Option<crate::EntityModel>, String> {
     model(
         pid,
         ModelRequest {
             index: npc_index,
             target: model_target::NPC,
+            view: view.unwrap_or(ipc::state::OWN_VIEW),
             ..Default::default()
         },
     )
@@ -1281,16 +1286,20 @@ pub fn loc_model(
             loc_x: scene_x,
             loc_y: scene_y,
             loc_id: id,
-            loc_view: view.unwrap_or(ipc::state::OWN_VIEW),
+            view: view.unwrap_or(ipc::state::OWN_VIEW),
             ..Default::default()
         },
     )
 }
 
 fn locs_state(pid: u32, request: i32) -> Result<decode::locs::Locs, String> {
+    view_locs_state(pid, request, ipc::state::OWN_VIEW)
+}
+
+fn view_locs_state(pid: u32, request: i32, view: i32) -> Result<decode::locs::Locs, String> {
     use decode::locs::Unavailable;
     let answer: Result<decode::locs::Locs, Unavailable> =
-        ask_worker(pid, worker_kind::LOCS, [request, 0, 0, 0])
+        ask_worker(pid, worker_kind::LOCS, [request, view, 0, 0])
             .ok_or("agent didn't answer with the locs (still starting, or the worker is busy)")?;
     answer.map_err(|why| {
         match why {
@@ -1336,7 +1345,8 @@ fn cached_locs(pid: u32) -> Result<Arc<decode::locs::Locs>, String> {
 }
 
 pub fn locs(pid: u32, plane: Option<i32>) -> Result<Vec<crate::Loc>, String> {
-    use decode::locs::request::{MAIN_VIEW, PLAYER_PLANE};
+    use decode::locs::request::PLAYER_PLANE;
+    use decode::world::TOP_LEVEL_VIEW;
     let request = match plane {
         Some(plane @ 0..=3) => plane,
         Some(plane) => return Err(format!("there is no plane {plane}")),
@@ -1344,9 +1354,29 @@ pub fn locs(pid: u32, plane: Option<i32>) -> Result<Vec<crate::Loc>, String> {
     };
     let own = locs_state(pid, request)?;
     let mut list = loc_list(&own, None);
-    if own.view != decode::world::TOP_LEVEL_VIEW {
-        let main = locs_state(pid, PLAYER_PLANE | MAIN_VIEW)?;
+    if own.view != TOP_LEVEL_VIEW {
+        let main = view_locs_state(pid, PLAYER_PLANE, TOP_LEVEL_VIEW)?;
         list.extend(loc_list(&main, Some(main.view)));
+    }
+    let (layout, memory) = world_reader(pid)?;
+    let boats = world::world_entities(&memory, &layout.world).unwrap_or_default();
+    for view in boats.iter().map(|b| b.view_id).filter(|&v| v != own.view) {
+        let (Ok(locs), Some(placer)) = (
+            view_locs_state(pid, PLAYER_PLANE, view),
+            world::main_placer(&memory, &layout.world, view),
+        ) else {
+            continue;
+        };
+        list.extend(loc_list(&locs, Some(view)).into_iter().map(|mut loc| {
+            let centre = [
+                loc.scene_x * 128 + i32::from(loc.size_x) * 64,
+                loc.scene_y * 128 + i32::from(loc.size_y) * 64,
+            ];
+            let [x, y] = placer.tile(centre);
+            loc.x = x - (i32::from(loc.size_x) - 1) / 2;
+            loc.y = y - (i32::from(loc.size_y) - 1) / 2;
+            loc
+        }));
     }
     Ok(list)
 }
@@ -1374,6 +1404,8 @@ fn loc_list(reply: &decode::locs::Locs, view: Option<i32>) -> Vec<crate::Loc> {
             kind: l.kind,
             x: reply.base_x + l.x as i32,
             y: reply.base_y + l.y as i32,
+            map_x: reply.base_x + l.x as i32,
+            map_y: reply.base_y + l.y as i32,
             plane: l.plane as i32,
             scene_x: l.x as i32,
             scene_y: l.y as i32,
@@ -2125,6 +2157,8 @@ fn cache_climbables(
                 kind,
                 x,
                 y,
+                map_x: x,
+                map_y: y,
                 plane: p.plane as i32,
                 scene_x: 0,
                 scene_y: 0,

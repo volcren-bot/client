@@ -839,6 +839,8 @@ mod tests {
             kind,
             x,
             y,
+            map_x: x,
+            map_y: y,
             plane: 0,
             scene_x: x,
             scene_y: y,

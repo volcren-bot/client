@@ -150,10 +150,18 @@ fn on_camera(camera: &decode::camera::Camera, d: &Drawn, offset: [i32; 3]) -> Op
 
 type Models = (Vec<Projected>, i32);
 
-fn actor(target: u32, index: i32) -> Result<u64, i32> {
+fn actor(target: u32, index: i32, view: i32) -> Result<u64, i32> {
     let memory = OwnMemory;
     let layout = LAYOUT.get().ok_or(model_status::NOT_FOUND)?;
-    let (view, _) = read::local_player(&memory, layout).ok_or(model_status::NOT_IN_GAME)?;
+    let view = if view == OWN_VIEW {
+        read::local_player(&memory, layout)
+            .ok_or(model_status::NOT_IN_GAME)?
+            .0
+    } else {
+        let client = read::client(&memory, layout).ok_or(model_status::NOT_IN_GAME)?;
+        read::table_get(&memory, client + layout.player.world_views as u64, view)
+            .ok_or(model_status::NO_NPC)?
+    };
     let table = if target == model_target::PLAYER {
         layout.player.players
     } else {
@@ -165,14 +173,14 @@ fn actor(target: u32, index: i32) -> Result<u64, i32> {
 fn renderables(request: &ModelRequest) -> Result<(Vec<u64>, Option<u64>), i32> {
     match request.target {
         model_target::LOC => super::scene::loc_renderables(
-            (request.loc_view != OWN_VIEW).then_some(request.loc_view),
+            (request.view != OWN_VIEW).then_some(request.view),
             request.loc_kind as u8,
             request.loc_x,
             request.loc_y,
             request.loc_id,
         )
         .ok_or(model_status::NO_NPC),
-        target => actor(target, request.index).map(|actor| (vec![actor], None)),
+        target => actor(target, request.index, request.view).map(|actor| (vec![actor], None)),
     }
 }
 

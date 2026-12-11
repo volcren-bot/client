@@ -5,7 +5,6 @@ pub mod request {
     pub const ALL_PLANES: i32 = 4;
     pub const CLICKABLE_ONLY: i32 = 0x100;
     pub const PLANES: i32 = 0xff;
-    pub const MAIN_VIEW: i32 = 0x200;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

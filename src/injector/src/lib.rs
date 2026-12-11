@@ -171,6 +171,8 @@ pub struct Loc {
     pub kind: u8,
     pub x: i32,
     pub y: i32,
+    pub map_x: i32,
+    pub map_y: i32,
     pub plane: i32,
     pub scene_x: i32,
     pub scene_y: i32,

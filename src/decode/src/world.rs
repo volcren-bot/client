@@ -566,13 +566,19 @@ fn npc_list_in(memory: &impl Memory, layout: &WorldLayout, view: u64) -> Option<
 
 fn npc_lists(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<(ActorList, i32)>> {
     let client = client(memory, layout)?;
+    let views = client + layout.world_views as u64;
     let own = memory.i32(client + layout.world_view_id as u64)?;
     let mut lists = vec![(npc_list(memory, layout)?, own)];
-    if own != TOP_LEVEL_VIEW
-        && let Some(top) = table_get(memory, client + layout.world_views as u64, TOP_LEVEL_VIEW)
-        && let Some(list) = npc_list_in(memory, layout, top)
-    {
-        lists.push((list, TOP_LEVEL_VIEW));
+    let others = world_entities(memory, layout)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entity| entity.view_id)
+        .chain(std::iter::once(TOP_LEVEL_VIEW))
+        .filter(|&view| view != own);
+    for view in others {
+        if let Some(list) = table_get(memory, views, view).and_then(|v| npc_list_in(memory, layout, v)) {
+            lists.push((list, view));
+        }
     }
     Some(lists)
 }
@@ -630,11 +636,48 @@ pub fn player_objects(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<
 }
 
 pub fn npcs(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Npc>> {
+    let own = own_view_id(memory, layout)?;
     let mut found = Vec::new();
     for ((list, base), view) in npc_lists(memory, layout)? {
-        found.extend(npcs_in(memory, layout, list, base, view)?);
+        if view == own || view == TOP_LEVEL_VIEW {
+            found.extend(npcs_in(memory, layout, list, base, view)?);
+            continue;
+        }
+        let Some(placed) = main_placer(memory, layout, view) else {
+            continue;
+        };
+        for mut npc in npcs_in(memory, layout, list, base, view).unwrap_or_default() {
+            [npc.x, npc.y] = placed.tile([npc.local_x, npc.local_y]);
+            found.push(npc);
+        }
     }
     Some(found)
+}
+
+pub struct MainPlacer {
+    placement: Placement,
+    base: [i32; 2],
+}
+
+impl MainPlacer {
+    pub fn tile(&self, local: [i32; 2]) -> [i32; 2] {
+        let [x, y] = self.placement.to_main(local.map(|v| v as f32));
+        [
+            self.base[0] + (x.floor() as i32 >> 7),
+            self.base[1] + (y.floor() as i32 >> 7),
+        ]
+    }
+}
+
+pub fn main_placer(memory: &impl Memory, layout: &WorldLayout, view: i32) -> Option<MainPlacer> {
+    let placement = placement(memory, layout, view)?;
+    let client = client(memory, layout)?;
+    let top = table_get(memory, client + layout.world_views as u64, TOP_LEVEL_VIEW)?;
+    let (x, y) = i32_pair(memory, top + layout.base_x as u64)?;
+    Some(MainPlacer {
+        placement,
+        base: [x, y],
+    })
 }
 
 fn npcs_in(

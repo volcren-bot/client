@@ -155,7 +155,7 @@ mod offline {
         fn enum_def(u32, i32) -> Option<crate::config::EnumDef>;
         fn item_params(u32, &[i32]) -> Vec<Option<BTreeMap<u32, crate::config::Value>>>;
         fn npcs(u32) -> Vec<Npc>;
-        fn npc_model(u32, i32) -> Option<EntityModel>;
+        fn npc_model(u32, i32, Option<i32>) -> Option<EntityModel>;
         fn loc_model(u32, Option<i32>, u8, i32, i32, i32) -> Option<EntityModel>;
         fn ground_items(u32) -> Vec<GroundItem>;
         fn projectiles(u32) -> Vec<Projectile>;
@@ -1057,7 +1057,7 @@ fn act_spec(spec: &mlua::Table) -> mlua::Result<crate::Act> {
             loc_x: model.get("scene_x")?,
             loc_y: model.get("scene_y")?,
             loc_id: model.get("id")?,
-            loc_view: model
+            view: model
                 .get::<Option<i32>>("view")?
                 .unwrap_or(ipc::state::OWN_VIEW),
             ..Default::default()
@@ -1065,6 +1065,9 @@ fn act_spec(spec: &mlua::Table) -> mlua::Result<crate::Act> {
         "npc" => ModelRequest {
             target: model_target::NPC,
             index: model.get("index")?,
+            view: model
+                .get::<Option<i32>>("view")?
+                .unwrap_or(ipc::state::OWN_VIEW),
             ..Default::default()
         },
         "player" => ModelRequest {
@@ -2014,8 +2017,8 @@ pub fn run_with_modules(
     )?;
     s.query("item_params", |pid, ids: Vec<i32>| item_params(pid, &ids))?;
     s.read("npcs", npcs)?;
-    s.query("npc_model", |pid, index: i32| {
-        Ok(npc_model(pid, index)?.map(script_model))
+    s.query("npc_model", |pid, (index, view): (i32, Option<i32>)| {
+        Ok(npc_model(pid, index, view)?.map(script_model))
     })?;
     s.query("npc_sizes", |pid, indices: Vec<i32>| {
         npc_sizes(pid, &indices)

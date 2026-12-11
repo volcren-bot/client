@@ -100,7 +100,7 @@ end
 local MENU_LOC = 3
 
 function Objects.owns(loc: Loc, entry: MenuEntry): boolean
-	return entry.kind == MENU_LOC and entry.id == loc.id and entry.x == loc.x and entry.y == loc.y
+	return entry.kind == MENU_LOC and entry.id == loc.id and entry.x == loc.map_x and entry.y == loc.map_y
 end
 
 function Objects.hovered(loc: Loc): boolean
@@ -178,7 +178,7 @@ local function act_of(loc: Loc): Clickbox.ActTarget
 			view = loc.view,
 			id = loc.id,
 		},
-		entry = { kind = MENU_LOC, id = loc.id, x = loc.x, y = loc.y },
+		entry = { kind = MENU_LOC, id = loc.id, x = loc.map_x, y = loc.map_y },
 	}
 end
 

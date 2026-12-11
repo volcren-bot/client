@@ -68,6 +68,8 @@ mod tests {
             kind: 10,
             x: 0,
             y: 0,
+            map_x: 0,
+            map_y: 0,
             plane: 0,
             scene_x: 0,
             scene_y: 0,
