@@ -26,6 +26,8 @@ const SCRIPT_RUNS_PER_READ: usize = 2000;
 #[cfg(windows)]
 const VARC_CHANGES_PER_READ: usize = 1000;
 #[cfg(windows)]
+const AGENT_LOG_LINES_PER_READ: usize = 2048;
+#[cfg(windows)]
 const ITEM_CHANGES_PER_READ: usize = 2000;
 #[cfg(windows)]
 const ITEM_CHANGES_MAX_WAIT_MS: u64 = 5000;
@@ -131,7 +133,6 @@ fn dispatch(args: &[&str]) -> String {
         }),
         ["unload", pid] => with_pid(pid, injector::unload),
         ["status", pid] => with_pid(pid, |pid| Ok(injector::connection(pid))),
-        ["console", pid] => with_pid(pid, injector::open_console),
         ["state", pid] => with_pid(pid, injector::game_state),
         ["name", pid, name] => with_pid(pid, |pid| injector::set_display_name(pid, name)),
         ["hider", pid] => with_pid(pid, |pid| injector::hider(pid).map(injector::hider_names)),
@@ -419,6 +420,9 @@ fn dispatch(args: &[&str]) -> String {
         ["scripts", pid, since] => page(pid, since, |pid, since| {
             injector::script_runs(pid, since, SCRIPT_RUNS_PER_READ)
         }),
+        ["agent-log", pid, since] => page(pid, since, |pid, since| {
+            injector::agent_log(pid, since, AGENT_LOG_LINES_PER_READ)
+        }),
         ["varc-changes", pid, since] => page(pid, since, |pid, since| {
             injector::varc_changes(pid, since, VARC_CHANGES_PER_READ)
         }),
@@ -491,7 +495,7 @@ fn run() -> ExitCode {
 
     if args.is_empty() {
         eprintln!(
-            "Usage: injector list | agent-version | load <pid> [<style> <r> <g> <b> <size>] | unload <pid> | status <pid> | state <pid> | console <pid>"
+            "Usage: injector list | agent-version | load <pid> [<style> <r> <g> <b> <size>] | unload <pid> | status <pid> | state <pid> | agent-log <pid> <since>"
         );
         eprintln!(
             "       injector widget <pid> <group> <child> | children <pid> <group> <child> | interfaces <pid> | screenshot <pid> <file.bmp>"

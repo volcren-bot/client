@@ -65,7 +65,7 @@ unsafe fn hook_draw(app: u64) {
         .and_then(|vtable| memory.ptr(vtable + slot))
         .filter(|&address| (base..end).contains(&address))
     else {
-        println!("[Agent]: The frame's draw step isn't in the client image.\r\n");
+        agent_log!("The frame's draw step isn't in the client image.");
         return;
     };
     let Some(detour) = detour::create::<Step>(address, draw, "frame draw step") else {
@@ -75,12 +75,12 @@ unsafe fn hook_draw(app: u64) {
     match detour.enable() {
         Ok(()) => {
             ACTIVE.store(true, Ordering::Release);
-            println!(
-                "[Agent]: Frame draw step hooked at +{:#x}.\r\n",
+            agent_log!(
+                "Frame draw step hooked at +{:#x}.",
                 address - base
             );
         }
-        Err(error) => println!("[Agent]: Failed to enable the frame draw step hook: {error}.\r\n"),
+        Err(error) => agent_log!("Failed to enable the frame draw step hook: {error}."),
     }
 }
 

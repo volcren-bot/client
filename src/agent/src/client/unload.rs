@@ -37,18 +37,18 @@ impl Drop for HookCall {
 
 pub unsafe fn unload(events: &[HANDLE]) {
     if !wndproc_can_be_restored() {
-        println!("[Agent]: Cannot unload: the window procedure was hooked again after agent.\r\n");
+        agent_log!("Cannot unload: the window procedure was hooked again after agent.");
         return;
     }
 
-    println!("[Agent]: Unloading.\r\n");
+    agent_log!("Unloading.");
     super::proxy::stop();
     super::hider::stop();
     super::drawn::stop();
     unhook_all();
 
     if !wait_for_hook_calls() {
-        println!("[Agent]: Cannot unload: a hook call is still running. agent stays loaded with its hooks off.\r\n");
+        agent_log!("Cannot unload: a hook call is still running. agent stays loaded with its hooks off.");
         return;
     }
 
@@ -71,7 +71,8 @@ pub unsafe fn unload(events: &[HANDLE]) {
         let _ = CloseHandle(event);
     }
 
-    println!("[Agent]: Unloaded.\r\n");
+    agent_log!("Unloaded.");
+    super::agent_log::close();
     FreeLibraryAndExitThread(module(), 0);
 }
 

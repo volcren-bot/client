@@ -60,14 +60,14 @@ pub fn create(pid: u32) {
             world_shapes::SIZE as u32,
             PCSTR(name.as_ptr().cast()),
         ) else {
-            println!(
-                "[Agent]: Cannot create the world shapes mapping; world drawings are off.\r\n"
+            agent_log!(
+                "Cannot create the world shapes mapping; world drawings are off."
             );
             return;
         };
         let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, world_shapes::SIZE);
         let Some(world) = NonNull::new(view.Value.cast()) else {
-            println!("[Agent]: Cannot map the world shapes; world drawings are off.\r\n");
+            agent_log!("Cannot map the world shapes; world drawings are off.");
             let _ = CloseHandle(mapping);
             return;
         };

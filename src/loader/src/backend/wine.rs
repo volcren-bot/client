@@ -250,8 +250,12 @@ pub fn unload(target: &Target, settings: &Settings) -> Result<(), String> {
     call(target, settings, "unload", &[])
 }
 
-pub fn console(target: &Target, settings: &Settings) -> Result<(), String> {
-    call(target, settings, "console", &[])
+pub fn agent_log(
+    target: &Target,
+    settings: &Settings,
+    since: u64,
+) -> Result<injector::AgentLogPage, String> {
+    call(target, settings, "agent-log", &[&since.to_string()])
 }
 
 pub fn draw(target: &Target, settings: &Settings, overlay: &Overlay) -> Result<(), String> {

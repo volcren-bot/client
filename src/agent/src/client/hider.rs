@@ -414,7 +414,7 @@ pub fn stop() {
     let start = Instant::now();
     while !STOPPED.load(Ordering::Acquire) {
         if start.elapsed() > STOP_TIMEOUT {
-            println!("[Agent]: No frame was drawn to show hidden entities again, leaving them hidden.\r\n");
+            agent_log!("No frame was drawn to show hidden entities again, leaving them hidden.");
             return;
         }
         sleep(Duration::from_millis(10));

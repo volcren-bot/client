@@ -61,13 +61,13 @@ impl<T> SharedLog<T> {
                 size as u32,
                 PCSTR(name.as_ptr().cast()),
             ) else {
-                println!("[Agent]: Cannot create the {what} log shared memory.\r\n");
+                agent_log!("Cannot create the {what} log shared memory.");
                 return false;
             };
             let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size);
             let Some(view) = NonNull::new(view.Value.cast()) else {
                 let _ = CloseHandle(mapping);
-                println!("[Agent]: Cannot map the {what} log.\r\n");
+                agent_log!("Cannot map the {what} log.");
                 return false;
             };
             init(Mapped::attach(view));

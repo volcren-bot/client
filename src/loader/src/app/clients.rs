@@ -199,7 +199,6 @@ impl LoaderApp {
         match action {
             ClientAction::Load => self.load(target),
             ClientAction::Unload => self.unload(target),
-            ClientAction::Console => self.console(target),
         }
     }
 
@@ -224,7 +223,6 @@ impl LoaderApp {
                 (ICON_LOAD, "Load"),
                 (ICON_UPDATE, "Reload"),
                 (ICON_UNLOAD, "Unload"),
-                (ICON_CONSOLE, "Console"),
             ],
         );
         let button = |id: &'static str,
@@ -267,19 +265,6 @@ impl LoaderApp {
                 ClientAction::Unload,
                 cx,
             ))
-            .child(
-                button(
-                    "console",
-                    ICON_CONSOLE,
-                    "Console",
-                    can_unload,
-                    ClientAction::Console,
-                    cx,
-                )
-                .tooltip(widgets::tooltip(
-                    "Opens agent's console window in the client.",
-                )),
-            )
     }
 
     fn render_client_options(&self, ui: &Ui, window: &Window, cx: &mut Context<Self>) -> Div {

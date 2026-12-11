@@ -266,6 +266,20 @@ pub fn read_snapshot(
     Some(snapshot(&state, &containers))
 }
 
+pub fn read_agent_log(targets: &[Target], settings: &Settings, names: &[String]) -> Option<String> {
+    let mut lines = Vec::new();
+    for target in targets {
+        let Ok(page) = backend::agent_log(target, settings, 0) else {
+            continue;
+        };
+        if targets.len() > 1 {
+            lines.push(format!("Client {}:", target.client.pid));
+        }
+        lines.extend(page.lines);
+    }
+    Some(scrubbed_log(&lines, names)).filter(|log| !log.is_empty())
+}
+
 pub fn scrubbed_log(log: &[String], names: &[String]) -> String {
     scrub(&tail(log, MAX_LOG_BYTES), names)
 }
@@ -290,6 +304,8 @@ pub struct Record {
     pub session_id: String,
     pub title: String,
     pub log: String,
+    #[serde(default)]
+    pub agent_log: Option<String>,
     pub snapshot: Option<Value>,
     #[serde(default)]
     pub settings: Option<Value>,
@@ -899,6 +915,7 @@ pub fn report(
         target,
         description,
         log: Some(scrubbed_log(log, names)).filter(|log| !log.is_empty()),
+        agent_log: None,
         snapshot,
         diagnostics,
         settings: scrubbed_settings(settings, names),
@@ -1200,6 +1217,7 @@ mod tests {
             session_id: "s".into(),
             title: "t".into(),
             log: "l".into(),
+            agent_log: Some("a".into()),
             snapshot: Some(json!({ "a": 1 })),
             settings: Some(json!({ "food": "Shark" })),
             ended_at: 5,

@@ -38,6 +38,7 @@ use crate::update;
 use crate::wake::Wake;
 
 mod accounts_page;
+mod agent_log;
 mod antiban_page;
 mod chrome;
 mod clients;
@@ -125,6 +126,10 @@ enum Event {
         result: Result<Option<Vec<injector::PacketLayout>>, String>,
     },
     ScriptNames(Result<crate::script_names::Names, String>),
+    AgentLog {
+        pid: u32,
+        result: Result<injector::AgentLogPage, String>,
+    },
     ScriptRuns {
         pid: u32,
         result: Result<crate::script_log::Poll, String>,
@@ -562,7 +567,6 @@ const ICON_PIPE: &str = "\u{f07e5}";
 const ICON_OPEN_RUN: &str = "\u{f08e}";
 const ICON_LOAD: &str = "\u{f1e6}";
 const ICON_UNLOAD: &str = "\u{f052}";
-const ICON_CONSOLE: &str = "\u{f120}";
 const ICON_SIGN_OUT: &str = "\u{f08b}";
 
 const PAUSE_BUTTONS: [(&str, &str); 2] = [(ICON_PAUSE, "Pause"), (ICON_START, "Resume")];
@@ -778,7 +782,6 @@ const SIDEBAR_HANDLE_WIDTH: f32 = 18.0;
 enum ClientAction {
     Load,
     Unload,
-    Console,
 }
 
 const DEV_TOGGLES: [&str; 25] = [
@@ -1335,6 +1338,7 @@ enum BreaksTab {
 enum LogTab {
     Loader,
     Run(u64),
+    Agent(u32),
 }
 
 pub struct LoaderApp {
@@ -1395,6 +1399,7 @@ pub struct LoaderApp {
     busy: bool,
     log_tab: LogTab,
     log_collapsed: bool,
+    agent_logs: HashMap<u32, agent_log::AgentLog>,
     followed_tab: (Page, Option<u64>),
     loader_log: Log,
     output_ui: output::Ui,
@@ -1540,6 +1545,7 @@ impl LoaderApp {
             busy: false,
             log_tab: LogTab::Loader,
             log_collapsed: false,
+            agent_logs: HashMap::new(),
             followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
@@ -2387,18 +2393,31 @@ impl LoaderApp {
         let bug = kind == ReportKind::Bug;
         let diagnostics =
             bug.then(|| feedback::diagnostics(&versions, self.settings.include_system_info));
-        let log = bug.then(|| {
-            let mut names: Vec<String> = self.runs.iter().flat_map(|r| r.names.clone()).collect();
-            names.extend(crate::script::read(&self.accounts).names());
-            feedback::scrubbed_log(&self.loader_log.texts(), &names)
-        });
-        let (tx, wake, api) = (self.tx.clone(), self.wake.clone(), self.api.clone());
+        let mut names: Vec<String> = self.runs.iter().flat_map(|r| r.names.clone()).collect();
+        names.extend(crate::script::read(&self.accounts).names());
+        let log = bug.then(|| feedback::scrubbed_log(&self.loader_log.texts(), &names));
+        let loaded: Vec<Target> = self
+            .targets
+            .iter()
+            .filter(|t| t.client.loaded.is_some())
+            .cloned()
+            .collect();
+        let (tx, wake, api, settings) = (
+            self.tx.clone(),
+            self.wake.clone(),
+            self.api.clone(),
+            self.settings.clone(),
+        );
         thread::spawn(move || {
+            let agent_log = bug
+                .then(|| feedback::read_agent_log(&loaded, &settings, &names))
+                .flatten();
             let report = crate::api::models::Report {
                 kind,
                 target: None,
                 description,
                 log: log.filter(|log| !log.is_empty()),
+                agent_log,
                 snapshot: None,
                 diagnostics,
                 settings: None,
@@ -2449,16 +2468,21 @@ impl LoaderApp {
             let report = match live {
                 Some((log, mut names, client, values)) => {
                     let snapshot = client
-                        .and_then(|client| feedback::read_snapshot(&client, &settings, &mut names));
-                    feedback::report(
-                        Some(target),
-                        description,
-                        &log,
-                        &names,
-                        snapshot,
-                        values.as_ref(),
-                        diagnostics,
-                    )
+                        .as_ref()
+                        .and_then(|client| feedback::read_snapshot(client, &settings, &mut names));
+                    let agent_log = feedback::read_agent_log(client.as_slice(), &settings, &names);
+                    crate::api::models::Report {
+                        agent_log,
+                        ..feedback::report(
+                            Some(target),
+                            description,
+                            &log,
+                            &names,
+                            snapshot,
+                            values.as_ref(),
+                            diagnostics,
+                        )
+                    }
                 }
                 None => {
                     let record = bug.then(|| feedback::load_record(&session_id)).flatten();
@@ -2470,6 +2494,7 @@ impl LoaderApp {
                             .as_ref()
                             .map(|r| r.log.clone())
                             .filter(|log| !log.is_empty()),
+                        agent_log: record.as_ref().and_then(|r| r.agent_log.clone()),
                         snapshot: record.as_ref().and_then(|r| r.snapshot.clone()),
                         diagnostics,
                         settings: record.and_then(|r| r.settings),
@@ -2503,13 +2528,16 @@ impl LoaderApp {
         );
         self.feedback.fetched_at = None;
         self.background(move |settings| {
-            let snapshot =
-                target.and_then(|target| feedback::read_snapshot(&target, &settings, &mut names));
+            let snapshot = target
+                .as_ref()
+                .and_then(|target| feedback::read_snapshot(target, &settings, &mut names));
             let log = feedback::scrubbed_log(&log, &names);
+            let agent_log = feedback::read_agent_log(target.as_slice(), &settings, &names);
             let record = feedback::Record {
                 session_id,
                 title,
                 log,
+                agent_log,
                 snapshot,
                 settings: feedback::scrubbed_settings(values.as_ref(), &names),
                 ended_at: crate::paths::unix_secs(),
@@ -3001,15 +3029,6 @@ impl LoaderApp {
         });
     }
 
-    fn console(&mut self, target: Target) {
-        let pid = target.client.pid;
-        self.spawn(move |settings| Event::Done {
-            pid,
-            what: "Opening the console",
-            result: backend::console(&target, &settings),
-        });
-    }
-
     fn set_cursor(&mut self, target: Target) {
         let pid = target.client.pid;
         let cursor = self.cursor;
@@ -3190,6 +3209,7 @@ impl LoaderApp {
                     | Event::Packets { .. }
                     | Event::PacketLayouts { .. }
                     | Event::Vars { .. }
+                    | Event::AgentLog { .. }
                     | Event::ScriptRuns { .. }
                     | Event::Inventory { .. }
                     | Event::Icons { .. }
@@ -3586,6 +3606,7 @@ impl LoaderApp {
                         }
                     }
                 }
+                Event::AgentLog { pid, result } => self.agent_log_read(pid, result),
                 Event::Vars { pid, result } => {
                     let piped = self.dev_of(pid).map(|dev| {
                         dev.vars.finish(pid, Instant::now(), result, |id| known_varp(id).map(str::to_owned));
@@ -3962,9 +3983,13 @@ impl LoaderApp {
     }
 
     fn repair_log_tab(&mut self) {
-        if let LogTab::Run(id) = self.log_tab
-            && self.run_by_id(id).is_none()
-        {
+        self.forget_agent_logs();
+        let gone = match self.log_tab {
+            LogTab::Run(id) => self.run_by_id(id).is_none(),
+            LogTab::Agent(pid) => loaded_in(&self.targets, Some(pid)).is_none(),
+            LogTab::Loader => false,
+        };
+        if gone {
             self.log_tab = LogTab::Loader;
         }
     }
@@ -4386,6 +4411,7 @@ impl LoaderApp {
     fn log_ref(&self, tab: LogTab) -> &Log {
         match tab {
             LogTab::Run(id) => self.run_by_id(id).map_or(&self.loader_log, |run| &run.log),
+            LogTab::Agent(pid) => self.agent_log_ref(pid).unwrap_or(&self.loader_log),
             LogTab::Loader => &self.loader_log,
         }
     }
@@ -4396,6 +4422,7 @@ impl LoaderApp {
                 Some(run) => &mut run.log,
                 None => &mut self.loader_log,
             },
+            LogTab::Agent(pid) => self.agent_log_mut(pid),
             LogTab::Loader => &mut self.loader_log,
         }
     }
@@ -4611,6 +4638,7 @@ impl LoaderApp {
         self.tiles_ui();
         self.poll_packets();
         self.poll_vars();
+        self.poll_agent_log();
         self.poll_script_log();
         self.poll_inventory();
         self.poll_icons();

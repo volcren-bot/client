@@ -635,7 +635,7 @@ unsafe fn install<T: Function>(
         .ok()
         .and_then(|module| GetProcAddress(module, name))
     else {
-        println!("[Agent]: Proxy: {what} not found.\r\n");
+        agent_log!("Proxy: {what} not found.");
         return false;
     };
     let hooked = GenericDetour::new(T::from_ptr(address as usize as *const ()), detour)
@@ -643,7 +643,7 @@ unsafe fn install<T: Function>(
     match hooked {
         Ok(hook) => slot.set(hook).is_ok(),
         Err(why) => {
-            println!("[Agent]: Proxy: couldn't hook {what}: {why}.\r\n");
+            agent_log!("Proxy: couldn't hook {what}: {why}.");
             false
         }
     }
@@ -684,7 +684,7 @@ fn own_handles() -> Vec<usize> {
             continue;
         }
         if status < 0 {
-            println!("[Agent]: Proxy: couldn't list the client's handles ({status:#x}).\r\n");
+            agent_log!("Proxy: couldn't list the client's handles ({status:#x}).");
             return Vec::new();
         }
         let room = (buffer.len() * 8 - 16) / size_of::<HandleEntry>();
@@ -808,7 +808,7 @@ fn adopt(sequence: u32, setting: Setting, hooked: bool) {
     };
     let dropped = sweep(keep.as_deref());
     if dropped > 0 {
-        println!("[Agent]: Proxy: shut down {dropped} connections that didn't go through it.\r\n");
+        agent_log!("Proxy: shut down {dropped} connections that didn't go through it.");
     }
     if let Some(status) = status() {
         status.dropped.fetch_add(dropped, Ordering::Relaxed);
@@ -823,7 +823,7 @@ fn watch(hooked: bool) {
         if adopted != Some(sequence) {
             let result = catch_unwind(AssertUnwindSafe(|| adopt(sequence, setting, hooked)));
             if result.is_err() {
-                println!("[Agent]: Proxy: applying the setting failed.\r\n");
+                agent_log!("Proxy: applying the setting failed.");
             }
             adopted = Some(sequence);
         }
@@ -834,8 +834,8 @@ fn watch(hooked: bool) {
 pub fn start(pid: u32) {
     match open_mapping(pid) {
         Some(mapping) => drop(MAPPING.set(mapping)),
-        None => println!(
-            "[Agent]: Proxy: couldn't open the proxy setting, so every outside connection is blocked.\r\n"
+        None => agent_log!(
+            "Proxy: couldn't open the proxy setting, so every outside connection is blocked."
         ),
     }
     let hooked = unsafe {
@@ -879,7 +879,7 @@ pub fn start(pid: u32) {
         .spawn(move || watch(hooked))
     {
         Ok(thread) => *THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread),
-        Err(why) => println!("[Agent]: Proxy: couldn't start its watcher: {why}.\r\n"),
+        Err(why) => agent_log!("Proxy: couldn't start its watcher: {why}."),
     }
 }
 
@@ -893,7 +893,7 @@ pub fn stop() {
 fn disable<T: Function>(slot: &OnceLock<GenericDetour<T>>) {
     if let Some(detour) = slot.get().filter(|detour| detour.is_enabled()) {
         if let Err(why) = unsafe { detour.disable() } {
-            println!("[Agent]: Proxy: couldn't unhook: {why}.\r\n");
+            agent_log!("Proxy: couldn't unhook: {why}.");
         }
     }
 }

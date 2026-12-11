@@ -42,7 +42,7 @@ unsafe fn attach(hinst_dll: HINSTANCE, hwnd: HWND) {
         Ok(thread) => {
             let _ = CloseHandle(thread);
         }
-        Err(_) => println!("[Agent]: Cannot start.\r\n"),
+        Err(_) => agent_log!("Cannot start."),
     }
 }
 
@@ -50,7 +50,7 @@ fn detach() {
     if let Some(mut memory) = try_memory_manager() {
         unsafe { memory.close_map() };
     }
-    println!("[Agent]: Detached.\r\n");
+    agent_log!("Detached.");
 }
 
 #[no_mangle]

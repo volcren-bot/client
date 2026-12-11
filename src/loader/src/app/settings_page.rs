@@ -315,6 +315,9 @@ impl LoaderApp {
         for run in &mut self.runs {
             run.log.set_keep(keep);
         }
+        for log in self.agent_logs_mut() {
+            log.set_keep(keep);
+        }
     }
 
     fn whitelist_click(

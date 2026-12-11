@@ -62,6 +62,14 @@ The loader's per-client SOCKS5 proxy. The client opens every connection, HTTP in
 - **Dropped count:** the client never closes handles of ended connections; a zero-byte `send` failing with `WSAESHUTDOWN` marks one already shut down, so it isn't counted again.
 - **Races:** a connect re-reads the sequence after the real call or handshake and refuses if the setting changed meanwhile.
 
+## Agent log (`client/agent_log.rs`)
+
+The agent writes its own lines to the `AGENT_LOG_<pid>` ring instead of a console; the loader shows them as a client's Agent output tab and attaches them to bug reports.
+
+- The mapping is opened on the first line and its handle is never closed, so it outlives an unload and a reloaded agent appends to the same ring. Lines from before a reload are what explain why a user reloaded.
+- Lines carry the SDK log prefix `[hh:mm:ss:mmm][tag]:` in the client's local time. A panic is logged under `Panic`, at most once a second per kind.
+- `client/input_watch.rs` logs what happens to input around focus changes under `Input`: focus, capture and mouse-leave messages, Alt/Tab/Windows/Escape key messages that reach the render view, the client window going to the background or minimized, frames stopping, the window procedure or `GetFocus` patch being replaced, the client drawing to a window other than the hooked one, and click jobs that time out. It exists to diagnose scripts that stop clicking after the user switches windows on Windows; remove it once that is understood.
+
 ## Event logs
 
 `packets.rs`, `script_runs.rs`, `varc_log.rs` and `item_log.rs` detour client functions and append to the shared rings ([ipc-protocol.md](ipc-protocol.md)).

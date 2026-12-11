@@ -130,8 +130,8 @@ pub fn start() {
         let started = Instant::now();
         match std::panic::catch_unwind(load).ok().flatten() {
             Some(definitions) => {
-                println!(
-                    "[Agent]: Read {} loc and {} varbit definitions from the cache in {:?}.\r\n",
+                agent_log!(
+                    "Read {} loc and {} varbit definitions from the cache in {:?}.",
                     definitions.locs.len(),
                     definitions.varbits.len(),
                     started.elapsed()
@@ -139,7 +139,7 @@ pub fn start() {
                 let _ = DEFINITIONS.set(definitions);
             }
             None => {
-                println!("[Agent]: Cannot read loc definitions from the cache.\r\n");
+                agent_log!("Cannot read loc definitions from the cache.");
                 set_failed(Some(Instant::now()));
             }
         }

@@ -90,7 +90,7 @@ pub fn hook() {
         return;
     }
     let Some(slot) = import_slot("USER32.dll", "GetFocus") else {
-        println!("[Agent]: GetFocus import not found, keys need the client focused.\r\n");
+        agent_log!("GetFocus import not found, keys need the client focused.");
         return;
     };
     unsafe {
@@ -98,8 +98,15 @@ pub fn hook() {
         ORIGINAL.store(original, Ordering::SeqCst);
         if write_slot(slot, focused as *const () as usize) {
             SLOT.store(slot, Ordering::SeqCst);
-            println!("[Agent]: GetFocus import hooked.\r\n");
+            agent_log!("GetFocus import hooked.");
         }
+    }
+}
+
+pub fn is_hooked() -> bool {
+    match SLOT.load(Ordering::SeqCst) {
+        0 => false,
+        slot => unsafe { (slot as *const usize).read_volatile() == focused as *const () as usize },
     }
 }
 

@@ -82,6 +82,7 @@ use ipc::{
         worker_status,
     },
     unload_event_name,
+    agent_log::{self, agent_log_memory_name},
     varc_log::{self, varc_log_memory_name},
     work_event_name, worker_mutex_name, worker_reply_event_name,
 };
@@ -567,7 +568,7 @@ pub fn unload(pid: u32) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("it didn't unload, the client console says why.".into())
+    Err("it didn't unload, the agent log says why.".into())
 }
 
 fn wait_for_connection(pid: u32, version: &str, timeout: Duration) -> Option<Connection> {
@@ -3805,6 +3806,13 @@ const SCRIPT_LOG: LogKind<script_log::Log> = LogKind {
     compatible: |log| log.is_compatible(),
 };
 
+const AGENT_LOG: LogKind<agent_log::Log> = LogKind {
+    what: "agent",
+    finds: "its log",
+    memory_name: agent_log_memory_name,
+    compatible: |log| log.is_compatible(),
+};
+
 const VARC_LOG: LogKind<varc_log::Log> = LogKind {
     what: "varc",
     finds: "the varc setters",
@@ -5539,6 +5547,25 @@ pub fn script_runs(pid: u32, since: u64, limit: usize) -> Result<crate::ScriptPa
                         _ => "?".into(),
                     })
                     .collect(),
+            })
+            .collect(),
+    })
+}
+
+pub fn agent_log(pid: u32, since: u64, limit: usize) -> Result<crate::AgentLogPage, String> {
+    let page = AGENT_LOG.read(pid, |log| log.read_since(since, limit))?;
+    Ok(crate::AgentLogPage {
+        next: page.next,
+        dropped: page.dropped,
+        lines: page
+            .entries
+            .into_iter()
+            .map(|entry| {
+                let mut line = String::from_utf8_lossy(&entry.text).into_owned();
+                if (entry.text.len() as u32) < entry.length {
+                    line.push('…');
+                }
+                line
             })
             .collect(),
     })

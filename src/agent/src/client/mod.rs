@@ -1,4 +1,5 @@
 pub mod act;
+pub mod agent_log;
 pub mod cache;
 pub mod definitions;
 pub mod detour;
@@ -8,6 +9,7 @@ pub mod frame;
 pub mod graphics;
 pub mod hider;
 pub mod hooks;
+pub mod input_watch;
 pub mod interface_mask;
 pub mod item_log;
 pub mod items;

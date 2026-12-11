@@ -186,7 +186,7 @@ pub fn read_frame(offset_x: i32, offset_y: i32, width: i32, height: i32, dest: &
         if buffers.size != size {
             buffers.release();
             if !buffers.create(size) {
-                println!("[Agent]: Cannot map the frame capture buffers, capture is off.\r\n");
+                agent_log!("Cannot map the frame capture buffers, capture is off.");
                 buffers.release();
                 buffers.failed = true;
                 (gl.bind_buffer)(PIXEL_PACK_BUFFER, prev_pbo as GLuint);

@@ -11,8 +11,9 @@ Shared-memory contract between the agent (writer, in the client) and the injecto
 
 - State (`AGENT_STATE_<pid>`) is sequence-locked. One writer per field group; readers detect torn reads and retry. Always read through the `Shared` accessors, never raw.
 - Readers reach every mapping but the proxy page through `ipc::Mapped<'a, T>`, whose methods are safe. The one unsafe step is `Mapped::attach`: the view must cover `size_of::<T>()` and stay mapped for `'a`, and writing methods need a writable view.
-- Logs (packets, scripts, items, varcs) share `ring.rs`: a writer on any thread claims a sequence with `fetch_add`, blanks the slot's `commit`, fills it, then stores `sequence + 1` in `commit`. A reader's copy counts only if `commit` matched before and after it, otherwise it counts as dropped.
+- Logs (packets, scripts, items, varcs, the agent's own lines) share `ring.rs`: a writer on any thread claims a sequence with `fetch_add`, blanks the slot's `commit`, fills it, then stores `sequence + 1` in `commit`. A reader's copy counts only if `commit` matched before and after it, otherwise it counts as dropped.
 - Each log exists only when its offset rule matched; readers must handle its absence.
+- The agent log (`AGENT_LOG_<pid>`) has no offset rule and isn't closed on unload, so its sequence keeps rising across reloads and a reader's `since` stays valid.
 - Log subscribers create an auto-reset wake event, claim a bit in `subscribers` and block. The agent signals matching subscribers per entry and clears bits whose event it can no longer open. Packet subscribers set a per-opcode `Filter`; script-run subscribers set up to 16 script ids.
 - `InterfaceLayout::ui_scale` 0 means the client has no UI scale (builds before 2026-09); readers use 1.
 - `Movement` is seqlocked with one writer (the receive hook). `layouts` are written once at hook time, then `layouts_ready` is set; read nothing before it.

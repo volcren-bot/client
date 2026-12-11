@@ -98,8 +98,12 @@ pub fn unload(target: &Target, _settings: &Settings) -> Result<(), String> {
     injector::unload(target.client.pid)
 }
 
-pub fn console(target: &Target, _settings: &Settings) -> Result<(), String> {
-    injector::open_console(target.client.pid)
+pub fn agent_log(
+    target: &Target,
+    _settings: &Settings,
+    since: u64,
+) -> Result<injector::AgentLogPage, String> {
+    injector::agent_log(target.client.pid, since, 2048)
 }
 
 pub fn draw(target: &Target, _settings: &Settings, overlay: &Overlay) -> Result<(), String> {

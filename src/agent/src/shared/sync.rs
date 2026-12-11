@@ -39,7 +39,7 @@ impl Events {
             } else if signaled.0 == WAIT_OBJECT_0.0 + 1 {
                 let _ = std::panic::catch_unwind(|| crate::client::worker::on_work(self.reply));
             } else {
-                println!("[Agent]: Waiting for events failed, stopping the listener.\r\n");
+                agent_log!("Waiting for events failed, stopping the listener.");
                 return;
             }
         }

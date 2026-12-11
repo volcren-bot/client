@@ -32,7 +32,7 @@ pub fn version() -> [u8; VERSION_LEN] {
         match std::fs::read(&path) {
             Ok(dll) => build_id(&dll),
             Err(error) => {
-                println!("[Agent]: Cannot read {path} to compute the version: {error}.\r\n");
+                agent_log!("Cannot read {path} to compute the version: {error}.");
                 [b'0'; VERSION_LEN]
             }
         }
@@ -59,7 +59,7 @@ unsafe impl Sync for MemoryManager {}
 
 fn map_view(hmap: HANDLE) -> *mut SharedMemory {
     let view = unsafe { MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, BUFFER_SIZE) };
-    assert!(!view.Value.is_null(), "[Agent]: Cannot map memory.\r\n");
+    assert!(!view.Value.is_null(), "Cannot map memory.");
     view.Value.cast()
 }
 
@@ -98,7 +98,7 @@ impl MemoryManager {
                 PCSTR(name.as_ptr().cast()),
             )
         }
-        .expect("[Agent]: Cannot initialize mappings.\r\n");
+        .expect("Cannot initialize mappings.");
         let ptr = map_view(hmap);
 
         let (cursor_style, cursor_color, cursor_size) = initial_cursor(pid);
@@ -130,7 +130,7 @@ impl MemoryManager {
         let event_name = wide(&frame_event_name(pid));
         let frame_event = unsafe { CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())) }
             .unwrap_or_else(|error| {
-                println!("[Agent]: Cannot create the frame event ({error}); overlays fall back to polling.\r\n");
+                agent_log!("Cannot create the frame event ({error}); overlays fall back to polling.");
                 HANDLE::default()
             });
 
@@ -154,14 +154,14 @@ impl MemoryManager {
             })
             .is_err()
             {
-                println!("[Agent]: Failed to unmap memory map.\r\n");
+                agent_log!("Failed to unmap memory map.");
             }
             self.ptr = null_mut();
         }
 
         if !self.hmap.is_invalid() {
             if CloseHandle(self.hmap).is_err() {
-                println!("[Agent]: Failed to close memory map handle.\r\n");
+                agent_log!("Failed to close memory map handle.");
             }
             self.hmap = HANDLE::default();
         }
@@ -280,7 +280,7 @@ pub static MEMORY_MANAGER: OnceLock<Mutex<MemoryManager>> = OnceLock::new();
 pub fn memory_manager() -> MutexGuard<'static, MemoryManager> {
     MEMORY_MANAGER
         .get()
-        .expect("[Agent]: Memory manager is not initialized!\r\n")
+        .expect("Memory manager is not initialized!")
         .lock()
         .unwrap()
 }

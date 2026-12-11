@@ -129,6 +129,10 @@ impl ShowsLog for LoaderApp {
                 .iter()
                 .find(|run| run.id == id)
                 .map_or(&self.loader_log, |run| &run.log),
+            LogTab::Agent(pid) => self
+                .agent_logs
+                .get(&pid)
+                .map_or(&self.loader_log, |agent| &agent.log),
             LogTab::Loader => &self.loader_log,
         };
         (&mut self.output_ui.view, log)
@@ -663,11 +667,15 @@ impl LoaderApp {
         for run in &mut self.runs {
             run.log.set_stamps(stamps);
         }
+        for log in self.agent_logs_mut() {
+            log.set_stamps(stamps);
+        }
     }
 
     fn shown_log_tab(&self) -> LogTab {
         match self.log_tab {
             LogTab::Run(id) if self.context_run() == Some(id) => LogTab::Run(id),
+            LogTab::Agent(pid) if self.shown_agent_client() == Some(pid) => LogTab::Agent(pid),
             _ => LogTab::Loader,
         }
     }
@@ -675,8 +683,10 @@ impl LoaderApp {
     fn render_log_line(&mut self, cx: &mut Context<Self>) -> Div {
         let tab = self.log_tab;
         let shown_run = self.shown_run_log().map(|run| (run.id, run.title.clone()));
+        let agent = self.shown_agent_client();
         let title = match (tab, &shown_run) {
             (LogTab::Run(_), Some((_, title))) => title.clone(),
+            (LogTab::Agent(_), _) => "Agent".to_owned(),
             _ => "Loader".to_owned(),
         };
         let log = self.log_ref(tab);
@@ -691,30 +701,34 @@ impl LoaderApp {
             )
         });
         let app = cx.entity().downgrade();
-        let picker = match shown_run {
-            Some((id, run_title)) => div()
+        let mut choices = vec![widgets::Choice::new(
+            "Loader",
+            tab == LogTab::Loader,
+            pick_log_tab(app.clone(), LogTab::Loader),
+        )];
+        if let Some((id, run_title)) = shown_run {
+            choices.push(widgets::Choice::new(
+                run_title,
+                tab == LogTab::Run(id),
+                pick_log_tab(app.clone(), LogTab::Run(id)),
+            ));
+        }
+        if let Some(pid) = agent {
+            choices.push(widgets::Choice::new(
+                "Agent",
+                tab == LogTab::Agent(pid),
+                pick_log_tab(app.clone(), LogTab::Agent(pid)),
+            ));
+        }
+        let picker = match choices.len() {
+            2.. => div()
                 .flex_none()
                 .min_w_0()
                 .max_w(relative(0.5))
                 .overflow_hidden()
                 .text_color(theme::COMMENT)
-                .child(widgets::combo(
-                    "log-line-tab",
-                    title,
-                    vec![
-                        widgets::Choice::new(
-                            "Loader",
-                            tab == LogTab::Loader,
-                            pick_log_tab(app.clone(), LogTab::Loader),
-                        ),
-                        widgets::Choice::new(
-                            run_title,
-                            tab == LogTab::Run(id),
-                            pick_log_tab(app.clone(), LogTab::Run(id)),
-                        ),
-                    ],
-                )),
-            None => div().flex_none().text_color(theme::COMMENT).child(title),
+                .child(widgets::combo("log-line-tab", title, choices)),
+            _ => div().flex_none().text_color(theme::COMMENT).child(title),
         };
         div()
             .flex()
@@ -736,6 +750,7 @@ impl LoaderApp {
 
     fn render_log_tabs(&mut self, cx: &mut Context<Self>) -> Div {
         let shown_run = self.shown_run_log().map(|run| (run.id, run.title.clone()));
+        let agent = self.shown_agent_client();
         let tab = |id: ElementId, label: String, value: LogTab, current: LogTab| {
             widgets::tab_value(
                 id,
@@ -761,6 +776,14 @@ impl LoaderApp {
             ))
             .when_some(shown_run, |this, (id, title)| {
                 this.child(tab("log-tab-run".into(), title, LogTab::Run(id), current))
+            })
+            .when_some(agent, |this, pid| {
+                this.child(tab(
+                    "log-tab-agent".into(),
+                    "Agent".to_owned(),
+                    LogTab::Agent(pid),
+                    current,
+                ))
             })
     }
 
@@ -799,7 +822,7 @@ impl LoaderApp {
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Div) {
         let tab = self.log_tab;
-        let filter = if let LogTab::Run(_) = tab {
+        let filter = if let LogTab::Run(_) | LogTab::Agent(_) = tab {
             let log = self.log_ref(tab);
             let current = log.filter;
             let app = cx.entity().downgrade();

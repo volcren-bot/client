@@ -39,10 +39,6 @@ const WHEEL_DELTA: i32 = 120;
 
 const BETWEEN_KEYS: Duration = Duration::from_millis(40);
 
-pub fn open_console(pid: u32) -> Result<(), String> {
-    post_request(pid, input::OPEN_CONSOLE_MESSAGE)
-}
-
 pub fn post_request(pid: u32, message: u32) -> Result<(), String> {
     post(window(pid)?, message, 0, 0)
 }

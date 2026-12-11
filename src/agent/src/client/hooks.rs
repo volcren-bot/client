@@ -18,7 +18,6 @@ use windows::{
             OpenGL::{glGetIntegerv, GL_VIEWPORT},
         },
         System::{
-            Console::{AllocConsole, AttachConsole, GetConsoleWindow, ATTACH_PARENT_PROCESS},
             LibraryLoader::{GetModuleHandleA, GetProcAddress},
             Threading::GetCurrentProcessId,
         },
@@ -27,8 +26,8 @@ use windows::{
                 GetKeyboardState, MapVirtualKeyA, MapVirtualKeyW, ToUnicode, MAPVK_VK_TO_VSC,
             },
             WindowsAndMessaging::{
-                CallWindowProcW, GetClientRect, GetWindowLongPtrW, IsWindowVisible,
-                SetWindowLongPtrW, ShowWindow, GWLP_WNDPROC, SW_HIDE, SW_SHOWNORMAL, WM_CHAR,
+                CallWindowProcW, GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW,
+                GWLP_WNDPROC, WM_CHAR,
                 WM_IME_NOTIFY, WM_IME_SETCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_MOUSEMOVE,
                 WNDPROC,
             },
@@ -62,8 +61,7 @@ use crate::shared::{
     sync::Events,
 };
 use ipc::input::{
-    ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, NAME_MESSAGE, OPEN_CONSOLE_MESSAGE,
-    TOTAL_XP_MESSAGE,
+    ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, NAME_MESSAGE, TOTAL_XP_MESSAGE,
 };
 use ipc::packets::Name;
 use ipc::state::{
@@ -77,23 +75,6 @@ const MODIFIER_KEYS: [u8; 3] = [0x10, 0x11, 0x12];
 static KEYBOARD_MODIFIERS: Mutex<[bool; 3]> = Mutex::new([false; 3]);
 static LAST_CHAR: AtomicU8 = AtomicU8::new(0);
 static OVERLAY_OWNER: Mutex<super::writer::Owner> = Mutex::new(super::writer::Owner::new());
-
-fn open_client_console() {
-    unsafe {
-        let hwnd = GetConsoleWindow();
-        if !hwnd.0.is_null() {
-            if IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-                return;
-            }
-
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        }
-        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
-            let _ = AllocConsole();
-        }
-    }
-}
 
 static HOOKED_HWND: AtomicIsize = AtomicIsize::new(0);
 static ORIGINAL_WNDPROC: AtomicIsize = AtomicIsize::new(0);
@@ -178,11 +159,11 @@ fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
 }
 
 unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    super::input_watch::on_message(msg, wparam, lparam);
     let Some(wparam) = filter_mouse(msg, wparam) else {
         return LRESULT(0);
     };
     match msg {
-        OPEN_CONSOLE_MESSAGE => open_client_console(),
         MODIFIERS_MESSAGE => toggle_modifiers(hwnd, wparam),
         NAME_MESSAGE => super::name::on_request(),
         TOTAL_XP_MESSAGE => super::total_xp::on_request(),
@@ -227,12 +208,12 @@ unsafe fn hook_wndproc(hwnd: u64) {
     ORIGINAL_WNDPROC.store(current, Ordering::SeqCst);
     let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hooked_wndproc_address() as _) as isize;
     if previous == 0 {
-        panic!("[Agent]: Failed to hook WndProc.\r\n");
+        panic!("Failed to hook WndProc.");
     }
     ORIGINAL_WNDPROC.store(previous, Ordering::SeqCst);
     WNDPROC_HOOKED.store(true, Ordering::SeqCst);
 
-    println!("[Agent]: WndProc successfully hooked.\r\n");
+    agent_log!("WndProc successfully hooked.");
 }
 
 fn wndproc_is_ours() -> bool {
@@ -258,7 +239,7 @@ fn unhook_wndproc() {
         )
     };
     WNDPROC_HOOKED.store(false, Ordering::SeqCst);
-    println!("[Agent]: WndProc successfully unhooked.\r\n");
+    agent_log!("WndProc successfully unhooked.");
 }
 
 static ORIGINAL_WGL_SWAPBUFFERS: OnceLock<GenericDetour<unsafe extern "system" fn(HDC) -> BOOL>> =
@@ -266,6 +247,9 @@ static ORIGINAL_WGL_SWAPBUFFERS: OnceLock<GenericDetour<unsafe extern "system" f
 
 unsafe extern "system" fn hooked_wgl_swap_buffers(hdc: HDC) -> BOOL {
     let _call = HookCall::enter();
+    let _ = catch_unwind(|| {
+        super::input_watch::on_frame(hdc, hooked_window(), hooked_wndproc_address())
+    });
     let _ = catch_unwind(|| draw_frame());
     let presented = ORIGINAL_WGL_SWAPBUFFERS.get().unwrap().call(hdc);
     if let Some(memory) = try_memory_manager() {
@@ -365,21 +349,21 @@ unsafe fn draw_frame() {
 
 unsafe fn hook_wgl_swap_buffers() {
     let module = GetModuleHandleA(PCSTR(c"opengl32.dll".as_ptr().cast()))
-        .expect("[Agent]: opengl32.dll module not found.\r\n");
+        .expect("opengl32.dll module not found.");
 
     let addr = GetProcAddress(module, PCSTR(c"wglSwapBuffers".as_ptr().cast()))
-        .expect("[Agent]: wglSwapBuffers function not found.\r\n");
+        .expect("wglSwapBuffers function not found.");
 
     let original_fn: unsafe extern "system" fn(HDC) -> BOOL = std::mem::transmute(addr);
     ORIGINAL_WGL_SWAPBUFFERS
         .get_or_init(|| {
             GenericDetour::new(original_fn, hooked_wgl_swap_buffers)
-                .expect("[Agent]: Failed to create wglSwapBuffers hook.\r\n")
+                .expect("Failed to create wglSwapBuffers hook.")
         })
         .enable()
-        .expect("[Agent]: Failed to enable wglSwapBuffers hook.\r\n");
+        .expect("Failed to enable wglSwapBuffers hook.");
 
-    println!("[Agent]: wglSwapBuffers successfully hooked.\r\n");
+    agent_log!("wglSwapBuffers successfully hooked.");
 }
 
 unsafe fn unhook_wgl_swap_buffers() {
@@ -395,8 +379,8 @@ unsafe fn unhook_wgl_swap_buffers() {
     }
 
     match detour.disable() {
-        Ok(()) => println!("[Agent]: wglSwapBuffers successfully unhooked.\r\n"),
-        Err(error) => println!("[Agent]: Failed to disable wglSwapBuffers hook: {error}.\r\n"),
+        Ok(()) => agent_log!("wglSwapBuffers successfully unhooked."),
+        Err(error) => agent_log!("Failed to disable wglSwapBuffers hook: {error}."),
     }
 }
 
@@ -425,11 +409,11 @@ pub(super) unsafe fn client_image<'a>() -> Option<&'a [u8]> {
 fn found<T: std::fmt::Debug>(name: &str, result: Result<T, ScanError>) -> Option<T> {
     match result {
         Ok(value) => {
-            println!("[Agent]: {name} found: {value:x?}.\r\n");
+            agent_log!("{name} found: {value:x?}.");
             Some(value)
         }
         Err(error) => {
-            println!("[Agent]: {name} not found: {error:?}.\r\n");
+            agent_log!("{name} not found: {error:?}.");
             None
         }
     }
@@ -438,12 +422,12 @@ fn found<T: std::fmt::Debug>(name: &str, result: Result<T, ScanError>) -> Option
 unsafe fn find_offsets() {
     let set_found = |found: bool| memory_manager().set_offsets_found(found);
     let Some(image) = client_image() else {
-        println!("[Agent]: Client image not found.\r\n");
+        agent_log!("Client image not found.");
         set_found(false);
         return;
     };
     let Some(pe) = Pe::parse(image) else {
-        println!("[Agent]: Client image isn't a 64-bit PE.\r\n");
+        agent_log!("Client image isn't a 64-bit PE.");
         set_found(false);
         return;
     };
@@ -488,15 +472,15 @@ unsafe fn find_offsets() {
     let packets = found("Packets", guarded(|| find_packets(pe)));
     let packet_layouts = packets.and_then(|p| match guarded(|| find_packet_layouts(pe, &p)) {
         Ok(layouts) => {
-            println!(
-                "[Agent]: Packet layouts found: {} of {} packets.\r\n",
+            agent_log!(
+                "Packet layouts found: {} of {} packets.",
                 layouts.layouts.iter().filter(|l| l.is_some()).count(),
                 layouts.layouts.len()
             );
             Some(layouts)
         }
         Err(error) => {
-            println!("[Agent]: Packet layouts not found: {error:?}.\r\n");
+            agent_log!("Packet layouts not found: {error:?}.");
             None
         }
     });
@@ -515,16 +499,16 @@ unsafe fn find_offsets() {
             .into_iter()
             .filter_map(|(name, result)| match result {
                 Ok(named) => {
-                    println!(
-                        "[Agent]: Packet {} is {}.\r\n",
+                    agent_log!(
+                        "Packet {} is {}.",
                         name.spelling(),
                         named.opcode
                     );
                     Some((name, named))
                 }
                 Err(error) => {
-                    println!(
-                        "[Agent]: Packet {} not found: {error:?}.\r\n",
+                    agent_log!(
+                        "Packet {} not found: {error:?}.",
                         name.spelling()
                     );
                     None
@@ -574,13 +558,13 @@ unsafe fn find_offsets() {
             match world {
                 Ok(world) => Some(world),
                 Err((what, error)) => {
-                    println!("[Agent]: World not found ({what}): {error:?}.\r\n");
+                    agent_log!("World not found ({what}): {error:?}.");
                     None
                 }
             }
         });
     if world.is_some() {
-        println!("[Agent]: World found.\r\n");
+        agent_log!("World found.");
     }
 
     let module_base = image.as_ptr() as u64;
@@ -1014,7 +998,7 @@ unsafe fn find_offsets() {
         let animation_slot = height.and_then(|height| {
             super::model::animation_slot(image, module_base, rule.get_model, height)
         });
-        println!("[Agent]: Renderable animation height slot: {animation_slot:x?}.\r\n");
+        agent_log!("Renderable animation height slot: {animation_slot:x?}.");
         if let (Some(render), Some(slot)) =
             (found("Render", guarded(|| find_render(pe))), animation_slot)
         {
@@ -1038,16 +1022,17 @@ pub unsafe extern "system" fn start(lparam: *mut c_void) -> u32 {
     let pid = GetCurrentProcessId();
     let events = Events::create(pid);
     if events.is_none() {
-        println!("[Agent]: Cannot create the unload and work events, agent can't unload.\r\n");
+        agent_log!("Cannot create the unload and work events, agent can't unload.");
     }
 
+    super::agent_log::log_panics();
     let result = catch_unwind(AssertUnwindSafe(|| {
         super::proxy::start(pid);
         let _ = MEMORY_MANAGER.set(Mutex::new(MemoryManager::create_map(pid)));
         super::world_shapes::create(pid);
         match LayoutMap::create(pid) {
             Some(layout) => drop(LAYOUT_MAP.set(layout)),
-            None => println!("[Agent]: Cannot create the game state layout shared memory.\r\n"),
+            None => agent_log!("Cannot create the game state layout shared memory."),
         }
 
         hook_wndproc(hwnd);
@@ -1058,7 +1043,7 @@ pub unsafe extern "system" fn start(lparam: *mut c_void) -> u32 {
     }));
 
     if result.is_err() {
-        println!("[Agent]: Failed to start, agent is inactive in this client until unloaded.\r\n");
+        agent_log!("Failed to start, agent is inactive in this client until unloaded.");
     }
     if let Some(events) = events {
         events.listen();

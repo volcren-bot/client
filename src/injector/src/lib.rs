@@ -251,6 +251,13 @@ pub struct VarcChange {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentLogPage {
+    pub lines: Vec<String>,
+    pub next: u64,
+    pub dropped: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VarcPage {
     pub changes: Vec<VarcChange>,
     pub next: u64,
@@ -332,12 +339,12 @@ mod input;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use input::{act, open_console, send as send_input, send_with as send_input_with};
+pub use input::{act, send as send_input, send_with as send_input_with};
 #[cfg(windows)]
 pub(crate) use win::paint_overlay;
 #[cfg(windows)]
 pub use win::{
-    ItemWatcher, PacketWatcher, ScriptWatcher, boat, cache_archive_files, cache_archives,
+    ItemWatcher, PacketWatcher, ScriptWatcher, agent_log, boat, cache_archive_files, cache_archives,
     cache_files, cache_locs, chat_messages, client_cycle, collision_area, connection, draw,
     draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state, game_val_names,
     ground_items, hider, house, in_instance, item_changes_wait, item_container, item_containers,

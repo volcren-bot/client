@@ -10,6 +10,7 @@ use core::{
     sync::atomic::{fence, Ordering},
 };
 
+pub mod agent_log;
 pub mod item_log;
 pub mod packets;
 pub mod proxy;
@@ -20,7 +21,7 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 75;
+pub const PROTOCOL_VERSION: u8 = 76;
 
 pub struct Mapped<'a, T> {
     ptr: NonNull<T>,
@@ -126,7 +127,6 @@ pub fn request_mutex_name(pid: u32, message: u32) -> String {
 }
 
 pub mod input {
-    pub const OPEN_CONSOLE_MESSAGE: u32 = 0x0400 + 1;
     pub const MODIFIERS_MESSAGE: u32 = 0x0400 + 3;
     pub const NAME_MESSAGE: u32 = 0x0400 + 5;
     pub const TOTAL_XP_MESSAGE: u32 = 0x0400 + 6;

@@ -360,6 +360,7 @@ pub fn on_frame(offset: (i32, i32)) {
     let face = job.spot.map_or(-1, |(i, _)| i as i32);
     publish(job.sequence, job.frame, face, &outcome);
     if outcome.done() {
+        super::input_watch::act_ended(outcome.status, job.frame, outcome.faces);
         *guard = None;
     }
 }
