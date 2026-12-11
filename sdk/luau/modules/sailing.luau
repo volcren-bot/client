@@ -68,6 +68,8 @@ Sailing.FACE_MS = { 2500, 6000 }
 Sailing.ARRIVE = 3
 Sailing.LOOKAHEAD = 6
 Sailing.DRIFT_TILES = { 2, 4 }
+Sailing.HOLD_TILES = 20
+Sailing.REJOIN_TILES = 2
 Sailing.SHARP_TURN = 3
 Sailing.TURN_BACK = 6
 Sailing.SEGMENTS_AHEAD = 8
@@ -1183,6 +1185,47 @@ local function among_creatures(): boolean
 	return false
 end
 
+local function along(px: number, py: number, a: Point, b: Point): number
+	local dx, dy = b.x - a.x, b.y - a.y
+	local length = dx * dx + dy * dy
+	return if length == 0 then 1 else math.clamp(((px - a.x) * dx + (py - a.y) * dy) / length, 0, 1)
+end
+
+local function rejoins(boat: Boat, direction: number, line: { Point }, segment: number): Point?
+	local x, y = Sailing.position(boat)
+	local angle = direction / Sailing.DIRECTIONS * 2 * math.pi
+	local ahead_x, ahead_y = -math.sin(angle), -math.cos(angle)
+	local room = boat.hull.width / Sailing.TILE / 2 + 1
+	local goal = line[#line]
+	local dangers = Sailing.dangers({ x = math.floor(goal.x), y = math.floor(goal.y) })
+	local here_a, here_b = line[segment], line[segment + 1] or line[segment]
+	if segment_gap(x, y, here_a, here_b) <= Sailing.REJOIN_TILES then
+		return nil
+	end
+	local start = along(x, y, here_a, here_b)
+	local last = math.min(#line - 1, segment + Sailing.SEGMENTS_AHEAD)
+	for step = 1, Sailing.HOLD_TILES do
+		local px, py = x + ahead_x * step, y + ahead_y * step
+		if (Host.sea_room({ x = math.floor(px), y = math.floor(py) }) or 0) <= room then
+			return nil
+		end
+		for _, danger in ipairs(dangers) do
+			local cx, cy = danger.x + 0.5, danger.y + 0.5
+			local d = math.sqrt((px - cx) ^ 2 + (py - cy) ^ 2)
+			if d <= danger.radius and d < math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) then
+				return nil
+			end
+		end
+		for i = segment, last do
+			local a, b = line[i], line[i + 1]
+			if segment_gap(px, py, a, b) <= Sailing.REJOIN_TILES and (i > segment or along(px, py, a, b) > start) then
+				return { x = px, y = py }
+			end
+		end
+	end
+	return nil
+end
+
 local function inside(boat: Boat, area: Host.Corners?): boolean
 	if area == nil then
 		return false
@@ -1219,6 +1262,8 @@ local function follow(
 	local last_heading = boat.heading
 	local face_at = Host.time()
 	local drift = Random.int(Sailing.DRIFT_TILES[1], Sailing.DRIFT_TILES[2])
+	local hold: Point? = nil
+	local hold_left = math.huge
 	while Host.time() < deadline do
 		boat = Sailing.boat()
 		if boat == nil then
@@ -1260,7 +1305,29 @@ local function follow(
 			and math.sqrt((x - line[1].x) ^ 2 + (y - line[1].y) ^ 2) > Sailing.LOOKAHEAD * 2
 			and (Host.sea_room({ x = math.floor(x), y = math.floor(y) }) or 0)
 				> drift + boat.hull.width / Sailing.TILE / 2 + 1
-		if want ~= aimed and not nudge then
+		if hold then
+			local left = math.sqrt((x - hold.x) ^ 2 + (y - hold.y) ^ 2)
+			if left <= Sailing.REJOIN_TILES or left > hold_left + 0.5 then
+				hold = nil
+			else
+				hold_left = math.min(hold_left, left)
+			end
+		end
+		if
+			want ~= aimed
+			and not nudge
+			and hold == nil
+			and aimed ~= nil
+			and Sailing.mode() == Sailing.SAILING
+			and Sailing.direction(boat.heading) == aimed
+		then
+			hold = rejoins(boat, aimed, line, segment)
+			hold_left = math.huge
+			if hold and DebugDraw.on() then
+				Log.log("Sailing", `holding course; it rejoins the route at {math.floor(hold.x)},{math.floor(hold.y)}`)
+			end
+		end
+		if want ~= aimed and not nudge and hold == nil then
 			steer(target)
 			if not Sailing.set_heading(want) then
 				return "failed"
