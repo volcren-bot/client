@@ -61,7 +61,9 @@ use decode::shapes::Shape;
 use ipc::world_shapes::{self, World};
 use ipc::{
     AGENT_DATA_SIZE, AgentData, Canvas, HEADER_SIZE, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE,
-    Incompatible, Mapped, OverlayPaint, frame_event_name, image_fits, initial_cursor_name,
+    Incompatible, Mapped, OverlayPaint,
+    agent_log::{self, agent_log_memory_name},
+    frame_event_name, image_fits, initial_cursor_name,
     item_log::{self, item_log_memory_name, item_wake_event_name},
     overlay_mode,
     packets::{self as packet_log, Log, direction, packets_memory_name},
@@ -82,7 +84,6 @@ use ipc::{
         worker_status,
     },
     unload_event_name,
-    agent_log::{self, agent_log_memory_name},
     varc_log::{self, varc_log_memory_name},
     work_event_name, worker_mutex_name, worker_reply_event_name,
 };
@@ -2438,6 +2439,12 @@ pub fn sea_route(
     crate::sea::sea_route(open, (from[0], from[1]), (to[0], to[1]), hull, dangers)
         .map(|legs| legs.into_iter().map(|(x, y)| [x, y]).collect())
         .map_err(|e| e.to_string())
+}
+
+pub fn sea_room(pid: u32, at: [i32; 2]) -> Result<i32, String> {
+    let world = world_movement(pid)?;
+    let open = |x, y| world.flags(0, x, y).is_some_and(|m| m.0 == 0);
+    Ok(crate::sea::sea_room(open, (at[0], at[1])))
 }
 
 static SEEN_SCENES: Mutex<Vec<Arc<crate::scene_collision::SceneCollision>>> =

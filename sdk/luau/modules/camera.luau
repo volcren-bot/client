@@ -26,6 +26,8 @@ Camera.TURN = 16384
 Camera.PITCH_MIN = 1024
 Camera.PITCH_MAX = 3064
 Camera.ZOOM_MIN = 128
+Camera.BOAT_ZOOM_MIN = -100
+Camera.ABOARD_VARBIT = 19104
 Camera.ZOOM_MAX = 896
 Camera.ZOOM_STEP = 25
 
@@ -96,6 +98,10 @@ end
 function Camera.pitch_degrees(): number?
 	local pitch = Camera.pitch()
 	return if pitch then Camera.pitch_to_degrees(pitch) else nil
+end
+
+function Camera.zoom_min(): number
+	return if Host.varbit(Camera.ABOARD_VARBIT) == 1 then Camera.BOAT_ZOOM_MIN else Camera.ZOOM_MIN
 end
 
 function Camera.zoom(): number?
@@ -386,7 +392,7 @@ end
 
 local function zoom_notches(target: number, current: number, overshoot: number): number
 	local notches = math.max(1, math.round(math.abs(target - current) / Camera.ZOOM_STEP))
-	if target == Camera.ZOOM_MIN or target == Camera.ZOOM_MAX then
+	if target == Camera.zoom_min() or target == Camera.ZOOM_MAX then
 		return notches + overshoot
 	end
 	return notches
@@ -426,7 +432,7 @@ local function zoom_start(target: number): (number?, boolean)
 end
 
 function Camera.set_zoom_async(zoom: number): boolean
-	local target = math.clamp(zoom, Camera.ZOOM_MIN, Camera.ZOOM_MAX)
+	local target = math.clamp(zoom, Camera.zoom_min(), Camera.ZOOM_MAX)
 	local current, done = zoom_start(target)
 	if current == nil or done then
 		return done
@@ -449,7 +455,7 @@ function Camera.set_zoom_async(zoom: number): boolean
 end
 
 function Camera.set_zoom(zoom: number): boolean
-	local target = math.clamp(zoom, Camera.ZOOM_MIN, Camera.ZOOM_MAX)
+	local target = math.clamp(zoom, Camera.zoom_min(), Camera.ZOOM_MAX)
 	local current, done = zoom_start(target)
 	if current == nil or done then
 		return done

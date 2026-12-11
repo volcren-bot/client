@@ -199,6 +199,11 @@ function Antiban.set_zoom_range(min_percent: number, max_percent: number)
 	set_range(Antiban.zoom, Camera.ZOOM_MIN, Camera.ZOOM_MAX, min_percent, max_percent)
 end
 
+function Antiban.zoom_range(): { min: number, max: number }
+	local Sailing = require("@volcren/sailing")
+	return if Sailing.is_aboard() then Sailing.zoom else Antiban.zoom
+end
+
 function Antiban.set_pitch_range(min_percent: number, max_percent: number)
 	set_range(Antiban.pitch, Camera.PITCH_MIN, Camera.PITCH_MAX, min_percent, max_percent)
 end

@@ -1,12 +1,12 @@
 # BoatSelection
 
-The boat list window (group 934, `sailing_boat_selection` in the cache). "Board" on a dock's gangplank opens it to board a boat, and "Recover-boat" on a port's shipwright opens it to bring a boat moored elsewhere to this port. Both show the boat boarded last under "Recent Boat" and every other boat under "Other Boats", numbered by its slot. Varbit 18553 (`sailing_boat_selection_type`) says which window it is: 3 for board, 5 for recover.
+The boat list window (group 934, `sailing_boat_selection` in the cache). "Board" on a dock's gangplank opens it to board a boat, and "Recover-boat" on a port's shipwright opens it to bring a boat moored elsewhere to this port. Both show the boat boarded last under "Recent Boat" and every other boat under "Other Boats", numbered from 1 in slot order with the recent boat's slot skipped, so the number is a boat's place in that list and not its slot. Varbit 18553 (`sailing_boat_selection_type`) says which window it is: 3 for board, 5 for recover.
 
 ```luau
 local BoatSelection = require("@volcren/boat_selection")
 ```
 
-The rows are read from the interface. The recent boat shows no number, so its slot comes from varbit 18554 (`sailing_last_personal_boat_boarded`). A boat that can't be picked here has its row greyed (`0x9f9f9f`): when boarding, a boat moored at another port; when recovering, one already moored here. Each row expands, with "Expand", into its size, capacities, hull, facilities, health and cargo; expanding one collapses the other. Expanded rows can push the list past its view, so `board` and `recover` scroll to a boat whose button is out of view first.
+The rows are read from the interface. The recent boat shows no number, so its slot comes from varbit 18554 (`sailing_last_personal_boat_boarded`); another boat's slot is the one at its number among the slots, up to `SLOTS`, that hold a boat (a port other than 0) and aren't the recent boat's. A boat that can't be picked here has its row greyed (`0x9f9f9f`): when boarding, a boat moored at another port; when recovering, one already moored here. Each row expands, with "Expand", into its size, capacities, hull, facilities, health and cargo; expanding one collapses the other. Expanded rows can push the list past its view, so `board` and `recover` scroll to a boat whose button is out of view first.
 
 Each boat's port is a varbit, 38 apart per slot from 19260 (`sailing_boat_1_port`); Deepfin Point is 26 and The Pandemonium 1. Recovering takes the cost from the coins straight away, with no confirmation, closes the window and leaves the shipwright's "All done!" dialogue open. Shipwrights have a different name at each port, so they're found by their "Recover-boat" option.
 
@@ -29,6 +29,7 @@ BoatSelection.LAST_BOAT_VARBIT = Sailing.BOAT_VARBIT
 BoatSelection.PORT_VARBIT = 19260
 BoatSelection.PORT_VARBIT_STRIDE = Sailing.SLOT_STRIDE
 BoatSelection.UNAVAILABLE_COLOR = 0x9f9f9f
+BoatSelection.SLOTS = 5
 BoatSelection.GANGPLANK = "Gangplank"
 BoatSelection.BOARD_OPTION = "Board"
 BoatSelection.FRIEND_OPTION = "Board friend's boat"
@@ -41,7 +42,7 @@ BoatSelection.RECOVER_TIMEOUT_MS = 4000
 BoatSelection.POLL_MS = 100
 BoatSelection.MAX_SCROLLS = 12
 ```
-The interface piece numbers, the varbits for the window's mode, the recent boat's slot and slot 1's port with the gap to the next slot's, the colour of a greyed row, the object, NPC and button options, the prompt the friend's boat button opens, and the waits: for the window to open, for being aboard after a Board click, for the port to change after a Recover click, between looks, and the most scrolls `scroll_to` tries.
+The interface piece numbers, the varbits for the window's mode, the recent boat's slot and slot 1's port with the gap to the next slot's, the colour of a greyed row, the most boats an account holds, the object, NPC and button options, the prompt the friend's boat button opens, and the waits: for the window to open, for being aboard after a Board click, for the port to change after a Recover click, between looks, and the most scrolls `scroll_to` tries.
 
 ## BoatSelection.mode
 

@@ -755,8 +755,8 @@ local function fidget(zoom: number?)
 	elseif roll == 3 then
 		local current = Camera.zoom()
 		if current and zoom and Antiban.task_on("tiny_zoom_change") then
-			local range = Antiban.zoom
-			local min, max = math.max(Camera.ZOOM_MIN, range.min), math.min(Camera.ZOOM_MAX, range.max)
+			local range = Antiban.zoom_range()
+			local min, max = math.max(Camera.zoom_min(), range.min), math.min(Camera.ZOOM_MAX, range.max)
 			local change = (Random.weighted_index(Walker.FIDGET_ZOOM_NOTCHES) or 1)
 				* Camera.ZOOM_STEP
 				* (if Random.chance(0.5) then 1 else -1)

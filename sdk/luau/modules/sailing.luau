@@ -28,13 +28,15 @@ export type Hazard = {
 
 export type SailOptions = {
 	arrive: number?,
+	within: Host.Corners?,
 	timeout_ms: number?,
 	underway: (() -> ())?,
+	stop: boolean?,
 }
 
 local Sailing = {}
 
-Sailing.ABOARD_VARBIT = 19104
+Sailing.ABOARD_VARBIT = Camera.ABOARD_VARBIT
 Sailing.AT_HELM_VARBIT = 19205
 Sailing.MODE_VARBIT = 19175
 Sailing.TRIM_WINDOW_VARBIT = 19111
@@ -56,12 +58,18 @@ Sailing.LOWER_SPEED = "Lower speed"
 Sailing.HEADINGS = 2048
 Sailing.DIRECTIONS = 16
 Sailing.TILE = 128
-Sailing.AIM_TILES = { 9, 7, 11, 6, 13, 5, 4 }
+Sailing.AIM_TILES = { 24, 20, 16, 13, 10, 8, 6, 4, 2, 1 }
+Sailing.AIM_JITTER = 2
 Sailing.AIM_SIDES = { 0, 1, -1, 2, -2 }
+Sailing.AIM_CLEAR_TILES = 6
 Sailing.AIM_ZOOM = 300
+Sailing.ZOOM_PERCENT = { 0, 15 }
+Sailing.FACE_MS = { 2500, 6000 }
 Sailing.ARRIVE = 3
 Sailing.LOOKAHEAD = 6
+Sailing.DRIFT_TILES = { 2, 4 }
 Sailing.SHARP_TURN = 3
+Sailing.TURN_BACK = 6
 Sailing.SEGMENTS_AHEAD = 8
 Sailing.STOP_DRIFT = 3
 Sailing.STUCK_MS = 3600
@@ -74,20 +82,24 @@ Sailing.POLL_MS = 120
 Sailing.ATTEMPTS = 3
 Sailing.TRIM_REACTION_MS = { 300, 1800 }
 Sailing.SHARK_TILES = 6
-Sailing.KRAKEN_TILES = 18
-export type Hostile = { hit: number, radius: number }
+Sailing.KRAKEN_SENSE = 10
+Sailing.KRAKEN_RANGE = 12
+Sailing.ATTACK_TARGET_TILES = 4
+Sailing.ATTACK_SOURCE_TILES = 2
+Sailing.AGGRO_MS = 8000
+export type Hostile = { hit: number, sense: number, range: number }
 Sailing.HOSTILE = {
-	["Hammerhead shark"] = { hit = 7, radius = Sailing.SHARK_TILES },
-	["Tiger shark"] = { hit = 9, radius = Sailing.SHARK_TILES },
-	["Pygmy kraken"] = { hit = 10, radius = Sailing.KRAKEN_TILES },
-	["Spined kraken"] = { hit = 14, radius = Sailing.KRAKEN_TILES },
-	["Great white shark"] = { hit = 15, radius = Sailing.SHARK_TILES },
-	["Armoured kraken"] = { hit = 18, radius = Sailing.KRAKEN_TILES },
-	["Veiled kraken"] = { hit = 19, radius = Sailing.KRAKEN_TILES },
-	["Vampyre kraken"] = { hit = 22, radius = Sailing.KRAKEN_TILES },
+	["Hammerhead shark"] = { hit = 7, sense = Sailing.SHARK_TILES, range = Sailing.SHARK_TILES },
+	["Tiger shark"] = { hit = 9, sense = Sailing.SHARK_TILES, range = Sailing.SHARK_TILES },
+	["Pygmy kraken"] = { hit = 10, sense = Sailing.KRAKEN_SENSE, range = Sailing.KRAKEN_RANGE },
+	["Spined kraken"] = { hit = 14, sense = Sailing.KRAKEN_SENSE, range = Sailing.KRAKEN_RANGE },
+	["Great white shark"] = { hit = 15, sense = Sailing.SHARK_TILES, range = Sailing.SHARK_TILES },
+	["Armoured kraken"] = { hit = 18, sense = Sailing.KRAKEN_SENSE, range = Sailing.KRAKEN_RANGE },
+	["Veiled kraken"] = { hit = 19, sense = Sailing.KRAKEN_SENSE, range = Sailing.KRAKEN_RANGE },
+	["Vampyre kraken"] = { hit = 22, sense = Sailing.KRAKEN_SENSE, range = Sailing.KRAKEN_RANGE },
 } :: { [string]: Hostile }
 Sailing.BOAT_VARBIT = 18554
-Sailing.KEEL_VARBIT = 19262
+Sailing.KEEL_VARBIT = 19266
 Sailing.SLOT_STRIDE = 38
 Sailing.KEEL_ARMOUR = { 1, 2, 3, 4, 6, 8, 10 }
 Sailing.SHOW_LAYER = "sailing"
@@ -99,8 +111,9 @@ Sailing.HARMLESS_COLOR = Draw.GREEN
 Sailing.HAZARD_COLOR = Draw.color(255, 140, 0)
 Sailing.POOL_COLOR = Draw.YELLOW
 Sailing.LEARNED_COLOR = Draw.color(190, 90, 255)
-Sailing.ATTACK_TILES = 16
-Sailing.CLEAR_TILES = 20
+Sailing.EXPOSED_SLOW = 2
+Sailing.HUNTED_SLOW = 4
+Sailing.SENSED_SLOW = 6
 local function ids(from: number, to: number): { number }
 	local list: { number } = {}
 	for id = from, to do
@@ -203,6 +216,7 @@ Sailing.WARNINGS = {
 	"sunbaked seas",
 }
 Sailing.LEARNED_TILES = 6
+Sailing.BLOCKER_TILES = 2
 Sailing.RETREAT_TILES = 10
 Sailing.ESCAPE = "Escape"
 Sailing.MAIN_VIEW = 0
@@ -217,6 +231,31 @@ end
 
 function Sailing.is_aboard(): boolean
 	return Host.varbit(Sailing.ABOARD_VARBIT) == 1
+end
+
+Sailing.zoom = { min = Camera.BOAT_ZOOM_MIN, max = Camera.ZOOM_MAX }
+
+function Sailing.set_zoom_range(min_percent: number, max_percent: number)
+	local span = Camera.ZOOM_MAX - Camera.BOAT_ZOOM_MIN
+	Sailing.zoom.min = math.round(Camera.BOAT_ZOOM_MIN + span * math.clamp(min_percent, 0, 100) / 100)
+	Sailing.zoom.max = math.round(Camera.BOAT_ZOOM_MIN + span * math.clamp(max_percent, 0, 100) / 100)
+end
+
+Sailing.set_zoom_range(Sailing.ZOOM_PERCENT[1], Sailing.ZOOM_PERCENT[2])
+
+function Sailing.apply_zoom(): boolean
+	local zoom = Camera.zoom()
+	if zoom == nil then
+		return false
+	end
+	if zoom >= Sailing.zoom.min and zoom <= Sailing.zoom.max then
+		return true
+	end
+	local target = math.round(
+		Random.mode(math.clamp(zoom, Sailing.zoom.min, Sailing.zoom.max), Sailing.zoom.min, Sailing.zoom.max)
+	)
+	Log.log("Sailing", `setting the sailing zoom to {target}`)
+	return Camera.set_zoom(target)
 end
 
 function Sailing.is_navigating(): boolean
@@ -444,9 +483,10 @@ local function aim_tile(boat: Boat, direction: number, tiles: number, side: numb
 	local x, y = Sailing.position(boat)
 	local angle = direction / Sailing.DIRECTIONS * 2 * math.pi
 	local ahead_x, ahead_y = -math.sin(angle), -math.cos(angle)
+	local reach = tiles + boat.hull.length / Sailing.TILE / 2
 	return {
-		x = math.floor(x + ahead_x * tiles - ahead_y * side),
-		y = math.floor(y + ahead_y * tiles + ahead_x * side),
+		x = math.floor(x + ahead_x * reach - ahead_y * side),
+		y = math.floor(y + ahead_y * reach + ahead_x * side),
 	}
 end
 
@@ -467,6 +507,18 @@ local function only_heading(entries: { Host.MenuEntry }): boolean
 end
 
 local missed: { string } = {}
+
+local function creature_near(tile: Tile): string?
+	for _, npc in ipairs(Host.npcs() or {}) do
+		if
+			npc.view == 0
+			and math.max(math.abs(npc.x - tile.x), math.abs(npc.y - tile.y)) <= Sailing.AIM_CLEAR_TILES
+		then
+			return npc.name
+		end
+	end
+	return nil
+end
 
 local function aim_at(direction: number, tiles: number, side: number): boolean?
 	local boat = Sailing.boat()
@@ -496,7 +548,7 @@ local function aim_at(direction: number, tiles: number, side: number): boolean?
 		return nil
 	end
 	local before = Minimenu.clicked()
-	if only_heading(entries) then
+	if only_heading(entries) and tiles > Sailing.AIM_CLEAR_TILES and creature_near(tile) == nil then
 		Mouse.click()
 	elseif not Minimenu.select(Sailing.SET_HEADING, fits) then
 		return nil
@@ -510,9 +562,10 @@ local function aim_at(direction: number, tiles: number, side: number): boolean?
 end
 
 local function aim(direction: number): boolean
+	local jitter = Random.int(0, Sailing.AIM_JITTER)
 	for _, side in ipairs(Sailing.AIM_SIDES) do
 		for _, tiles in ipairs(Sailing.AIM_TILES) do
-			local result = aim_at(direction, tiles, side)
+			local result = aim_at(direction, math.max(1, tiles - jitter), side)
 			if result ~= nil then
 				return result
 			end
@@ -572,10 +625,26 @@ function Sailing.harms(name: string, armour: number?): boolean
 	return hostile ~= nil and hostile.hit > (armour or Sailing.armour())
 end
 
-type Seen = { danger: Host.Danger, avoid: boolean, creature: boolean, color: Draw.Color, label: string }
+type Seen = {
+	danger: Host.Danger,
+	avoid: boolean,
+	creature: boolean,
+	color: Draw.Color,
+	label: string,
+	sense: number,
+	hunted: boolean,
+}
 
 local function seen(danger: Host.Danger, color: Draw.Color, label: string, avoid: boolean?, creature: boolean?): Seen
-	return { danger = danger, avoid = avoid ~= false, creature = creature == true, color = color, label = label }
+	return {
+		danger = danger,
+		avoid = avoid ~= false,
+		creature = creature == true,
+		color = color,
+		label = label,
+		sense = 0,
+		hunted = false,
+	}
 end
 
 local HAZARD_OF: { [number]: Hazard } = {}
@@ -601,7 +670,10 @@ type Shown = { legs: { Tile }, next: number, seen: { Seen }, steer: Point? }
 local charted: { [number]: { Marker } } = {}
 local learned: { Host.Danger } = {}
 local shown: Shown? = nil
-local pressing = false
+local planned: { Host.Danger } = {}
+local planned_at = 0
+local hunted: { [string]: number } = {}
+local hunted_since = 0
 
 local function circle(danger: Host.Danger, color: Draw.Color)
 	local sides = 16
@@ -744,21 +816,46 @@ local function marks(area: Host.Corners): ({ Mark }, { Host.Danger }, { Seen })
 	return blocked, slow, sights
 end
 
+local function attackers(npcs: { Host.Npc })
+	local me = Host.game_state().position
+	if me == nil then
+		return
+	end
+	local now = Host.time()
+	for _, shot in ipairs(Host.projectiles() or {}) do
+		local at_us = math.max(math.abs(shot.target_x - me.x), math.abs(shot.target_y - me.y))
+			<= Sailing.ATTACK_TARGET_TILES
+		if at_us then
+			for _, npc in ipairs(npcs) do
+				local from = math.max(math.abs(npc.x - shot.source_x), math.abs(npc.y - shot.source_y))
+				if Sailing.HOSTILE[npc.name] and from <= Sailing.ATTACK_SOURCE_TILES then
+					if (hunted[npc.name] or 0) < now then
+						hunted_since = now
+						Log.log("Sailing", `attacked by a {npc.name}; keeping clear of their attack range`)
+					end
+					hunted[npc.name] = now + Sailing.AGGRO_MS
+				end
+			end
+		end
+	end
+end
+
 local function sighted(): { Seen }
 	local sights: { Seen } = {}
 	local armour = Sailing.armour()
-	for _, npc in ipairs(Host.npcs() or {}) do
+	local npcs = Host.npcs() or {}
+	attackers(npcs)
+	local now = Host.time()
+	for _, npc in ipairs(npcs) do
 		local hostile = Sailing.HOSTILE[npc.name]
 		if hostile then
 			local hit = hostile.hit
-			local danger: Host.Danger = { x = npc.x, y = npc.y, radius = hostile.radius }
-			if hit > armour and pressing then
-				table.insert(sights, seen(danger, Sailing.HOSTILE_COLOR, `{npc.name}\npushing through`, false, true))
-			elseif hit > armour then
-				table.insert(
-					sights,
-					seen(danger, Sailing.HOSTILE_COLOR, `{npc.name}\nhits up to {hit - armour}`, true, true)
-				)
+			local danger: Host.Danger = { x = npc.x, y = npc.y, radius = hostile.range }
+			if hit > armour then
+				local sight = seen(danger, Sailing.HOSTILE_COLOR, `{npc.name}\nhits up to {hit - armour}`, true, true)
+				sight.sense = hostile.sense
+				sight.hunted = (hunted[npc.name] or 0) >= now
+				table.insert(sights, sight)
 			else
 				table.insert(sights, seen(danger, Sailing.HARMLESS_COLOR, `{npc.name}\nharmless`, false, true))
 			end
@@ -779,15 +876,38 @@ end
 local function avoided(sights: { Seen }): { Host.Danger }
 	local dangers: { Host.Danger } = {}
 	for _, item in ipairs(sights) do
-		if item.avoid then
+		if item.avoid and not item.creature then
 			table.insert(dangers, item.danger)
 		end
 	end
 	return dangers
 end
 
-local function in_sight(): { Host.Danger }
-	return avoided(sighted())
+local function creatures(sights: { Seen }): { Host.Danger }
+	local found: { Host.Danger } = {}
+	for _, item in ipairs(sights) do
+		if item.avoid and item.creature then
+			table.insert(found, item.danger)
+		end
+	end
+	return found
+end
+
+local function weighted(sights: { Seen }): { Host.Danger }
+	local costs: { Host.Danger } = {}
+	for _, item in ipairs(sights) do
+		if item.avoid and item.creature then
+			local danger = item.danger
+			table.insert(costs, {
+				x = danger.x,
+				y = danger.y,
+				radius = danger.radius,
+				slow = if item.hunted then Sailing.HUNTED_SLOW else Sailing.EXPOSED_SLOW,
+			})
+			table.insert(costs, { x = danger.x, y = danger.y, radius = item.sense, slow = Sailing.SENSED_SLOW })
+		end
+	end
+	return costs
 end
 
 local function around(from: Tile, to: Tile): Host.Corners
@@ -801,7 +921,10 @@ local function around(from: Tile, to: Tile): Host.Corners
 end
 
 function Sailing.dangers(to: Tile): { Host.Danger }
-	local dangers = in_sight()
+	local sights = sighted()
+	local dangers = avoided(sights)
+	local rings = weighted(sights)
+	table.move(rings, 1, #rings, #dangers + 1, dangers)
 	local boat = Sailing.boat()
 	if boat == nil then
 		return dangers
@@ -868,6 +991,9 @@ local function plan(to: Tile): ({ Tile }?, string?, boolean)
 	local blocked, slow, charted_sights = marks(around(from, to))
 	local sights = sighted()
 	local dangers = avoided(sights)
+	local seen_creatures = creatures(sights)
+	local rings = weighted(sights)
+	table.move(rings, 1, #rings, #dangers + 1, dangers)
 	table.move(charted_sights, 1, #charted_sights, #sights + 1, sights)
 	for _, danger in ipairs(learned) do
 		table.insert(sights, seen(danger, Sailing.LEARNED_COLOR, "warned here"))
@@ -880,19 +1006,23 @@ local function plan(to: Tile): ({ Tile }?, string?, boolean)
 	table.move(slow, 1, #slow, #dangers + 1, dangers)
 	table.move(learned, 1, #learned, #dangers + 1, dangers)
 	local legs, why = Host.sea_route(from, to, boat.hull, dangers)
-	if legs == nil and not pressing then
-		local calm: { Host.Danger } = {}
-		for _, item in ipairs(sights) do
-			if item.avoid and not item.creature then
-				table.insert(calm, item.danger)
-			end
+	planned = seen_creatures
+	planned_at = Host.time()
+	if DebugDraw.on() then
+		local ends = if legs and #legs > 0 then `{legs[#legs].x},{legs[#legs].y}` else "nowhere"
+		local first: { string } = {}
+		for i = 1, math.min(4, if legs then #legs else 0) do
+			local leg = (legs :: { Tile })[i]
+			table.insert(first, `{leg.x},{leg.y}`)
 		end
-		local packed = Host.sea_route(from, to, boat.hull, calm)
-		if packed then
-			Log.log("Sailing", "no way around the creatures in sight; pushing through them")
-			pressing = true
-			legs, why = packed, nil
-		end
+		local reason = if why then ": " .. why else ""
+		Log.log(
+			"Sailing",
+			`planned {legs and #legs or 0} legs from {from.x},{from.y} to {ends} weighing {#seen_creatures} creatures via {table.concat(
+				first,
+				" "
+			)}{reason}`
+		)
 	end
 	show(legs, sights)
 	if legs or #blocked + #learned == 0 then
@@ -927,7 +1057,14 @@ local function leave_berth(to: Tile): boolean
 end
 
 local function back_off(): boolean
-	Log.log("Sailing", "the boat is stuck; backing off")
+	local boat = Sailing.boat()
+	if boat then
+		local ahead = aim_tile(boat, Sailing.direction(boat.heading), 1, 0)
+		table.insert(learned, { x = ahead.x, y = ahead.y, radius = Sailing.BLOCKER_TILES })
+		Log.log("Sailing", `the boat is stuck; backing off and steering clear of {ahead.x},{ahead.y}`)
+	else
+		Log.log("Sailing", "the boat is stuck; backing off")
+	end
 	if not Sailing.stop() or not Sailing.control(Sailing.REVERSE) then
 		return false
 	end
@@ -962,22 +1099,52 @@ local function pursue(line: { Point }, x: number, y: number, from: number): (num
 	end
 end
 
-local function danger_ahead(line: { Point }, segment: number, x: number, y: number): boolean
+local function blocks(
+	line: { Point },
+	segment: number,
+	x: number,
+	y: number,
+	danger: Host.Danger,
+	radius: number
+): boolean
 	local goal = line[#line]
-	for _, danger in ipairs(in_sight()) do
-		local cx, cy = danger.x + 0.5, danger.y + 0.5
-		local clear = danger.radius + 1
-		if
-			math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2) > clear
-			and math.sqrt((cx - goal.x) ^ 2 + (cy - goal.y) ^ 2) > clear
-		then
-			local from: Point = { x = x, y = y }
-			for i = segment + 1, #line do
-				if segment_gap(cx, cy, from, line[i]) < danger.radius then
-					return true
-				end
-				from = line[i]
-			end
+	local cx, cy = danger.x + 0.5, danger.y + 0.5
+	local clear = radius + 1
+	if math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2) <= clear or math.sqrt((cx - goal.x) ^ 2 + (cy - goal.y) ^ 2) <= clear then
+		return false
+	end
+	local from: Point = { x = x, y = y }
+	for i = segment + 1, #line do
+		if segment_gap(cx, cy, from, line[i]) < radius then
+			return true
+		end
+		from = line[i]
+	end
+	return false
+end
+
+local function known(danger: Host.Danger): boolean
+	for _, other in ipairs(planned) do
+		if math.sqrt((other.x - danger.x) ^ 2 + (other.y - danger.y) ^ 2) <= other.radius then
+			return true
+		end
+	end
+	return false
+end
+
+local function danger_ahead(line: { Point }, segment: number, x: number, y: number): boolean
+	local sights = sighted()
+	if hunted_since > planned_at then
+		return true
+	end
+	for _, danger in ipairs(avoided(sights)) do
+		if blocks(line, segment, x, y, danger, danger.radius) then
+			return true
+		end
+	end
+	for _, danger in ipairs(creatures(sights)) do
+		if not known(danger) and blocks(line, segment, x, y, danger, danger.radius) then
+			return true
 		end
 	end
 	return false
@@ -1000,37 +1167,45 @@ local function last_uid(): number
 end
 
 type Track = { Point }
-type Outcome = "arrived" | "stuck" | "danger" | "hazard" | "attacked" | "clear" | "failed"
+type Outcome = "arrived" | "stuck" | "danger" | "hazard" | "failed"
 
-local function attacker(x: number, y: number, within: number): Host.Npc?
-	local nearest, best = nil, within
-	local armour = Sailing.armour()
-	for _, npc in ipairs(Host.npcs() or {}) do
-		local gap = math.sqrt((npc.x + 0.5 - x) ^ 2 + (npc.y + 0.5 - y) ^ 2)
-		if Sailing.harms(npc.name, armour) and gap <= best then
-			nearest, best = npc, gap
+local function among_creatures(): boolean
+	local boat = Sailing.boat()
+	if boat == nil then
+		return false
+	end
+	local x, y = Sailing.position(boat)
+	for _, danger in ipairs(planned) do
+		if math.sqrt((danger.x + 0.5 - x) ^ 2 + (danger.y + 0.5 - y) ^ 2) <= danger.radius then
+			return true
 		end
 	end
-	return nearest
+	return false
 end
 
-local function boat_hp(): number?
-	local hp = sidepanel().hp()
-	return hp
+local function inside(boat: Boat, area: Host.Corners?): boolean
+	if area == nil then
+		return false
+	end
+	local x, y = Sailing.position(boat)
+	local tx, ty = math.floor(x), math.floor(y)
+	return tx >= area.x1 and tx <= area.x2 and ty >= area.y1 and ty <= area.y2
 end
 
 local function follow(
 	legs: { Tile },
 	arrive: number,
+	within: Host.Corners?,
 	deadline: number,
 	underway: (() -> ())?,
-	track: Track
-): (Outcome, Host.Npc?)
+	track: Track,
+	halt: boolean
+): Outcome
 	local goal = legs[#legs]
 	local aimed: number? = nil
 	local boat = Sailing.boat()
 	if boat == nil then
-		return "failed", nil
+		return "failed"
 	end
 	local mark_x, mark_y = Sailing.position(boat)
 	local line: { Point } = { { x = mark_x, y = mark_y } }
@@ -1039,17 +1214,18 @@ local function follow(
 	end
 	local segment = 1
 	local since = last_uid()
-	local hp = boat_hp()
 	local marked = Host.time()
 	local turned = Host.time()
 	local last_heading = boat.heading
+	local face_at = Host.time()
+	local drift = Random.int(Sailing.DRIFT_TILES[1], Sailing.DRIFT_TILES[2])
 	while Host.time() < deadline do
 		boat = Sailing.boat()
 		if boat == nil then
-			return "failed", nil
+			return "failed"
 		end
-		if distance(boat, goal) <= arrive + Sailing.STOP_DRIFT then
-			return if Sailing.stop() then "arrived" else "failed", nil
+		if distance(boat, goal) <= arrive + Sailing.STOP_DRIFT or inside(boat, within) then
+			return if not halt or Sailing.stop() then "arrived" else "failed"
 		end
 		local x, y = Sailing.position(boat)
 		local last = track[#track]
@@ -1059,49 +1235,57 @@ local function follow(
 		local warning = warned(since)
 		if warning then
 			Log.log("Sailing", `ran into a hazard: {Chat.clean(warning)}`)
-			return "hazard", nil
+			return "hazard"
 		end
-		local now_hp = boat_hp()
-		if pressing then
-			if attacker(x, y, Sailing.CLEAR_TILES) == nil then
-				pressing = false
-				return "clear", nil
-			end
-		elseif hp and now_hp and now_hp < hp then
-			local npc = attacker(x, y, Sailing.ATTACK_TILES)
-			if npc then
-				return "attacked", npc
-			end
-		end
-		hp = now_hp
 		local target: Point
 		segment, target = pursue(line, x, y, segment)
 		passed(segment)
+		if Host.time() >= face_at then
+			Camera.face(
+				{ x = math.floor(target.x), y = math.floor(target.y) },
+				true,
+				{ x = math.floor(x), y = math.floor(y) }
+			)
+			face_at = Host.time() + Random.int(Sailing.FACE_MS[1], Sailing.FACE_MS[2])
+		end
 		if danger_ahead(line, segment, x, y) then
-			return "danger", nil
+			return "danger"
 		end
 		local want = Sailing.direction(Sailing.heading_to(target.x - x, target.y - y))
 		local turn = math.abs((want - Sailing.direction(boat.heading) + 8) % 16 - 8)
-		if want ~= aimed then
+		local nudge = aimed ~= nil
+			and math.abs((want - aimed + 8) % 16 - 8) == 1
+			and segment_gap(x, y, line[segment], line[segment + 1] or line[segment]) <= drift
+			and distance(boat, goal) > Sailing.LOOKAHEAD * 2
+			and math.sqrt((x - line[1].x) ^ 2 + (y - line[1].y) ^ 2) > Sailing.LOOKAHEAD * 2
+			and (Host.sea_room({ x = math.floor(x), y = math.floor(y) }) or 0)
+				> drift + boat.hull.width / Sailing.TILE / 2 + 1
+		if want ~= aimed and not nudge then
 			steer(target)
 			if not Sailing.set_heading(want) then
-				return "failed", nil
+				return "failed"
 			end
 			aimed = want
-			if turn >= Sailing.SHARP_TURN and Sailing.mode() == Sailing.SAILING and not Sailing.stop() then
-				return "failed", nil
+			drift = Random.int(Sailing.DRIFT_TILES[1], Sailing.DRIFT_TILES[2])
+			if
+				turn >= Sailing.SHARP_TURN
+				and Sailing.mode() == Sailing.SAILING
+				and #planned == 0
+				and not Sailing.stop()
+			then
+				return "failed"
 			end
 			turned = Host.time()
 		elseif Sailing.mode() ~= Sailing.SAILING then
-			if Sailing.direction(boat.heading) == want then
+			if Sailing.direction(boat.heading) == aimed then
 				if not Sailing.control(Sailing.SET_SAILS) then
-					return "failed", nil
+					return "failed"
 				end
 				marked = Host.time()
 			elseif boat.heading ~= last_heading then
 				turned = Host.time()
 			elseif Host.time() - turned >= Sailing.STUCK_MS then
-				return "stuck", nil
+				return "stuck"
 			end
 		end
 		last_heading = boat.heading
@@ -1111,14 +1295,14 @@ local function follow(
 		if math.sqrt((x - mark_x) ^ 2 + (y - mark_y) ^ 2) >= Sailing.STUCK_TILES then
 			mark_x, mark_y, marked = x, y, Host.time()
 		elseif Sailing.mode() == Sailing.SAILING and Host.time() - marked >= Sailing.STUCK_MS then
-			return "stuck", nil
+			return "stuck"
 		end
 		if underway then
 			underway()
 		end
 		Random.sleep(Sailing.POLL_MS * 3, Sailing.POLL_MS * 5)
 	end
-	return "failed", nil
+	return "failed"
 end
 
 local function retreat(track: Track, deadline: number): boolean
@@ -1131,19 +1315,57 @@ local function retreat(track: Track, deadline: number): boolean
 		local back = track[i]
 		if math.sqrt((back.x - here.x) ^ 2 + (back.y - here.y) ^ 2) >= Sailing.RETREAT_TILES or i == 1 then
 			Log.log("Sailing", "turning back out of the hazard")
-			local result = follow({ { x = math.floor(back.x), y = math.floor(back.y) } }, 1, deadline, nil, {})
+			local result = follow(
+				{ { x = math.floor(back.x), y = math.floor(back.y) } },
+				1,
+				nil,
+				deadline,
+				nil,
+				{},
+				true
+			)
 			return result == "arrived" or Sailing.stop()
 		end
 	end
 	return Sailing.stop()
 end
 
+local function turns_back(legs: { Tile }): boolean
+	local boat = Sailing.boat()
+	if boat == nil then
+		return false
+	end
+	local x, y = Sailing.position(boat)
+	for _, leg in ipairs(legs) do
+		local dx, dy = leg.x + 0.5 - x, leg.y + 0.5 - y
+		if math.sqrt(dx * dx + dy * dy) >= Sailing.LOOKAHEAD then
+			local want = Sailing.direction(Sailing.heading_to(dx, dy))
+			return math.abs((want - Sailing.direction(boat.heading) + 8) % 16 - 8) >= Sailing.TURN_BACK
+		end
+	end
+	return false
+end
+
+local function keep_route(legs: { Tile })
+	local now = shown
+	if now then
+		now.legs, now.next = legs, 1
+		DebugDraw.set(Sailing.SHOW_LAYER, paint)
+	end
+end
+
 local function sail(to: Tile, options: SailOptions?): (boolean, string?)
-	pressing = false
+	Sailing.apply_zoom()
 	local arrive = options and options.arrive or Sailing.ARRIVE
+	local within = options and options.within
+	local halt = not (options and options.stop == false)
 	local deadline = Host.time() + (options and options.timeout_ms or Sailing.SAIL_TIMEOUT_MS)
 	if not Sailing.navigate() then
 		return false, nil
+	end
+	local boat = Sailing.boat()
+	if boat and inside(boat, within) then
+		return not halt or Sailing.stop(), nil
 	end
 	local legs, why, hazards = plan(to)
 	if legs == nil and not hazards and not Sailing.is_under_way() and leave_berth(to) then
@@ -1157,26 +1379,29 @@ local function sail(to: Tile, options: SailOptions?): (boolean, string?)
 			return false, if hazards then why else nil
 		end
 		if #legs == 0 then
-			return Sailing.stop(), nil
+			return not halt or Sailing.stop(), nil
 		end
 		local track: Track = {}
 		local underway = options and options.underway
-		local result, npc = follow(legs, arrive, deadline, underway, track)
+		local result = follow(legs, arrive, within, deadline, underway, track, halt)
 		if result == "arrived" then
 			return true, nil
 		end
 		if result == "danger" then
 			Log.log("Sailing", "steering around a hazard ahead")
+			local fresh, fresh_why, fresh_hazards = plan(to)
+			if fresh and among_creatures() and turns_back(fresh) then
+				Log.log("Sailing", "already among the creatures; pushing on rather than turning back")
+				keep_route(legs)
+			else
+				legs, why, hazards = fresh, fresh_why, fresh_hazards
+			end
+			continue
 		elseif result == "hazard" then
 			attempts += 1
 			if not retreat(track, deadline) then
 				break
 			end
-		elseif result == "attacked" and npc then
-			Log.log("Sailing", `pushing through: a {npc.name} is attacking the boat`)
-			pressing = true
-		elseif result == "clear" then
-			Log.log("Sailing", "clear of the creatures; routing around them again")
 		elseif result == "failed" or not back_off() then
 			break
 		else

@@ -18,7 +18,7 @@ Library and CLI for everything outside the client: find clients, inject the agen
 | `async_input.rs`, `input_jobs.rs` | Per-run input `Worker`, `Pace`, held button/key tracking |
 | `collision.rs`, `pathfinding.rs`, `scene_collision.rs`, `scene_graph.rs` | Cache and live collision, `find_path`, the game's walk router, `scene_route` |
 | `nav.rs`, `landmass.rs`, `transports.rs` | `nav_plan`, landmasses and `world_route`, transport rows |
-| `sea.rs` | `sea_route`: routes for a boat's hull across open sea |
+| `sea.rs` | `sea_route`: routes for a boat's hull across open sea; `sea_room`: how much open water is around a tile |
 | `form.rs`, `manifest.rs`, `account.rs`, `http.rs`, `prices.rs`, `antiban.rs` | Lines and formats shared with the loader |
 | `bank_pin.rs`, `bank_pin_overlay.rs`, `lamp.rs`, `house.rs` | PIN entry and its cover, lamp skills, house pieces |
 | `debug_shapes.rs`, `devtools.rs` | A run's world drawings; the loader's dev overlays |

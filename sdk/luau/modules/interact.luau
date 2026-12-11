@@ -40,7 +40,9 @@ function Interact.wait_option(option: string, target: Minimenu.Target?, timeout_
 			return index
 		end
 		if waited >= timeout then
-			Log.log("Interact", `"{option}" never showed up in the menu`)
+			local top = entries[1]
+			local shown = if top then `"{Minimenu.text(top)}" (id {top.id})` else "nothing"
+			Log.log("Interact", `"{option}" never showed up in the menu; it showed {shown}`)
 			return nil
 		end
 		Host.sleep(50)

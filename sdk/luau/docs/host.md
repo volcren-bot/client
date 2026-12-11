@@ -713,13 +713,29 @@ Definition:
 ```luau
 Host.sea_route: (from: Tile, to: Tile, hull: Hull, dangers: { Danger }?) -> ({ Tile }?, string?)
 ```
-A route for a boat with `hull` from `from` to `to` across the sea: the tiles where it changes course, without `from`. Each of `dangers` (`{ x, y, radius, slow? }`) counts as land out to its radius, except one over `from` or `to`, which can't be kept clear of. One with `slow` is water that slows the boat: each step on it costs `slow` times a normal one, so the route goes around it when that's shorter and crosses it otherwise. Sea is the cache's open water joined to `from`, and every point of the route keeps the whole hull, at its heading and through each turn, a tile clear of land and rocks. Near an end the hull fits at no heading (a berth), only the boat's own tile must be water. A `to` without room ends at the nearest water within 16 tiles where the hull fits. A `to` the hull can't reach at all ends at the closest reachable tile within 24 tiles of it. The ends must lie within 1950 tiles of each other on each axis; the error says when `from` isn't at sea or no route joins them.
+A route for a boat with `hull` from `from` to `to` across the sea: the tiles where it changes course, without `from`. Each of `dangers` (`{ x, y, radius, slow? }`) counts as land out to its radius, except one over `from` or `to`, which can't be kept clear of. One with `slow` is water that slows the boat: each step on it costs `slow` times a normal one, and where several overlap each adds its `slow` - 1, so the route goes around it when that's shorter and crosses it otherwise, where the fewest overlap. Sea is the cache's open water joined to `from`, and every point of the route keeps the whole hull, at its heading and through each turn, a tile clear of land and rocks. Near an end the hull fits at no heading (a berth), only the boat's own tile must be water. A `to` without room ends at the nearest water within 16 tiles where the hull fits. A `to` the hull can't reach at all ends at the closest reachable tile within 24 tiles of it. The ends must lie within 1950 tiles of each other on each axis; the error says when `from` isn't at sea or no route joins them.
 
 Example:
 ```luau
 local boat = Host.boat()
 if boat then
 	print(Host.sea_route({ x = boat.x, y = boat.y }, { x = 1995, y = 2790 }, boat.hull))
+end
+```
+
+## Host.sea_room
+
+Definition:
+```luau
+Host.sea_room: (at: Tile) -> (number?, string?)
+```
+How far the nearest land or rock is from `at` in the cache's sea, in tiles counted as rings around it: 0 when `at` itself isn't open water, 1 when land is next to it, and at most 16. It reads the same open water as `sea_route`, so it tells a channel from open sea.
+
+Example:
+```luau
+local boat = Host.boat()
+if boat then
+	print(Host.sea_room({ x = boat.x, y = boat.y }))
 end
 ```
 

@@ -13,6 +13,7 @@ pub const ROOM: u8 = 4;
 pub const HARBOUR: i32 = 12;
 pub const MARGIN: i32 = 48;
 pub const MAX_SPAN: i32 = 2048;
+pub const ROOM_MAX: i32 = 16;
 pub const START_SNAP: i32 = 2;
 pub const GOAL_SNAP: i32 = 16;
 pub const APPROACH: i32 = 24;
@@ -302,6 +303,19 @@ impl Danger {
     }
 }
 
+pub fn sea_room(open: impl Fn(i32, i32) -> bool, at: Tile) -> i32 {
+    (0..=ROOM_MAX)
+        .find(|&r| {
+            (-r..=r).any(|d| {
+                !open(at.0 + d, at.1 - r)
+                    || !open(at.0 + d, at.1 + r)
+                    || !open(at.0 - r, at.1 + d)
+                    || !open(at.0 + r, at.1 + d)
+            })
+        })
+        .unwrap_or(ROOM_MAX)
+}
+
 pub fn sea_route(
     open: impl Fn(i32, i32) -> bool,
     from: Tile,
@@ -318,7 +332,7 @@ pub fn sea_route(
     for danger in dangers.iter().filter(|d| d.slow > 0) {
         for tile in danger.tiles() {
             let slow = slowed.entry(tile).or_insert(1);
-            *slow = (*slow).max(danger.slow);
+            *slow = slow.saturating_add(danger.slow - 1);
         }
     }
     let open = |x, y| open(x, y) && !blocked.contains(&(x, y));
@@ -724,7 +738,43 @@ mod tests {
             .collect();
         let route = sea_route(sea(&[]), (100, 100), (160, 100), &DOT, &band).unwrap();
         assert_eq!(*route.last().unwrap(), (160, 100));
-        assert!(route.iter().all(|&(_, y)| (y - 100).abs() <= 3), "{route:?}");
+        assert!(
+            route.iter().all(|&(_, y)| (y - 100).abs() <= 3),
+            "{route:?}"
+        );
+    }
+
+    #[test]
+    fn overlapping_slow_dangers_add_up() {
+        let band = |copies: usize| -> Vec<Danger> {
+            (80..=120)
+                .step_by(2)
+                .flat_map(|y| {
+                    std::iter::repeat_n(
+                        Danger {
+                            at: (130, y),
+                            radius: 1,
+                            slow: 2,
+                        },
+                        copies,
+                    )
+                })
+                .collect()
+        };
+        let wide = |route: &[Tile]| route.iter().any(|&(_, y)| (y - 100).abs() > 20);
+        let once = sea_route(sea(&[]), (100, 100), (160, 100), &DOT, &band(1)).unwrap();
+        assert!(!wide(&once), "{once:?}");
+        let stacked = sea_route(sea(&[]), (100, 100), (160, 100), &DOT, &band(30)).unwrap();
+        assert!(wide(&stacked), "{stacked:?}");
+    }
+
+    #[test]
+    fn sea_room_is_the_distance_to_the_nearest_land() {
+        let open = sea(&[(90, 90, 110, 110)]);
+        assert_eq!(sea_room(&open, (100, 100)), 0);
+        assert_eq!(sea_room(&open, (100, 113)), 3);
+        assert_eq!(sea_room(&open, (113, 113)), 3);
+        assert_eq!(sea_room(&open, (100, 200)), ROOM_MAX);
     }
 
     #[test]

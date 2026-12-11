@@ -460,3 +460,19 @@ if Antiban.task_on("hover_random_player") then
 	print("may hover players")
 end
 ```
+
+## Antiban.zoom_range
+
+Definition:
+```luau
+function Antiban.zoom_range(): { min: number, max: number }
+```
+The zoom range antiban tasks keep to now: `Sailing.zoom` while the player is aboard a boat, `Antiban.zoom` otherwise, so the camera stays zoomed out at sea where the boat and the water around it need to be on screen.
+
+Example:
+```luau
+local Antiban = require("@volcren/antiban")
+
+local range = Antiban.zoom_range()
+print(range.min, range.max)
+```

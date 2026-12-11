@@ -37,6 +37,7 @@ BoatSelection.LAST_BOAT_VARBIT = Sailing.BOAT_VARBIT
 BoatSelection.PORT_VARBIT = 19260
 BoatSelection.PORT_VARBIT_STRIDE = Sailing.SLOT_STRIDE
 BoatSelection.UNAVAILABLE_COLOR = 0x9f9f9f
+BoatSelection.SLOTS = 5
 BoatSelection.GANGPLANK = "Gangplank"
 BoatSelection.BOARD_OPTION = "Board"
 BoatSelection.FRIEND_OPTION = "Board friend's boat"
@@ -105,11 +106,23 @@ local function within(w: Widget, view: Widget): boolean
 	return w.y >= view.y and w.y + w.height <= view.y + view.height
 end
 
+local function other_slots(): { number }
+	local last = Host.varbit(BoatSelection.LAST_BOAT_VARBIT)
+	local slots: { number } = {}
+	for slot = 1, BoatSelection.SLOTS do
+		if slot ~= last and (BoatSelection.port(slot) or 0) ~= 0 then
+			table.insert(slots, slot)
+		end
+	end
+	return slots
+end
+
 local function read(child: number, recent: boolean, out: { Boat })
 	local view = widget(BoatSelection.GROUP, child)
 	if view == nil or view.hidden then
 		return
 	end
+	local others = if recent then {} else other_slots()
 	local rows: { Boat } = {}
 	for _, k in ipairs(widget_children(BoatSelection.GROUP, child) or {}) do
 		if k.hidden then
@@ -141,8 +154,8 @@ local function read(child: number, recent: boolean, out: { Boat })
 				if k.action == BoatSelection.RECOVER_OPTION then
 					boat.cost = tonumber((string.gsub(text, ",", "")))
 				end
-			elseif slot ~= nil then
-				boat.slot = tonumber(slot)
+			elseif slot ~= nil and not recent then
+				boat.slot = others[tonumber(slot) :: number]
 			elseif location ~= nil then
 				boat.location = location
 			end

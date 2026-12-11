@@ -1064,6 +1064,7 @@ return {
 	world_route = g.world_route :: (from: NavTile, to: NavTile, allow_climbs: { string }?) -> WorldRoute?,
 	world_reach = g.world_reach :: (points: { NavTile }, allow_climbs: { string }?) -> (WorldReach?, string?),
 	sea_route = g.sea_route :: (from: Tile, to: Tile, hull: Hull, dangers: { Danger }?) -> ({ Tile }?, string?),
+	sea_room = g.sea_room :: (at: Tile) -> (number?, string?),
 	boat = g.boat :: () -> (Boat?, string?),
 	nav_plan = g.nav_plan :: (from: Tile | NavTile, to: Tile | NavTile, options: NavOptions?) -> (NavPlan?, string?),
 	loc_model = g.loc_model :: (loc: Loc) -> NpcModel?,

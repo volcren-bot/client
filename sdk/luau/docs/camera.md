@@ -16,10 +16,12 @@ Camera.TURN = 16384
 Camera.PITCH_MIN = 1024
 Camera.PITCH_MAX = 3064
 Camera.ZOOM_MIN = 128
+Camera.BOAT_ZOOM_MIN = -100
+Camera.ABOARD_VARBIT = 19104
 Camera.ZOOM_MAX = 896
 Camera.ZOOM_STEP = 25
 ```
-Full turn, pitch range, zoom range (farthest to closest) and the approximate zoom per wheel notch.
+Full turn, pitch range, zoom range (farthest to closest) and the approximate zoom per wheel notch. Aboard a boat (`ABOARD_VARBIT` is 1) the client lets the camera zoom out further, to `BOAT_ZOOM_MIN`.
 
 ## Settings
 
@@ -51,7 +53,7 @@ Camera.ZOOM_SPIN_MS = { 3, 9 }
 Camera.ZOOM_SPIN_START_MS = { 15, 25 }
 Camera.ZOOM_OVERSHOOT = { 1, 4 }
 ```
-How zooming turns the wheel, measured from a person's mouse. Each notch is its own wheel event. Most zooms ratchet: bursts of `ZOOM_BURST` notches, `ZOOM_NOTCH_MS` apart, with a `ZOOM_PAUSE_MS` finger reset between bursts. A zoom of at least `ZOOM_SPIN_NOTCHES` is now and then one free-wheel spin instead: the first three notches `ZOOM_SPIN_START_MS` apart, then the rest `ZOOM_SPIN_MS` apart. A zoom to `ZOOM_MIN` or `ZOOM_MAX` scrolls `ZOOM_OVERSHOOT` notches past the limit, as a person scrolls until it stops. The account's biometrics place it in these ranges: `ZOOM_PACE` sets burst size, notch gap and pause together (bigger, quicker, shorter), and `ZOOM_SPIN` its spin chance within `ZOOM_SPIN_CHANCE`. `ZOOM_SETTLE_MS` is the wait after the last burst before `set_zoom` reads the result.
+How zooming turns the wheel, measured from a person's mouse. Each notch is its own wheel event. Most zooms ratchet: bursts of `ZOOM_BURST` notches, `ZOOM_NOTCH_MS` apart, with a `ZOOM_PAUSE_MS` finger reset between bursts. A zoom of at least `ZOOM_SPIN_NOTCHES` is now and then one free-wheel spin instead: the first three notches `ZOOM_SPIN_START_MS` apart, then the rest `ZOOM_SPIN_MS` apart. A zoom to the farthest or `ZOOM_MAX` scrolls `ZOOM_OVERSHOOT` notches past the limit, as a person scrolls until it stops. The account's biometrics place it in these ranges: `ZOOM_PACE` sets burst size, notch gap and pause together (bigger, quicker, shorter), and `ZOOM_SPIN` its spin chance within `ZOOM_SPIN_CHANCE`. `ZOOM_SETTLE_MS` is the wait after the last burst before `set_zoom` reads the result.
 
 Definition:
 ```luau
@@ -213,7 +215,7 @@ Definition:
 ```luau
 function Camera.zoom(): number?
 ```
-Current zoom, `ZOOM_MIN` (farthest) to `ZOOM_MAX` (closest).
+Current zoom, `Camera.zoom_min()` (farthest) to `ZOOM_MAX` (closest).
 
 Example:
 ```luau
@@ -436,4 +438,17 @@ local Camera = require("@volcren/camera")
 local Walker = require("@volcren/walker")
 
 print(Camera.face(assert(Walker.relative(0, -5))))
+```
+
+## Camera.zoom_min
+
+Definition:
+```luau
+function Camera.zoom_min(): number
+```
+The farthest zoom the camera can reach now: `BOAT_ZOOM_MIN` aboard a boat, `ZOOM_MIN` otherwise. `set_zoom` and `set_zoom_async` clamp to it.
+
+Example:
+```luau
+print(Camera.zoom_min())
 ```

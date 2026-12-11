@@ -34,10 +34,10 @@ use crate::{
     map_regions, menu, menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions,
     npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats,
     player_model, player_overhead_text, player_plane, players, project_from, projectiles,
-    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, sea_route,
-    selected_widget, send_input, send_input_with, server_tile, spot_anims, sub_interfaces, varbit,
-    varc, varp_value, varps, wait_watchers, widget, widget_children, widget_model, world_reach,
-    world_route, world_select,
+    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, sea_room,
+    sea_route, selected_widget, send_input, send_input_with, server_tile, spot_anims,
+    sub_interfaces, varbit, varc, varp_value, varps, wait_watchers, widget, widget_children,
+    widget_model, world_reach, world_route, world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -166,6 +166,7 @@ mod offline {
         fn cache_locs(u32, [i32; 4], &crate::CacheLocFilter) -> Vec<crate::CacheLoc>;
         fn find_path(u32, i32, [i32; 2], [i32; 2], Option<usize>) -> Vec<[i32; 2]>;
         fn sea_route(u32, [i32; 2], [i32; 2], &decode::world::Hull, &[crate::sea::Danger]) -> Vec<[i32; 2]>;
+        fn sea_room(u32, [i32; 2]) -> i32;
         fn boat(u32) -> Option<decode::world::Boat>;
         fn server_tile(u32) -> Option<crate::ServerTile>;
         fn movement(u32) -> Option<crate::Movement>;
@@ -2097,6 +2098,9 @@ pub fn run_with_modules(
             )
         },
     )?;
+    s.query("sea_room", |pid, at: mlua::Table| {
+        sea_room(pid, tile_arg(&at)?)
+    })?;
     s.read("boat", boat)?;
     s.query("loc_shown", |pid, ids: Vec<u32>| loc_shown(pid, &ids))?;
     s.query(

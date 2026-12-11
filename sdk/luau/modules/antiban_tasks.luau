@@ -215,7 +215,7 @@ local function apply_range(
 end
 
 function Tasks.apply_zoom_range(): boolean
-	return apply_range(Camera.zoom(), Antiban.zoom, "zoom", Camera.set_zoom)
+	return apply_range(Camera.zoom(), Antiban.zoom_range(), "zoom", Camera.set_zoom)
 end
 
 function Tasks.apply_pitch_range(): boolean
@@ -242,7 +242,8 @@ function Tasks.tiny_zoom_change()
 		return
 	end
 	local change = Random.int(1, 2) * Camera.ZOOM_STEP * (if Random.chance(0.5) then 1 else -1)
-	local min, max = math.max(Camera.ZOOM_MIN, Antiban.zoom.min), math.min(Camera.ZOOM_MAX, Antiban.zoom.max)
+	local range = Antiban.zoom_range()
+	local min, max = math.max(Camera.zoom_min(), range.min), math.min(Camera.ZOOM_MAX, range.max)
 	local target = tiny_target(current, change, min, max, Camera.ZOOM_STEP / 2)
 	Log.log("Antiban", `Tiny zoom change: {current} -> {math.round(target)}`)
 	Camera.set_zoom_async(target)
@@ -308,7 +309,8 @@ function Tasks.adjust_zoom()
 	if not Antiban.task_on("adjust_zoom") then
 		return
 	end
-	local zmin, zmax = Antiban.zoom.min, Antiban.zoom.max
+	local range = Antiban.zoom_range()
+	local zmin, zmax = range.min, range.max
 	local current = Camera.zoom()
 	if current == nil then
 		Log.log("Antiban", "the zoom isn't readable")

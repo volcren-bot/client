@@ -344,22 +344,22 @@ pub use input::{act, send as send_input, send_with as send_input_with};
 pub(crate) use win::paint_overlay;
 #[cfg(windows)]
 pub use win::{
-    ItemWatcher, PacketWatcher, ScriptWatcher, agent_log, boat, cache_archive_files, cache_archives,
-    cache_files, cache_locs, chat_messages, client_cycle, collision_area, connection, draw,
-    draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state, game_val_names,
-    ground_items, hider, house, in_instance, item_changes_wait, item_container, item_containers,
-    item_families, item_icons, item_names, item_params, item_placeholder, item_stackable,
-    item_two_handed, last_script_run, list_clients, load, loc_model, loc_shown, locs, map_regions,
-    memory_words, menu, menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions,
-    npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs,
-    packet_layouts, packets, player_hitsplats, player_model, player_overhead_text, player_plane,
-    player_words, players, project, project_from, projectiles, proxy, raw_packet_layouts,
-    reach_route, reach_tiles, scene_collision, scene_route, scene_tiles, scene_tiles_next_frame,
-    screenshot, script_runs, sea_route, selected_widget, server_tile, set_cursor, set_display_name,
-    set_hider, set_proxy, set_total_xp, spot_anims, sprites, sub_interfaces, unload, varbit,
-    varbits_of, varc, varc_changes, varp_value, varps, wait_watchers, watch_client, widget,
-    widget_children, widget_dump, widget_model, widget_tree, widget_words, world_debug,
-    world_entities, world_reach, world_route, world_select,
+    ItemWatcher, PacketWatcher, ScriptWatcher, agent_log, boat, cache_archive_files,
+    cache_archives, cache_files, cache_locs, chat_messages, client_cycle, collision_area,
+    connection, draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state,
+    game_val_names, ground_items, hider, house, in_instance, item_changes_wait, item_container,
+    item_containers, item_families, item_icons, item_names, item_params, item_placeholder,
+    item_stackable, item_two_handed, last_script_run, list_clients, load, loc_model, loc_shown,
+    locs, map_regions, memory_words, menu, menu_click, menu_layout, menu_open, movement, nav_plan,
+    npc_actions, npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npc_words,
+    npcs, packet_layouts, packets, player_hitsplats, player_model, player_overhead_text,
+    player_plane, player_words, players, project, project_from, projectiles, proxy,
+    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, scene_tiles,
+    scene_tiles_next_frame, screenshot, script_runs, sea_room, sea_route, selected_widget,
+    server_tile, set_cursor, set_display_name, set_hider, set_proxy, set_total_xp, spot_anims,
+    sprites, sub_interfaces, unload, varbit, varbits_of, varc, varc_changes, varp_value, varps,
+    wait_watchers, watch_client, widget, widget_children, widget_dump, widget_model, widget_tree,
+    widget_words, world_debug, world_entities, world_reach, world_route, world_select,
 };
 
 pub const HIDER_NAMES: [(&str, u64); 22] = [
