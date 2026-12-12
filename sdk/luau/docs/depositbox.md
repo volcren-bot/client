@@ -16,8 +16,10 @@ DepositBox.DEPOSIT_BUTTONS = { WORN = 30, INVENTORY = 31, LOOT = 32 }
 DepositBox.QUANTITY_BUTTONS = { ONE = 35, FIVE = 36, TEN = 37, CUSTOM = 38, ALL = 39 }
 DepositBox.QUANTITY_ALL = 0
 DepositBox.QUANTITY_ALL_BUT_ONE = -1
+DepositBox.EMPTY = "Empty"
+DepositBox.CONTAINERS = { "Log basket", "Open log basket", "Seed box", "Open seed box", "Gem bag", "Open gem bag", "Plank sack", "Herb sack", "Open herb sack", "Coal bag", "Open coal bag", "Fish barrel", "Open fish barrel", "Fish sack barrel", "Open fish sack barrel" }
 ```
-The group, the deposit box object name, and the button children. Any quantity of 0 or less deposits all, `QUANTITY_ALL_BUT_ONE` included.
+The group, the deposit box object name, and the button children. Any quantity of 0 or less deposits all, `QUANTITY_ALL_BUT_ONE` included. `CONTAINERS` are the items that hold other items, open and closed, which `empty` empties with the `EMPTY` option.
 
 ## DepositBox.items
 
@@ -322,4 +324,21 @@ Clears other interfaces with Escape, then uses "Deposit" on `loc` or the nearest
 Example:
 ```luau
 DepositBox.open()
+```
+
+## DepositBox.empty
+
+Definition:
+```luau
+function DepositBox.empty(containers: { Item }?): boolean
+```
+With the deposit box open, picks `EMPTY` on every inventory item in `containers` (`CONTAINERS` by default), which empties it straight into the bank. A container the deposit box offers no `EMPTY` for is passed over with a log line. False when the box isn't open or any container couldn't be emptied.
+
+Example:
+```luau
+local DepositBox = require("@volcren/depositbox")
+
+if DepositBox.open() then
+	DepositBox.empty()
+end
 ```

@@ -6,6 +6,7 @@ local Interact = require("@volcren/interact")
 local Inventory = require("@volcren/inventory")
 local Log = require("@volcren/log")
 local Objects = require("@volcren/objects")
+local Player = require("@volcren/player")
 local Toplevel = require("@volcren/toplevel")
 local Widgets = require("@volcren/widgets")
 
@@ -24,6 +25,7 @@ CargoHold.WITHDRAW = "Withdraw"
 CargoHold.DEPOSIT = "Deposit"
 CargoHold.STEPS = { 10, 5, 1 }
 CargoHold.WAIT_MS = 4000
+CargoHold.WALK_MS = 12000
 CargoHold.POLL_MS = 120
 
 local function wait(check: () -> boolean): boolean
@@ -110,8 +112,21 @@ function CargoHold.open(): boolean
 		Log.log("CargoHold", "the boat has no cargo hold")
 		return false
 	end
-	if Objects.interact(hold, CargoHold.OPEN_OPTION, false, nil, nil, true) and wait(CargoHold.is_open) then
-		return true
+	if Objects.interact(hold, CargoHold.OPEN_OPTION, false, nil, nil, true) then
+		local deadline = Host.time() + CargoHold.WALK_MS
+		local still_since = Host.time()
+		while Host.time() < deadline and Host.time() - still_since < CargoHold.WAIT_MS do
+			if CargoHold.is_open() then
+				return true
+			end
+			if Player.in_transit() or Player.is_moving() then
+				still_since = Host.time()
+			end
+			Host.sleep(CargoHold.POLL_MS)
+		end
+		if CargoHold.is_open() then
+			return true
+		end
 	end
 	Log.log("CargoHold", "the cargo hold didn't open")
 	return false
@@ -159,6 +174,7 @@ function CargoHold.withdraw(item: number, amount: number?): boolean
 		return math.max(in_hold - (CargoHold.count(item) or 0), (Inventory.count(item) or 0) - in_inventory)
 	end
 	local want = amount or in_hold
+	local stacks = (Host.item_stackable({ item }) or {})[1] == true
 	while taken() < want do
 		local slot = slots(CargoHold.GROUP, CargoHold.ITEMS, item)[1]
 		local before = taken()
@@ -166,7 +182,14 @@ function CargoHold.withdraw(item: number, amount: number?): boolean
 			slot == nil
 			or not Interact.with(
 				slot,
-				option(CargoHold.WITHDRAW, slot, want - before, CargoHold.count(item) or 0),
+				option(
+					CargoHold.WITHDRAW,
+					slot,
+					want - before,
+					if stacks
+						then CargoHold.count(item) or 0
+						else math.min(CargoHold.count(item) or 0, Inventory.free_slots() or 0)
+				),
 				nil,
 				false
 			)

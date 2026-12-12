@@ -34,6 +34,7 @@ export type SailOptions = {
 	underway: (() -> ())?,
 	stop: boolean?,
 	avoid: (() -> { Host.Danger })?,
+	done: ((boat: Host.Boat) -> boolean)?,
 }
 
 local Sailing = {}
@@ -43,6 +44,8 @@ Sailing.AT_HELM_VARBIT = 19205
 Sailing.MODE_VARBIT = 19175
 Sailing.TRIM_WINDOW_VARBIT = 19111
 Sailing.SPEED_BOOST_VARBIT = 19112
+Sailing.STOPPED = 0
+Sailing.SLOW = 1
 Sailing.SAILING = 2
 Sailing.REVERSING = 3
 Sailing.HELM = "Helm"
@@ -57,11 +60,20 @@ Sailing.STOP_BOAT = "Stop boat"
 Sailing.REVERSE = "Reverse"
 Sailing.RAISE_SPEED = "Raise speed"
 Sailing.LOWER_SPEED = "Lower speed"
+Sailing.LEADS_TO = {
+	[Sailing.SET_SAILS] = Sailing.SAILING,
+	[Sailing.UNSET_SAILS] = Sailing.STOPPED,
+	[Sailing.STOP_BOAT] = Sailing.STOPPED,
+	[Sailing.REVERSE] = Sailing.REVERSING,
+	[Sailing.RAISE_SPEED] = Sailing.SAILING,
+	[Sailing.LOWER_SPEED] = Sailing.SLOW,
+}
 Sailing.HEADINGS = 2048
 Sailing.DIRECTIONS = 16
 Sailing.TILE = 128
 Sailing.AIM_TILES = { 24, 20, 16, 13, 10, 8, 6, 4, 2, 1 }
 Sailing.AIM_JITTER = 2
+Sailing.AIM_MARGIN = 0.7
 Sailing.AIM_SIDES = { 0, 1, -1, 2, -2 }
 Sailing.AIM_CLEAR_TILES = 6
 Sailing.AIM_ZOOM = 300
@@ -71,10 +83,17 @@ Sailing.ARRIVE = 3
 Sailing.LOOKAHEAD = 6
 Sailing.DRIFT_TILES = { 2, 4 }
 Sailing.REJOIN_TILES = 1
-Sailing.TURN_LEAD_TILES = 3
+Sailing.TICK_MS = 600
+Sailing.REACTION_MS = 600
+Sailing.FULL_SPEED = 4
+Sailing.SLOW_SPEED = 1.6
+Sailing.SLOW_GOAL_TILES = 10
+Sailing.BRAKE_TILES = 4
+Sailing.MAX_LEAD_TILES = 24
 Sailing.TURN_BACK = 6
 Sailing.SEGMENTS_AHEAD = 8
-Sailing.STOP_DRIFT = 3
+Sailing.COAST_S = 1.1
+Sailing.OVERSHOOT_TILES = 2
 Sailing.STUCK_MS = 3600
 Sailing.STUCK_TILES = 0.5
 Sailing.BERTH_TILES = 3
@@ -270,9 +289,13 @@ function Sailing.mode(): number?
 	return (Host.varbit(Sailing.MODE_VARBIT))
 end
 
-function Sailing.is_under_way(): boolean
+function Sailing.is_sailing(): boolean
 	local mode = Sailing.mode()
-	return mode == Sailing.SAILING or mode == Sailing.REVERSING
+	return mode == Sailing.SAILING or mode == Sailing.SLOW
+end
+
+function Sailing.is_under_way(): boolean
+	return Sailing.is_sailing() or Sailing.mode() == Sailing.REVERSING
 end
 
 function Sailing.boat(): Boat?
@@ -398,6 +421,7 @@ function Sailing.control(option: string): boolean
 		return false
 	end
 	local before = Sailing.mode()
+	local leads_to = Sailing.LEADS_TO[option]
 	local id = panel.GROUP * 65536 + panel.CONTROLS
 	if
 		not Interact.with(button, option, function(entry: Host.MenuEntry): boolean
@@ -410,12 +434,12 @@ function Sailing.control(option: string): boolean
 		Log.log("Sailing", `couldn't press {option}`)
 		return false
 	end
-	if option == Sailing.RAISE_SPEED or option == Sailing.LOWER_SPEED then
-		return true
-	end
-	if wait(function(): boolean
-		return Sailing.mode() ~= before
-	end) then
+	if
+		wait(function(): boolean
+			local mode = Sailing.mode()
+			return if leads_to ~= nil then mode == leads_to else mode ~= before
+		end)
+	then
 		return true
 	end
 	Log.log("Sailing", `{option} didn't change the boat's mode from {before}`)
@@ -552,13 +576,29 @@ local function creature_near(tile: Tile): string?
 	return nil
 end
 
+local function object_near(tile: Tile): string?
+	for _, loc in ipairs(Host.locs() or {}) do
+		local dx = math.max(loc.x - tile.x, tile.x - (loc.x + loc.size_x - 1), 0)
+		local dy = math.max(loc.y - tile.y, tile.y - (loc.y + loc.size_y - 1), 0)
+		if (loc.view or 0) == 0 and loc.clickable and math.max(dx, dy) <= Sailing.AIM_CLEAR_TILES then
+			return loc.name or tostring(loc.id)
+		end
+	end
+	return nil
+end
+
 local function aim_at(direction: number, tiles: number, side: number): boolean?
 	local boat = Sailing.boat()
 	if boat == nil then
 		return false
 	end
 	local tile = aim_tile(boat, direction, tiles, side)
-	if Sailing.direction_to(boat, tile) ~= direction then
+	local x, y = Sailing.position(boat)
+	local sector = Sailing.HEADINGS / Sailing.DIRECTIONS
+	local off = (Sailing.heading_to(tile.x + 0.5 - x, tile.y + 0.5 - y) - direction * sector + Sailing.HEADINGS / 2)
+			% Sailing.HEADINGS
+		- Sailing.HEADINGS / 2
+	if math.abs(off) > sector / 2 * Sailing.AIM_MARGIN then
 		return nil
 	end
 	local quad, hidden, readable = sea_quad(boat, tile)
@@ -580,7 +620,12 @@ local function aim_at(direction: number, tiles: number, side: number): boolean?
 		return nil
 	end
 	local before = Minimenu.clicked()
-	if only_heading(entries) and tiles > Sailing.AIM_CLEAR_TILES and creature_near(tile) == nil then
+	if
+		only_heading(entries)
+		and tiles > Sailing.AIM_CLEAR_TILES
+		and creature_near(tile) == nil
+		and object_near(tile) == nil
+	then
 		Mouse.click()
 	elseif not Minimenu.select(Sailing.SET_HEADING, fits) then
 		return nil
@@ -1223,7 +1268,7 @@ local function last_uid(): number
 end
 
 type Track = { Point }
-type Outcome = "arrived" | "stuck" | "danger" | "hazard" | "failed"
+type Outcome = "arrived" | "stuck" | "danger" | "hazard" | "overshot" | "failed"
 
 local function among_creatures(): boolean
 	local boat = Sailing.boat()
@@ -1250,8 +1295,28 @@ local function along(px: number, py: number, a: Point, b: Point): number
 	return if length == 0 then 1 else math.clamp(((px - a.x) * dx + (py - a.y) * dy) / length, 0, 1)
 end
 
+local function past_end(px: number, py: number, a: Point, b: Point): number
+	local length = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+	if length == 0 then
+		return 0
+	end
+	return ((px - b.x) * (b.x - a.x) + (py - b.y) * (b.y - a.y)) / length
+end
+
 local function leg_direction(a: Point, b: Point): number
 	return Sailing.direction(Sailing.heading_to(b.x - a.x, b.y - a.y))
+end
+
+local function turn_lead(from: number, to: number, speed: number): number
+	local steps = math.abs(from - to) % Sailing.DIRECTIONS
+	steps = math.min(steps, Sailing.DIRECTIONS - steps)
+	local rate = 2 * math.pi / Sailing.DIRECTIONS / (Sailing.TICK_MS / 1000)
+	local lead = speed / rate * math.tan(steps * math.pi / Sailing.DIRECTIONS / 2) + speed * Sailing.REACTION_MS / 1000
+	return math.min(lead, Sailing.MAX_LEAD_TILES)
+end
+
+local function leg_length(a: Point, b: Point): number
+	return math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
 end
 
 local function back_to(x: number, y: number, a: Point, b: Point, leg: number, steps: number): number
@@ -1282,7 +1347,8 @@ local function follow(
 	deadline: number,
 	underway: (() -> ())?,
 	track: Track,
-	halt: boolean
+	halt: boolean,
+	done: ((boat: Boat) -> boolean)?
 ): Outcome
 	local goal = legs[#legs]
 	local aimed: number? = nil
@@ -1303,15 +1369,31 @@ local function follow(
 	local face_at = Host.time()
 	local drift = Random.int(Sailing.DRIFT_TILES[1], Sailing.DRIFT_TILES[2])
 	local correcting = false
+	local speeds = { [Sailing.SAILING] = Sailing.FULL_SPEED, [Sailing.SLOW] = Sailing.SLOW_SPEED }
+	local seen_x, seen_y, seen_at = mark_x, mark_y, Host.time()
 	while Host.time() < deadline do
 		boat = Sailing.boat()
 		if boat == nil then
 			return "failed"
 		end
-		if distance(boat, goal) <= arrive + Sailing.STOP_DRIFT or inside(boat, within) then
+		local coast = (speeds[Sailing.mode() :: number] or 0) * Sailing.COAST_S
+		local angle = boat.heading / Sailing.HEADINGS * 2 * math.pi
+		local rest = table.clone(boat)
+		rest.x += -math.sin(angle) * coast
+		rest.y += -math.cos(angle) * coast
+		if distance(rest, goal) <= arrive or inside(rest, within) or done ~= nil and done(rest) then
 			return if not halt or Sailing.stop() then "arrived" else "failed"
 		end
 		local x, y = Sailing.position(boat)
+		local mode = Sailing.mode()
+		local moving = mode == Sailing.SAILING or mode == Sailing.SLOW
+		local elapsed = (Host.time() - seen_at) / 1000
+		if moving and elapsed > 0 and boat.heading == last_heading then
+			local measured = leg_length({ x = seen_x, y = seen_y }, { x = x, y = y }) / elapsed
+			speeds[mode :: number] = math.max(speeds[mode :: number] * 0.8, measured)
+		end
+		seen_x, seen_y, seen_at = x, y, Host.time()
+		local speed = if moving then speeds[mode :: number] else 0
 		local last = track[#track]
 		if last == nil or math.sqrt((x - last.x) ^ 2 + (y - last.y) ^ 2) >= 1 then
 			table.insert(track, { x = x, y = y })
@@ -1324,6 +1406,9 @@ local function follow(
 		local target: Point
 		segment, target = pursue(line, x, y, segment)
 		passed(segment)
+		if segment == #line - 1 and past_end(x, y, line[segment], line[segment + 1]) > Sailing.OVERSHOOT_TILES then
+			return "overshot"
+		end
 		if Host.time() >= face_at then
 			Camera.face(
 				{ x = math.floor(target.x), y = math.floor(target.y) },
@@ -1339,8 +1424,30 @@ local function follow(
 		local leg = leg_direction(a, b)
 		local corner = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
 		local want = leg
-		if line[segment + 2] and corner <= Sailing.TURN_LEAD_TILES then
-			want = leg_direction(b, line[segment + 2])
+		local after = line[segment + 2]
+		local next_leg = if after then leg_direction(b, after) else leg
+		local room_after = if after then leg_length(b, after) else math.huge
+		local tight = turn_lead(leg, next_leg, speeds[Sailing.SAILING]) > room_after
+		local pivot = turn_lead(leg, next_leg, speeds[Sailing.SLOW]) > room_after
+		local brake = turn_lead(leg, next_leg, speeds[Sailing.SAILING]) + Sailing.BRAKE_TILES
+		local slow = distance(boat, goal) <= Sailing.SLOW_GOAL_TILES or tight and corner <= brake
+		if mode == Sailing.SAILING and slow then
+			Sailing.control(Sailing.LOWER_SPEED)
+		elseif mode == Sailing.SLOW and not slow then
+			Sailing.control(Sailing.RAISE_SPEED)
+		end
+		if after and pivot and corner <= speeds[Sailing.SAILING] * Sailing.REACTION_MS / 1000 + 1 then
+			want = next_leg
+			correcting = false
+			if moving and Sailing.direction(boat.heading) ~= next_leg then
+				Log.log("Sailing", `stopping to turn in place onto a {math.floor(room_after)}-tile leg`)
+				if not Sailing.control(Sailing.UNSET_SAILS) then
+					return "failed"
+				end
+				turned = Host.time()
+			end
+		elseif after and corner <= turn_lead(leg, next_leg, speed) then
+			want = next_leg
 			correcting = false
 		else
 			local gap = segment_gap(x, y, a, b)
@@ -1366,7 +1473,7 @@ local function follow(
 			end
 			aimed = want
 			turned = Host.time()
-		elseif Sailing.mode() ~= Sailing.SAILING then
+		elseif not Sailing.is_sailing() then
 			if Sailing.direction(boat.heading) == aimed then
 				if not Sailing.control(Sailing.SET_SAILS) then
 					return "failed"
@@ -1389,12 +1496,12 @@ local function follow(
 			aimed = nil
 		end
 		last_heading = boat.heading
-		if Sailing.mode() == Sailing.SAILING and Sailing.can_trim() then
+		if Sailing.is_sailing() and Sailing.can_trim() then
 			Sailing.trim()
 		end
 		if math.sqrt((x - mark_x) ^ 2 + (y - mark_y) ^ 2) >= Sailing.STUCK_TILES then
 			mark_x, mark_y, marked = x, y, Host.time()
-		elseif Sailing.mode() == Sailing.SAILING and Host.time() - marked >= Sailing.STUCK_MS then
+		elseif Sailing.is_sailing() and Host.time() - marked >= Sailing.STUCK_MS then
 			return "stuck"
 		end
 		if underway then
@@ -1464,7 +1571,8 @@ local function sail(to: Tile, options: SailOptions?): (boolean, string?)
 		return false, nil
 	end
 	local boat = Sailing.boat()
-	if boat and inside(boat, within) then
+	local done = options and options.done
+	if boat and (inside(boat, within) or done ~= nil and done(boat)) then
 		return not halt or Sailing.stop(), nil
 	end
 	local start_x, start_y = math.huge, math.huge
@@ -1487,7 +1595,7 @@ local function sail(to: Tile, options: SailOptions?): (boolean, string?)
 		end
 		local track: Track = {}
 		local underway = options and options.underway
-		local result = follow(legs, arrive, within, deadline, underway, track, halt)
+		local result = follow(legs, arrive, within, deadline, underway, track, halt, done)
 		if result == "arrived" then
 			return true, nil
 		end
@@ -1504,6 +1612,12 @@ local function sail(to: Tile, options: SailOptions?): (boolean, string?)
 		elseif result == "hazard" then
 			attempts += 1
 			if not retreat(track, deadline) then
+				break
+			end
+		elseif result == "overshot" then
+			Log.log("Sailing", `sailed past {to.x},{to.y}; stopping to route back`)
+			attempts += 1
+			if not Sailing.stop() then
 				break
 			end
 		elseif result == "failed" or not back_off(not lay_still(start_x, start_y)) then

@@ -25,6 +25,7 @@ CargoHold.WITHDRAW = "Withdraw"
 CargoHold.DEPOSIT = "Deposit"
 CargoHold.STEPS = { 10, 5, 1 }
 CargoHold.WAIT_MS = 4000
+CargoHold.WALK_MS = 12000
 CargoHold.POLL_MS = 120
 ```
 The interface pieces: the used and capacity counts, the hold's items, and the inventory's items. Then the hold object's name (its kind varies by boat, as "Basic cargo hold") and options, the item options' stems, the amounts tried largest first when moving less than everything, and the waits.
@@ -66,7 +67,7 @@ Definition:
 ```luau
 function CargoHold.open(): boolean
 ```
-Opens the hold, if it isn't already.
+Opens the hold, if it isn't already. It waits `WAIT_MS` after the player stops walking, up to `WALK_MS` in all, because crossing a large boat's deck to the hold took longer than `WAIT_MS` and the open was given up just before it happened.
 
 Example:
 ```luau
@@ -158,7 +159,7 @@ Definition:
 ```luau
 function CargoHold.withdraw(item: number, amount: number?): boolean
 ```
-Takes `amount` of an item out of the hold, or all of it, opening the hold first. A crate goes into the player's hands, so take one at a time. It counts what it took by the hold's drop or the inventory's gain, whichever is larger, because crew salvaging can put more of the item into the hold at the same time.
+Takes `amount` of an item out of the hold, or all of it, opening the hold first. An amount that fills the inventory with an item that doesn't stack is taken with Withdraw-All, which fills it and leaves the rest in the hold, rather than in steps of 10, 5 and 1. A crate goes into the player's hands, so take one at a time. It counts what it took by the hold's drop or the inventory's gain, whichever is larger, because crew salvaging can put more of the item into the hold at the same time.
 
 Example:
 ```luau

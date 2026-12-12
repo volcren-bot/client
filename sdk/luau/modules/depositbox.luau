@@ -170,6 +170,24 @@ DepositBox.DEPOSIT_BUTTONS = DEPOSIT_BUTTONS
 DepositBox.QUANTITY_BUTTONS = QUANTITY_BUTTONS
 DepositBox.QUANTITY_ALL = 0
 DepositBox.QUANTITY_ALL_BUT_ONE = -1
+DepositBox.EMPTY = "Empty"
+DepositBox.CONTAINERS = {
+	"Log basket",
+	"Open log basket",
+	"Seed box",
+	"Open seed box",
+	"Gem bag",
+	"Open gem bag",
+	"Plank sack",
+	"Herb sack",
+	"Open herb sack",
+	"Coal bag",
+	"Open coal bag",
+	"Fish barrel",
+	"Open fish barrel",
+	"Fish sack barrel",
+	"Open fish sack barrel",
+} :: { Item }
 DepositBox.items = items
 DepositBox.equipment = equipment
 
@@ -427,6 +445,19 @@ function DepositBox.deposit_different(keep: Item | { Item }, use_quantity_button
 		end
 	end
 	return true
+end
+
+function DepositBox.empty(containers: { Item }?): boolean
+	if not is_open() then
+		return false
+	end
+	local emptied = true
+	for _, slot in ipairs(items.indices_of(containers or DepositBox.CONTAINERS) or {}) do
+		if not items.interact_slot(slot, DepositBox.EMPTY) then
+			emptied = false
+		end
+	end
+	return emptied
 end
 
 local function nearest_loc(loc: Loc?): Loc?
