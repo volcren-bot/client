@@ -46,6 +46,7 @@ mod development;
 mod dialogs;
 mod editor;
 mod feedback_page;
+mod inbox_page;
 mod nav;
 mod output;
 mod queue_page;
@@ -164,6 +165,14 @@ enum Event {
     SignedIn(Result<Me, String>),
     Impersonated(Result<crate::api::Impersonation, ApiError>),
     Me(Result<Me, ApiError>),
+    Messages {
+        fetch: u64,
+        result: Result<crate::api::models::Messages, ApiError>,
+    },
+    MessagesRead {
+        fetch: u64,
+        result: Result<crate::api::models::MessagesRead, ApiError>,
+    },
     Scripts {
         fetch: u64,
         offset: usize,
@@ -550,6 +559,7 @@ const ICON_ADMIN: &str = "\u{f0e3}";
 const ICON_BUG: &str = "\u{f188}";
 const ICON_FEATURE: &str = "\u{f0eb}";
 const ICON_RATINGS: &str = "\u{f005}";
+const ICON_INBOX: &str = "\u{f0e0}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -648,6 +658,7 @@ enum Page {
     Accounts,
     Account(usize, AccountTab),
     Feedback(FeedbackTab),
+    Inbox,
     Antiban,
     Settings(SettingsTab),
 }
@@ -1406,6 +1417,7 @@ pub struct LoaderApp {
     breaks_tab: BreaksTab,
     feedback: feedback::Page,
     feedback_page: feedback_page::Ui,
+    inbox: inbox_page::Inbox,
     gpu: Option<String>,
     icons: crate::icons::Icons,
     layouts: crate::layouts::AllLayouts,
@@ -1555,6 +1567,7 @@ impl LoaderApp {
             asking_items: Vec::new(),
             feedback: feedback::Page::default(),
             feedback_page: Default::default(),
+            inbox: Default::default(),
             gpu,
             loader_log,
             output_ui: output::Ui::default(),
@@ -1635,6 +1648,7 @@ impl LoaderApp {
             fetch: self.store.fetch,
             ..Store::default()
         };
+        self.inbox = inbox_page::Inbox::after(&self.inbox);
         self.warning = None;
     }
 
@@ -3323,6 +3337,8 @@ impl LoaderApp {
                     }
                     Err(error) => self.error(format!("Couldn't refresh your account: {error}")),
                 },
+                Event::Messages { fetch, result } => self.messages_loaded(fetch, result),
+                Event::MessagesRead { fetch, result } => self.messages_read(fetch, result),
                 Event::Scripts { fetch, offset, result } => {
                     if fetch == self.store.fetch {
                         self.scripts_loaded(offset, result);
@@ -4621,6 +4637,7 @@ impl LoaderApp {
         self.rescan_when_due();
         self.watch_agent_runs();
         self.receive_layouts();
+        self.poll_inbox();
         for failure in self.notifier.poll() {
             self.error(failure);
         }

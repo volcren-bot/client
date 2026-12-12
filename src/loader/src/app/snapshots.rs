@@ -26,6 +26,7 @@ fn states() -> Vec<State> {
         accounts_page::snapshots(),
         antiban_page::snapshots(),
         feedback_page::snapshots(),
+        inbox_page::snapshots(),
         settings_page::snapshots(),
         output::snapshots(),
         dialogs::snapshots(),

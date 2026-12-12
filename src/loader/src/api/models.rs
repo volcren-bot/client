@@ -105,6 +105,30 @@ pub struct Redeemed {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Message {
+    pub id: i64,
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub microcredits: i64,
+    pub created_at: String,
+    #[serde(default)]
+    pub read_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+pub struct Messages {
+    pub messages: Vec<Message>,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct MessagesRead {
+    #[serde(default)]
+    pub read: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Removed {
     #[serde(default)]
     pub removed: bool,

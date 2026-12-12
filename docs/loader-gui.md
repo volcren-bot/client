@@ -149,6 +149,11 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - The tab shows the agent's applied mask, not what was asked, polled every `hider::POLL_EVERY` while open, so a box the agent turned off turns off here too. A read asked before the latest change is dropped, so a poll can't undo a click.
 - Nothing is saved. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
 
+## Inbox
+
+- `inbox/` shows the account's messages from the team (`GET /launcher/messages`, `database/CLAUDE.md`). It polls at sign-in and every 5 minutes from `tick`, so a hidden or minimised window checks again once it draws. A message that arrives between polls is logged, and one that brings CREDIT refreshes the balance.
+- Opening the page marks read only up to the newest message it shows (`POST /launcher/messages/read`), which clears the badge on the website too. Messages unread when they arrived stay marked new until sign-out.
+
 ## Notifications
 
 ### VOLCREN Discord announcements

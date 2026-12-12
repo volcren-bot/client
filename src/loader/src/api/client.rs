@@ -11,8 +11,9 @@ use super::{
     error::{ApiError, ErrorBody},
     models::{
         Achievement, AgentBeat, AgentSession, Announced, Ended, Heartbeat, Impersonation, Me,
-        Quote, RecentSession, RecentSessions, Redeemed, Removed, Report, Reported, Scored,
-        ScriptContent, ScriptList, ScriptManifest, StartedSession, Stats, StoreScript,
+        Messages, MessagesRead, Quote, RecentSession, RecentSessions, Redeemed, Removed, Report,
+        Reported, Scored, ScriptContent, ScriptList, ScriptManifest, StartedSession, Stats,
+        StoreScript,
     },
 };
 
@@ -234,6 +235,17 @@ impl Api {
 
     pub fn me(&self) -> Result<Me, ApiError> {
         self.get::<Me>("/launcher/me", &[])
+    }
+
+    pub fn messages(&self) -> Result<Messages, ApiError> {
+        self.get("/launcher/messages", &[])
+    }
+
+    pub fn read_messages(&self, up_to: i64) -> Result<MessagesRead, ApiError> {
+        self.post(
+            "/launcher/messages/read",
+            &serde_json::json!({ "up_to": up_to }),
+        )
     }
 
     pub fn scripts(&self, community: bool) -> Result<Vec<StoreScript>, ApiError> {

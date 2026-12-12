@@ -409,8 +409,19 @@ impl LoaderApp {
                 )
             })
             .collect();
+        let unread = self.inbox.unread();
+        let mut inbox = Node::new(
+            (Page::Inbox, None),
+            if unread == 0 {
+                format!("{ICON_INBOX} inbox/")
+            } else {
+                format!("{ICON_INBOX} inbox/ ({unread})")
+            },
+        );
+        inbox.color = (unread > 0).then_some(theme::YELLOW);
         let mut nodes = vec![
             accounts,
+            inbox,
             Node::new((Page::Antiban, None), format!("{ICON_ANTIBAN} antiban/")),
             self.client_entry(),
             self.development_node(),
@@ -731,6 +742,7 @@ impl LoaderApp {
                 this.child(div().flex().items_center().gap(px(2.0)).children(tabs))
             })
             .child(div().flex_1())
+            .children(self.render_inbox_badge(cx))
     }
 
     fn render_brand(&self, stacked: bool) -> Stateful<Div> {
@@ -1071,6 +1083,7 @@ impl LoaderApp {
                     | Page::Account(..)
                     | Page::Settings(_)
                     | Page::Feedback(_)
+                    | Page::Inbox
                     | Page::Antiban
             );
             self.log_tab = followed.1.map_or(LogTab::Loader, LogTab::Run);
@@ -1130,6 +1143,7 @@ impl LoaderApp {
             Page::Accounts => self.render_accounts(window, cx),
             Page::Account(index, tab) => self.render_account_page(index, tab, window, cx),
             Page::Feedback(tab) => self.render_feedback(tab, window, cx),
+            Page::Inbox => self.render_inbox(),
             Page::Antiban => self.render_antiban(cx),
             Page::Settings(tab) => self.render_settings(tab, window, cx),
         }
