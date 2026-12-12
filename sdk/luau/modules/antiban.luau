@@ -478,7 +478,7 @@ function Antiban.take_break(task: Break)
 			if Antiban.on_breaking then
 				Antiban.on_breaking(task, countdown)
 			end
-			sleep(math.floor(math.max(0, math.min(countdown.finish - Host.time(), CALLBACK_MS))))
+			sleep(math.ceil(math.max(0, math.min(countdown.finish - Host.time(), CALLBACK_MS))))
 		until countdown.finish - Host.time() <= 0
 
 		Log.log("Antiban", "Break finished")
@@ -517,7 +517,7 @@ function Antiban.take_sleep(task: Sleep)
 				end
 				next_callback = Host.time() + SLEEP_CALLBACK_MS
 			end
-			sleep(math.floor(math.max(0, math.min(countdown.finish - Host.time(), CALLBACK_MS))))
+			sleep(math.ceil(math.max(0, math.min(countdown.finish - Host.time(), CALLBACK_MS))))
 		until countdown.finish - Host.time() <= 0
 
 		Log.log("Antiban", "Sleep finished.")
