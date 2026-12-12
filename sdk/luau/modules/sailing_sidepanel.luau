@@ -3,12 +3,17 @@ local Host = require("@volcren/host")
 local widget = Host.widget
 type Widget = Host.Widget
 type MenuEntry = Host.MenuEntry
+local Biometrics = require("@volcren/biometrics")
 local Chat = require("@volcren/chat")
+local Geometry = require("@volcren/geometry")
 local Interact = require("@volcren/interact")
 local Log = require("@volcren/log")
+local Mouse = require("@volcren/mouse")
+local Random = require("@volcren/random")
 local Sailing = require("@volcren/sailing")
 local SidePanels = require("@volcren/side_panels")
 local Widgets = require("@volcren/widgets")
+local Box = Geometry.Box
 
 export type Section = "facilities" | "stats" | "crewmates"
 
@@ -50,6 +55,11 @@ SailingSidepanel.ASSIGN_OPTION = "Assign"
 SailingSidepanel.UNASSIGN_OPTION = "Unassign"
 SailingSidepanel.BACK_OPTION = "Back"
 SailingSidepanel.DECKHANDINESS = "D(%d+)"
+SailingSidepanel.HOOK_ICON = 7073
+SailingSidepanel.CREW_SLOT_VARBIT = 19468
+SailingSidepanel.CREW_POSITION_VARBIT = 19478
+SailingSidepanel.CREW_SLOTS = 5
+SailingSidepanel.MAX_SCROLLS = 8
 
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
@@ -197,25 +207,53 @@ local function beside(button: Widget, text: Widget): boolean
 	return middle >= button.y and middle < button.y + button.height
 end
 
-local function repairs_button(): Widget?
-	local row: Widget? = nil
-	for _, w in ipairs(shown_children(SailingSidepanel.ROWS)) do
-		if w.text and string.sub(w.text, 1, #SailingSidepanel.REPAIRS_ROW) == SailingSidepanel.REPAIRS_ROW then
-			row = w
+local function assign_button(row: Widget): Widget?
+	for _, w in ipairs(shown_children(SailingSidepanel.CONTROLS)) do
+		if w.action == SailingSidepanel.ASSIGN_OPTION and beside(w, row) then
+			return w
 		end
 	end
-	local viewport = widget(SailingSidepanel.GROUP, SailingSidepanel.VIEWPORT)
-	if row == nil or viewport == nil then
-		return nil
+	return nil
+end
+
+local function scroll_into_view(find: () -> Widget?): Widget?
+	local last: number? = nil
+	for _ = 1, SailingSidepanel.MAX_SCROLLS do
+		local button = find()
+		local viewport = widget(SailingSidepanel.GROUP, SailingSidepanel.VIEWPORT)
+		if button == nil or viewport == nil then
+			return nil
+		end
+		if button.y >= viewport.y and button.y + button.height <= viewport.y + viewport.height then
+			return button
+		end
+		if last == button.y then
+			return nil
+		end
+		last = button.y
+		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), button.y > viewport.y, Box.from_area(viewport))
+		Random.sleep(80, 250)
 	end
-	for _, w in ipairs(shown_children(SailingSidepanel.CONTROLS)) do
-		if
-			w.action == SailingSidepanel.ASSIGN_OPTION
-			and beside(w, row)
-			and w.y >= viewport.y
-			and w.y + w.height <= viewport.y + viewport.height
-		then
-			return w
+	return nil
+end
+
+local function repairs_button(): Widget?
+	for _, w in ipairs(shown_children(SailingSidepanel.ROWS)) do
+		if w.text and string.sub(w.text, 1, #SailingSidepanel.REPAIRS_ROW) == SailingSidepanel.REPAIRS_ROW then
+			return assign_button(w)
+		end
+	end
+	return nil
+end
+
+local function facility_button(icon: number, nth: number): Widget?
+	local seen = 0
+	for _, w in ipairs(shown_children(SailingSidepanel.ROWS)) do
+		if w.sprite == icon then
+			seen += 1
+			if seen == nth then
+				return assign_button(w)
+			end
 		end
 	end
 	return nil
@@ -230,16 +268,20 @@ local function picker_shown(): boolean
 	return false
 end
 
-local function handiest_crewmate(): Widget?
+local function handiest_crewmate(skip: { [number]: boolean }?): Widget?
 	local best: Widget? = nil
 	local best_level = -1
 	local rows = shown_children(SailingSidepanel.CREW_ROWS)
+	local slot = 0
 	for _, button in ipairs(shown_children(SailingSidepanel.CREW_BUTTONS)) do
 		if button.action == SailingSidepanel.ASSIGN_OPTION then
-			for _, row in ipairs(rows) do
-				local level = row.text and tonumber((string.match(row.text, SailingSidepanel.DECKHANDINESS)))
-				if level and beside(button, row) and level > best_level then
-					best, best_level = button, level
+			slot += 1
+			if not (skip and skip[slot]) then
+				for _, row in ipairs(rows) do
+					local level = row.text and tonumber((string.match(row.text, SailingSidepanel.DECKHANDINESS)))
+					if level and beside(button, row) and level > best_level then
+						best, best_level = button, level
+					end
 				end
 			end
 		end
@@ -256,18 +298,17 @@ local function leave_picker()
 	end
 end
 
-function SailingSidepanel.repair(): boolean
-	if SailingSidepanel.repair_hp() <= 0 then
-		return false
+local function rows_shown(): boolean
+	if not picker_shown() then
+		return true
 	end
-	if not SailingSidepanel.open_section("facilities") then
-		return false
-	end
-	local button = repairs_button()
-	if button == nil then
-		Log.log("SailingSidepanel", "the hull repairs button isn't shown")
-		return false
-	end
+	leave_picker()
+	return wait(function(): boolean
+		return not picker_shown()
+	end)
+end
+
+local function assign_handiest(button: Widget, what: string, skip: { [number]: boolean }?): boolean
 	if
 		not Interact.with(
 			button,
@@ -278,9 +319,9 @@ function SailingSidepanel.repair(): boolean
 	then
 		return false
 	end
-	local crewmate = handiest_crewmate()
+	local crewmate = handiest_crewmate(skip)
 	if crewmate == nil then
-		Log.log("SailingSidepanel", "no crewmate is free to make repairs")
+		Log.log("SailingSidepanel", `no crewmate is free for {what}`)
 		leave_picker()
 		return false
 	end
@@ -292,6 +333,61 @@ function SailingSidepanel.repair(): boolean
 	) and wait(function(): boolean
 		return not picker_shown()
 	end)
+end
+
+function SailingSidepanel.control_button(option: string): Widget?
+	if not rows_shown() then
+		return nil
+	end
+	return scroll_into_view(function(): Widget?
+		for _, w in ipairs(shown_children(SailingSidepanel.CONTROLS)) do
+			if w.action == option then
+				return w
+			end
+		end
+		return nil
+	end)
+end
+
+function SailingSidepanel.repair(): boolean
+	if SailingSidepanel.repair_hp() <= 0 then
+		return false
+	end
+	if not SailingSidepanel.open_section("facilities") or not rows_shown() then
+		return false
+	end
+	local button = scroll_into_view(repairs_button)
+	if button == nil then
+		Log.log("SailingSidepanel", "the hull repairs button isn't shown")
+		return false
+	end
+	return assign_handiest(button, "hull repairs")
+end
+
+function SailingSidepanel.crewmate(slot: number): number
+	return Host.varbit(SailingSidepanel.CREW_SLOT_VARBIT + slot - 1) or 0
+end
+
+function SailingSidepanel.crew_position(slot: number): number
+	return Host.varbit(SailingSidepanel.CREW_POSITION_VARBIT + slot - 1) or 0
+end
+
+function SailingSidepanel.assign(icon: number, nth: number?, skip: { [number]: boolean }?): boolean
+	if not SailingSidepanel.open_section("facilities") or not rows_shown() then
+		return false
+	end
+	local row = nth or 1
+	wait(function(): boolean
+		return facility_button(icon, row) ~= nil
+	end)
+	local button = scroll_into_view(function(): Widget?
+		return facility_button(icon, row)
+	end)
+	if button == nil then
+		Log.log("SailingSidepanel", `facility row {row} with icon {icon} isn't shown`)
+		return false
+	end
+	return assign_handiest(button, `facility row {row}`, skip)
 end
 
 return SailingSidepanel

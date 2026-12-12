@@ -43,10 +43,15 @@ SailingSidepanel.ASSIGN_OPTION = "Assign"
 SailingSidepanel.UNASSIGN_OPTION = "Unassign"
 SailingSidepanel.BACK_OPTION = "Back"
 SailingSidepanel.DECKHANDINESS = "D(%d+)"
+SailingSidepanel.HOOK_ICON = 7073
+SailingSidepanel.CREW_SLOT_VARBIT = 19468
+SailingSidepanel.CREW_POSITION_VARBIT = 19478
+SailingSidepanel.CREW_SLOTS = 5
+SailingSidepanel.MAX_SCROLLS = 8
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
 ```
-The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks. The Facilities section shows its rows' texts in `ROWS` and their buttons in `CONTROLS`, matched by height, inside the scrolling `VIEWPORT`; a facility's crew list shows its buttons in `CREW_BUTTONS`, each crewmate's name and levels in `CREW_ROWS`, and "Back" in `BACK`.
+The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks. The Facilities section shows its rows' texts in `ROWS` and their buttons in `CONTROLS`, matched by height, inside the scrolling `VIEWPORT`, which is scrolled with the mouse wheel, at most `MAX_SCROLLS` times, when a row's button isn't wholly inside it (on a sloop the second salvaging hook's sits a few pixels below); a facility's crew list shows its buttons in `CREW_BUTTONS`, each crewmate's name and levels in `CREW_ROWS`, and "Back" in `BACK`, and the rows are hidden while it shows. A row is told by its facility icon, the sprite of the row's picture: `HOOK_ICON` for a salvaging hook. The crew are varbits `CREW_SLOT_VARBIT` + slot - 1 (`sailing_crew_slot_1` on, the crewmate in each of the `CREW_SLOTS`, 0 for none) and `CREW_POSITION_VARBIT` + slot - 1 (`sailing_crew_slot_1_position` on, the job they were given: 0 none, 10 a skiff's hook, 13 and 14 a sloop's first and second hook). The crew list shows the crew in slot order, each with "Assign", after an "Unassign" row.
 
 ## SailingSidepanel.is_available
 
@@ -203,13 +208,31 @@ local SailingSidepanel = require("@volcren/sailing_sidepanel")
 print(SailingSidepanel.open_section("stats"))
 ```
 
+## SailingSidepanel.control_button
+
+Definition:
+```luau
+function SailingSidepanel.control_button(option: string): Widget?
+```
+The shown button in Facilities whose action is `option`, such as `Sailing.SET_SAILS`, wheel-scrolled into the list's viewport first, since the sail controls scroll with the facility rows and `assign` or `repair` can leave them above it. Backs out of an open crew list first. nil when the panel isn't on Facilities, no such button shows or it can't be scrolled into view. `Sailing.control` clicks through it.
+
+Example:
+```luau
+local Sailing = require("@volcren/sailing")
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+if SailingSidepanel.open_section("facilities") then
+	print(SailingSidepanel.control_button(Sailing.SET_SAILS) ~= nil)
+end
+```
+
 ## SailingSidepanel.repair
 
 Definition:
 ```luau
 function SailingSidepanel.repair(): boolean
 ```
-Orders one repair: assigns the free crewmate with the most Deckhandiness to hull repairs, who then spends one kit from the cargo hold. Opens the panel on Facilities. The hitpoints land a couple of seconds after it returns; call again for the next kit once `repair_hp` has dropped. False with no kits in the hold, no free crewmate (it backs out of the crew list) or the repairs row scrolled out of view.
+Orders one repair: assigns the free crewmate with the most Deckhandiness to hull repairs, who then spends one kit from the cargo hold. Opens the panel on Facilities. The hitpoints land a couple of seconds after it returns; call again for the next kit once `repair_hp` has dropped. False with no kits in the hold, no free crewmate (it backs out of the crew list) or a repairs row it can't scroll into view.
 
 Example:
 ```luau
@@ -218,5 +241,52 @@ local SailingSidepanel = require("@volcren/sailing_sidepanel")
 local hp, max = SailingSidepanel.hp()
 if hp and max and hp < max / 2 then
 	SailingSidepanel.repair()
+end
+```
+
+## SailingSidepanel.crewmate
+
+Definition:
+```luau
+function SailingSidepanel.crewmate(slot: number): number
+```
+Which crewmate is in crew slot `slot` (1 to `CREW_SLOTS`), 0 for none.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+print(SailingSidepanel.crewmate(1))
+```
+
+## SailingSidepanel.crew_position
+
+Definition:
+```luau
+function SailingSidepanel.crew_position(slot: number): number
+```
+The job the crewmate in slot `slot` was given, 0 for none. A player taking a crewmate's place at a facility, as by "Deploy" on a manned hook, sends them back to 0.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+print(SailingSidepanel.crew_position(1) == 13)
+```
+
+## SailingSidepanel.assign
+
+Definition:
+```luau
+function SailingSidepanel.assign(icon: number, nth: number?, skip: { [number]: boolean }?): boolean
+```
+Assigns the crewmate with the most Deckhandiness to the `nth` (default 1) Facilities row, from the top, whose icon is `icon`, leaving out the crew slots in `skip`, such as those already at another hook, whom the list would otherwise move. Opens the panel on Facilities, backs out of a crew list left open, and scrolls the row's button into view. True once the list closes; the crewmate walks to the facility a moment later. False, after backing out, when no crewmate is left to pick, or when no such row shows.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+if SailingSidepanel.assign(SailingSidepanel.HOOK_ICON, 1) then
+	SailingSidepanel.assign(SailingSidepanel.HOOK_ICON, 2, { [1] = true })
 end
 ```

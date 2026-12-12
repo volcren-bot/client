@@ -791,6 +791,8 @@ export type Boat = {
 	local_x: number,
 	local_y: number,
 	heading: number,
+	centre_x: number,
+	centre_y: number,
 	hull: Hull,
 }
 

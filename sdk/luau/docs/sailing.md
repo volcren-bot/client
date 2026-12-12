@@ -248,6 +248,26 @@ if boat then
 end
 ```
 
+## Sailing.to_sea
+
+Definition:
+```luau
+function Sailing.to_sea(boat: Boat, fine_x: number, fine_y: number): (number, number)
+```
+Where a fine point of the boat's own map lies on the sea, in world tiles with the fraction of a tile it's across: turned by the boat's heading about its `centre_x`, `centre_y` and moved to where the boat is. Use it to place the boat's objects, such as a salvaging hook, among the sea's: aboard, a loc of the boat (`view` nil) has its tile in the boat's map, `scene_x * TILE + TILE / 2` across.
+
+Example:
+```luau
+local Objects = require("@volcren/objects")
+local Sailing = require("@volcren/sailing")
+
+local boat = Sailing.boat()
+local helm = Objects.find(Sailing.HELM)
+if boat and helm and helm[1] then
+	print(Sailing.to_sea(boat, helm[1].scene_x * Sailing.TILE + Sailing.TILE / 2, helm[1].scene_y * Sailing.TILE + Sailing.TILE / 2))
+end
+```
+
 ## Sailing.heading_to
 
 Definition:
@@ -447,7 +467,7 @@ Definition:
 ```luau
 function Sailing.sail_to(to: Tile, options: SailOptions?): (boolean, string?)
 ```
-Sails the player's boat to within `arrive` tiles of where `route` ends (default `ARRIVE`), or until its tile is inside `within` when that is given, and stops it there, routing around land. Already inside `within`, it doesn't move. A `to` on land, such as a gangplank, routes to the nearest water the hull fits, so `within` is how a caller says where it's close enough. From a berth with no route, it reverses out first. It trims the sails at every gust on the way, and routes again whenever rapids too strong for the boat, or a hostile creature it didn't plan for, come into sight on the way ahead, steering around them rather than stopping. If the game warns about a hazard anyway, it turns back out of it and routes around the spot; if a hostile creature attacks the boat, it sails on along its route. When only hazards the boat can't cross stand between it and `to`, it stops and returns false with why, naming them and the upgrades they need; retrying won't help until the boat is upgraded. Gives up after `timeout_ms` (default `SAIL_TIMEOUT_MS`), or when a heading can't be set, leaving the boat stopped. It doesn't dock. `underway`, if given, is called between steering looks, for work done at the helm while sailing, such as ordering crew repairs; keep it short, because the boat isn't steered while it runs. With `stop` false it arrives without stopping the boat, for a caller whose next action takes the player off the helm, such as opening the cargo hold, which stops the boat by itself; the boat sails on until then. `avoid`, if given, returns extra dangers the game shows but the route can't know, such as a charging storm cloud; it is read when routing and between steering looks, and the boat routes again around any that come to stand on its way.
+Sails the player's boat to within `arrive` tiles of where `route` ends (default `ARRIVE`), or until its tile is inside `within` when that is given, and stops it there, routing around land. Already inside `within`, it doesn't move. A `to` on land, such as a gangplank, routes to the nearest water the hull fits, so `within` is how a caller says where it's close enough. From a berth with no route, it reverses out first. It sets the heading again when the boat settles on a direction other than the one it aimed for, since a heading click can land on the wrong one. It trims the sails at every gust on the way, and routes again whenever rapids too strong for the boat, or a hostile creature it didn't plan for, come into sight on the way ahead, steering around them rather than stopping. If the game warns about a hazard anyway, it turns back out of it and routes around the spot; if a hostile creature attacks the boat, it sails on along its route. When only hazards the boat can't cross stand between it and `to`, it stops and returns false with why, naming them and the upgrades they need; retrying won't help until the boat is upgraded. Gives up after `timeout_ms` (default `SAIL_TIMEOUT_MS`), or when a heading can't be set, leaving the boat stopped. It doesn't dock. `underway`, if given, is called between steering looks, for work done at the helm while sailing, such as ordering crew repairs; keep it short, because the boat isn't steered while it runs. With `stop` false it arrives without stopping the boat, for a caller whose next action takes the player off the helm, such as opening the cargo hold, which stops the boat by itself; the boat sails on until then. `avoid`, if given, returns extra dangers the game shows but the route can't know, such as a charging storm cloud; it is read when routing and between steering looks, and the boat routes again around any that come to stand on its way.
 
 Example:
 ```luau

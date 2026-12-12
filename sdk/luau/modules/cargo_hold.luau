@@ -151,10 +151,34 @@ function CargoHold.count(item: number): number?
 end
 
 function CargoHold.withdraw(item: number, amount: number?): boolean
-	return CargoHold.open()
-		and move(CargoHold.WITHDRAW, CargoHold.GROUP, CargoHold.ITEMS, item, function(): number
-			return CargoHold.count(item) or 0
-		end, amount)
+	if not CargoHold.open() then
+		return false
+	end
+	local in_hold, in_inventory = CargoHold.count(item) or 0, Inventory.count(item) or 0
+	local function taken(): number
+		return math.max(in_hold - (CargoHold.count(item) or 0), (Inventory.count(item) or 0) - in_inventory)
+	end
+	local want = amount or in_hold
+	while taken() < want do
+		local slot = slots(CargoHold.GROUP, CargoHold.ITEMS, item)[1]
+		local before = taken()
+		if
+			slot == nil
+			or not Interact.with(
+				slot,
+				option(CargoHold.WITHDRAW, slot, want - before, CargoHold.count(item) or 0),
+				nil,
+				false
+			)
+			or not wait(function(): boolean
+				return taken() > before
+			end)
+		then
+			Log.log("CargoHold", `couldn't withdraw item {item}`)
+			return false
+		end
+	end
+	return true
 end
 
 function CargoHold.deposit(item: number, amount: number?): boolean

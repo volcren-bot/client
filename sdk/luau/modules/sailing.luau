@@ -287,6 +287,15 @@ function Sailing.position(boat: Boat): (number, number)
 		boat.y - boat.local_y // Sailing.TILE + boat.local_y / Sailing.TILE
 end
 
+function Sailing.to_sea(boat: Boat, fine_x: number, fine_y: number): (number, number)
+	local angle = boat.heading / Sailing.HEADINGS * 2 * math.pi
+	local cos, sin = math.cos(angle), math.sin(angle)
+	local dx, dy = fine_x - boat.centre_x, fine_y - boat.centre_y
+	local x, y = boat.local_x + dx * cos + dy * sin, boat.local_y + dy * cos - dx * sin
+	return boat.x - boat.local_x // Sailing.TILE + x / Sailing.TILE,
+		boat.y - boat.local_y // Sailing.TILE + y / Sailing.TILE
+end
+
 function Sailing.heading_to(dx: number, dy: number): number
 	local units = math.atan2(-dx, -dy) / (2 * math.pi) * Sailing.HEADINGS
 	return math.round(units) % Sailing.HEADINGS
@@ -383,7 +392,7 @@ function Sailing.control(option: string): boolean
 	if not panel.open_section("facilities") then
 		return false
 	end
-	local button = control_button(option)
+	local button = panel.control_button(option)
 	if button == nil then
 		Log.log("Sailing", `the {option} button isn't shown`)
 		return false
@@ -1368,6 +1377,16 @@ local function follow(
 			elseif Host.time() - turned >= Sailing.STUCK_MS then
 				return "stuck"
 			end
+		elseif
+			Sailing.direction(boat.heading) ~= aimed
+			and boat.heading == last_heading
+			and Host.time() - turned >= Sailing.STUCK_MS
+		then
+			Log.log(
+				"Sailing",
+				`the boat holds direction {Sailing.direction(boat.heading)} instead of {aimed}; steering again`
+			)
+			aimed = nil
 		end
 		last_heading = boat.heading
 		if Sailing.mode() == Sailing.SAILING and Sailing.can_trim() then

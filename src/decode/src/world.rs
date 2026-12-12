@@ -963,6 +963,8 @@ pub struct Boat {
     pub local_x: i32,
     pub local_y: i32,
     pub heading: i32,
+    pub centre_x: i32,
+    pub centre_y: i32,
     pub hull: Hull,
 }
 
@@ -983,6 +985,8 @@ pub fn boat(memory: &impl Memory, layout: &WorldLayout) -> Option<Boat> {
         local_x,
         local_y,
         heading: boat.heading,
+        centre_x: boat.centre[0],
+        centre_y: boat.centre[1],
         hull: Hull {
             x,
             y,

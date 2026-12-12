@@ -158,7 +158,7 @@ Definition:
 ```luau
 function CargoHold.withdraw(item: number, amount: number?): boolean
 ```
-Takes `amount` of an item out of the hold, or all of it, opening the hold first. A crate goes into the player's hands, so take one at a time.
+Takes `amount` of an item out of the hold, or all of it, opening the hold first. A crate goes into the player's hands, so take one at a time. It counts what it took by the hold's drop or the inventory's gain, whichever is larger, because crew salvaging can put more of the item into the hold at the same time.
 
 Example:
 ```luau

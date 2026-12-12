@@ -40,7 +40,7 @@ All are plain tables; see `host.luau` for every field.
 | `SubInterface` | An interface opened inside another. |
 | `World` / `WorldSelect` / `WorldPanel` / `PanelRect` | World list and switcher state. |
 | `Tile` / `NavTile` / `Area` / `Corners` / `ScreenPoint` / `FinePoint` | Coordinate shapes. |
-| `Boat` / `Hull` | The player's boat: world tile `x`, `y`, fine position `local_x`, `local_y` in the sea's scene, `heading` (0 to 2047, 0 south, 512 west), and its type's `hull`: offsets `x`, `y` and `width`, `length` in fine units, before turning by the heading. |
+| `Boat` / `Hull` | The player's boat: world tile `x`, `y`, fine position `local_x`, `local_y` in the sea's scene, `heading` (0 to 2047, 0 south, 512 west), the fine point `centre_x`, `centre_y` of the boat's own map that sits at `local_x`, `local_y` (the boat turns about it), and its type's `hull`: offsets `x`, `y` and `width`, `length` in fine units, before turning by the heading. |
 | `Danger` | A circle a sea route keeps clear of: world tile `x`, `y` and `radius` in tiles, and `slow` for one it may cross at a cost. |
 | `CameraView` | A camera yaw and zoom to project with (`project`). |
 | `SceneRoute` / `WorldRoute` / `NavPlan` / `NavOptions` / `SceneRouteOptions` | Pathing results and options. |
