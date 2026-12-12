@@ -26,10 +26,9 @@ use windows::{
                 GetKeyboardState, MapVirtualKeyA, MapVirtualKeyW, ToUnicode, MAPVK_VK_TO_VSC,
             },
             WindowsAndMessaging::{
-                CallWindowProcW, GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW,
-                GWLP_WNDPROC, WM_CHAR,
-                WM_IME_NOTIFY, WM_IME_SETCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_MOUSEMOVE,
-                WNDPROC,
+                CallWindowProcW, GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
+                WM_CHAR, WM_IME_NOTIFY, WM_IME_SETCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+                WM_MOUSEMOVE, WNDPROC,
             },
         },
     },
@@ -60,9 +59,7 @@ use crate::shared::{
     memory::{memory_manager, try_memory_manager, MemoryManager, MEMORY_MANAGER},
     sync::Events,
 };
-use ipc::input::{
-    ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, NAME_MESSAGE, TOTAL_XP_MESSAGE,
-};
+use ipc::input::{ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, NAME_MESSAGE, TOTAL_XP_MESSAGE};
 use ipc::packets::Name;
 use ipc::state::{
     part, CameraLayout, ChatLayout, CollisionLayout, GroundItemsLayout, InterfaceLayout, Layout,
@@ -111,6 +108,14 @@ fn toggle_modifiers(hwnd: HWND, wparam: WPARAM) {
             let _ = unsafe { call_original(hwnd, msg, WPARAM(key as usize), lparam) };
             *held = !*held;
         }
+    }
+}
+
+fn release_modifiers(hwnd: HWND) {
+    let held = *KEYBOARD_MODIFIERS.lock().unwrap();
+    for (&key, _) in MODIFIER_KEYS.iter().zip(held).filter(|&(_, held)| !held) {
+        let lparam = modifier_lparam(key, false);
+        let _ = unsafe { call_original(hwnd, WM_KEYUP, WPARAM(key as usize), lparam) };
     }
 }
 
@@ -169,7 +174,8 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         TOTAL_XP_MESSAGE => super::total_xp::on_request(),
         CACHE_MESSAGE => super::cache::on_request(),
         ACT_MESSAGE => super::act::on_request(),
-        WM_KILLFOCUS | WM_IME_SETCONTEXT | WM_IME_NOTIFY => {}
+        WM_KILLFOCUS => release_modifiers(hwnd),
+        WM_IME_SETCONTEXT | WM_IME_NOTIFY => {}
         WM_KEYDOWN => {
             if KEYBOARD_MODIFIERS.lock().unwrap().contains(&true) {
                 LAST_CHAR.store(wparam.0 as u8, Ordering::Relaxed);
@@ -499,18 +505,11 @@ unsafe fn find_offsets() {
             .into_iter()
             .filter_map(|(name, result)| match result {
                 Ok(named) => {
-                    agent_log!(
-                        "Packet {} is {}.",
-                        name.spelling(),
-                        named.opcode
-                    );
+                    agent_log!("Packet {} is {}.", name.spelling(), named.opcode);
                     Some((name, named))
                 }
                 Err(error) => {
-                    agent_log!(
-                        "Packet {} not found: {error:?}.",
-                        name.spelling()
-                    );
+                    agent_log!("Packet {} not found: {error:?}.", name.spelling());
                     None
                 }
             })

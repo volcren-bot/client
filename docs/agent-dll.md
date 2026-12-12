@@ -19,6 +19,7 @@
 
 - Real mouse input is dropped for `REAL_MOUSE_BLOCK_MS` after synthetic input (`SYNTHETIC` flag, which the agent strips).
 - The client drops posted keys unless `GetFocus` returns its window; swallowing `WM_KILLFOCUS` or posting `WM_SETFOCUS` doesn't help. `client/focus.rs` patches the main module's `USER32!GetFocus` import slot to return the render view, so only the client's own calls are affected.
+- The window procedure still swallows `WM_KILLFOCUS`, so the client never clears its held keys on focus loss. After Alt+Tab the client has seen Alt go down but not up, and treats left clicks as Alt+clicks that pan the camera. The agent passes the client a key-up for each modifier no script is holding when focus leaves.
 
 ## Drawn models (`client/drawn.rs`)
 
