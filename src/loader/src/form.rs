@@ -3,11 +3,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::base::ScrollBounce;
+use gpui_kit::component::scroll::{ScrollableElement, Scrollbar, ScrollbarMode};
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Point, Render, Rgba, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, div, prelude::FluentBuilder, px,
+    Pixels, Point, Render, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, div, prelude::FluentBuilder, px,
 };
 use injector::form::{self as spec_form};
 use serde_json::{Map, Value, json};
@@ -705,6 +706,12 @@ fn field_ui(
         })
         .into_any_element(),
         ("list", Some(FieldValue::List(rows))) => {
+            let scroll = window
+                .use_keyed_state(format!("form-list-{id}"), cx, |_, _| {
+                    ScrollHandle::default()
+                })
+                .read(cx)
+                .clone();
             let list = rows.iter().enumerate().fold(
                 div().flex().flex_col(),
                 |list, (i, (_, row_label, on))| {
@@ -749,10 +756,24 @@ fn field_ui(
                         .rounded(px(2.0))
                         .child(
                             div()
-                                .id(format!("form-list-scroll-{id}"))
-                                .max_h(px(LIST_HEIGHT))
-                                .overflow_y_scrollbar()
-                                .child(list),
+                                .relative()
+                                .child(ScrollBounce::new(
+                                    format!("form-list-bounce-{id}"),
+                                    &scroll,
+                                    div()
+                                        .id(format!("form-list-scroll-{id}"))
+                                        .max_h(px(LIST_HEIGHT))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&scroll)
+                                        .child(list),
+                                ))
+                                .child(
+                                    div().absolute().inset_0().child(
+                                        Scrollbar::vertical(&scroll)
+                                            .id(format!("form-list-scrollbar-{id}"))
+                                            .mode(ScrollbarMode::Always),
+                                    ),
+                                ),
                         ),
                 )
                 .into_any_element()
@@ -1166,9 +1187,9 @@ fn grid_ui(
         .child(header)
         .child(
             div()
-                .id(format!("form-grid-scroll-{id}"))
                 .max_h(px(GRID_HEIGHT))
                 .overflow_y_scrollbar()
+                .id(format!("form-grid-scroll-{id}"))
                 .child(rows),
         )
         .child(
@@ -1632,7 +1653,10 @@ fn tasks_ui(
 #[cfg(test)]
 mod tests {
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{TestAppContext, WindowOptions};
+    use gpui_kit::{
+        AnyWindowHandle, Bounds, Entity, InputEvent, ScrollDelta, ScrollEvent, TestAppContext,
+        WindowBounds, WindowOptions, point, size,
+    };
 
     use super::*;
 
@@ -1820,40 +1844,103 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let layouts = Layouts::default();
-            div().size_full().child(self.form.render(
-                &mut self.ui,
-                &layouts,
-                &mut self.icons,
-                window,
-                cx,
-            ))
+            let form = self
+                .form
+                .render(&mut self.ui, &layouts, &mut self.icons, window, cx);
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(form)
         }
+    }
+
+    fn open(cx: &mut TestAppContext, form: Form) -> (AnyWindowHandle, Entity<Harness>) {
+        cx.update(gpui_kit::init);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Default::default(),
+                size: size(px(600.0), px(400.0)),
+            })),
+            ..Default::default()
+        };
+        crate::ui::open_test_window(cx, options, |_, cx| {
+            cx.new(|cx: &mut Context<Harness>| {
+                let harness = cx.weak_entity();
+                Harness {
+                    form,
+                    ui: FormUi::new(move |cx, change| {
+                        harness
+                            .update(cx, |harness: &mut Harness, cx| {
+                                change(&mut harness.form);
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
+                    icons: Icons::default(),
+                }
+            })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn each_long_list_scrolls_by_itself_and_a_short_one_leaves_the_wheel_to_the_page(
+        cx: &mut TestAppContext,
+    ) {
+        let list = |id: &str, count: usize| {
+            let items: Vec<Value> = (0..count)
+                .map(|i| json!({ "id": i.to_string(), "label": format!("Item {i}") }))
+                .collect();
+            json!({ "id": id, "kind": "list", "label": id, "items": items })
+        };
+        let fields = [list("short", 3), list("first", 18), list("second", 15)];
+        let (window, _) = open(cx, Form::new(json!({ "fields": fields }), None));
+        let first_row = |window: &mut Window, id: &str| {
+            window
+                .within(format!("form-list-row-{id}-0"))
+                .find(("form-list", 0usize))
+                .bounds()
+        };
+        let mut tops = |wheel: Option<(&str, f32)>| {
+            if let Some((id, lines)) = wheel {
+                cx.update_window(window, |_, window, cx| {
+                    let event = ScrollEvent {
+                        position: first_row(window, id).center(),
+                        delta: ScrollDelta::Lines(point(0.0, lines)),
+                        ..Default::default()
+                    };
+                    window.dispatch_event(event.to_platform_input(), cx);
+                })
+                .unwrap();
+            }
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
+            cx.update_window(window, |_, window, _| {
+                ["short", "first", "second"].map(|id| first_row(window, id).top())
+            })
+            .unwrap()
+        };
+        let start = tops(None);
+        let scrolled = tops(Some(("first", -1.0)));
+        assert!(scrolled[1] < start[1]);
+        assert_eq!((scrolled[0], scrolled[2]), (start[0], start[2]));
+        let page = tops(Some(("short", -1.0)));
+        assert!(page[0] < scrolled[0]);
+        assert_eq!(
+            page.map(|top| top - page[0]),
+            scrolled.map(|top| top - scrolled[0])
+        );
     }
 
     #[gpui_kit::test]
     fn a_click_moves_a_drop_to_another_column(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
         let mut form = Form::new(loot_spec(json!({ "npc": 101 })), None);
         loot(&mut form).arrived((Ok(table(vec![row("Item O", 1, 1)])), None));
         assert_eq!(picks(&form), json!({ "item_o": "leave" }));
-        let (window, harness) =
-            crate::ui::open_test_window(cx, WindowOptions::default(), |_, cx| {
-                cx.new(|cx: &mut Context<Harness>| {
-                    let harness = cx.weak_entity();
-                    Harness {
-                        form,
-                        ui: FormUi::new(move |cx, change| {
-                            harness
-                                .update(cx, |harness: &mut Harness, cx| {
-                                    change(&mut harness.form);
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
-                        icons: Icons::default(),
-                    }
-                })
-            });
+        let (window, harness) = open(cx, form);
         let mut click = |id: &'static str| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
