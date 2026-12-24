@@ -250,7 +250,6 @@ local function in_view(w: Widget, view: Widget): boolean
 end
 
 local function scroll_into_view(child: number): boolean
-	local last: number? = nil
 	for _ = 1, BankPouch.MAX_SCROLLS do
 		local view, w = widget(BankPouch.GROUP, BankPouch.LIST), widget(BankPouch.GROUP, child)
 		if view == nil or w == nil then
@@ -259,11 +258,14 @@ local function scroll_into_view(child: number): boolean
 		if in_view(w, view) then
 			return true
 		end
-		if last == w.y then
+		Mouse.scroll(1, w.y > view.y, view)
+		local moved = wait(function()
+			local now = widget(BankPouch.GROUP, child)
+			return now ~= nil and now.y ~= w.y
+		end)
+		if not moved then
 			return false
 		end
-		last = w.y
-		Mouse.scroll(Random.int(1, 3), w.y > view.y, view)
 		Random.sleep(80, 250)
 	end
 	return false
@@ -314,7 +316,10 @@ function BankPouch.load(which: number | string): boolean
 		return false
 	end
 	local button = load_button(row)
-	if button == nil or not Interact.with(button, BankPouch.LOAD_OPTION, nil, false) then
+	local function on_button(entry: Host.MenuEntry): boolean
+		return button ~= nil and entry.id == button.id
+	end
+	if button == nil or not Interact.with(button, BankPouch.LOAD_OPTION, on_button, false) then
 		Log.log("BankPouch", `load: couldn't click Load on loadout {number}`)
 		return false
 	end
