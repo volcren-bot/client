@@ -31,6 +31,7 @@ mod packet_defs;
 mod packets;
 mod paths;
 mod pipe;
+mod plugin_web;
 mod proxies;
 mod queue;
 mod queue_share;

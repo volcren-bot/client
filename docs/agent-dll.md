@@ -17,7 +17,7 @@
 
 ## Input
 
-- Real mouse input is dropped for `REAL_MOUSE_BLOCK_MS` after synthetic input (`SYNTHETIC` flag, which the agent strips).
+- Unless the user ticked "Never disable input", real mouse input is dropped for `REAL_MOUSE_BLOCK_MS` after synthetic input (`SYNTHETIC` flag, which the agent strips); only our popout panels still get it (Two mice, below). The click that switches popout entries (`SWITCH_CLICK`) is the exception: real input is held back from the client only while it lasts.
 - The client drops posted keys unless `GetFocus` returns its window; swallowing `WM_KILLFOCUS` or posting `WM_SETFOCUS` doesn't help. `client/focus.rs` patches the main module's `USER32!GetFocus` import slot to return the render view, so only the client's own calls are affected.
 - The window procedure still swallows `WM_KILLFOCUS`, so the client never clears its held keys on focus loss. After Alt+Tab the client has seen Alt go down but not up, and treats left clicks as Alt+clicks that pan the camera. The agent passes the client a key-up for each modifier no script is holding when focus leaves.
 
@@ -53,13 +53,22 @@ The VOLCREN plugin (`plugins/volcren.rs`) holds all our tools as tabs. **To add 
 
 - `draw` describes the whole panel each time. While a panel is open the framework calls it every `REFRESH_INTERVAL_MS` and runs the panel's script only when the result changed, so a plugin just draws its current state and never asks for a redraw. Keep it cheap: it runs on the game thread.
 - Each control takes the closure to run when it is used, so it needs no id. A closure runs on the game thread and gets the new value; the plugin stores it, and the next `draw` shows it, on the control and on any label that reads it.
-- Only the framework's own state lives outside the plugin: which dropdown is open, the slider being dragged, and the page in a `Tabs`.
+- Only the framework's own state lives outside the plugin: which dropdown is open, the slider being dragged, the page in a `Tabs`, and the box being typed in.
 - A panel longer than its place scrolls by itself, with the wheel, the bar or its arrows. The scroll is ours: every position is shifted and whatever falls outside isn't created, so a long grid costs only what shows. The wheel comes from our window hook, since the script hook sees only which script ran, not which way the wheel turned. An open dropdown doesn't scroll. The fixed layout is the smallest place (`CONTENT_SIZE`).
 - The controls copy the game's own settings screens (scripts 3850 and 3856 for the dropdown and its box, 1274 for tabs, the camera zoom slider in interface 116 for the slider). `gallery.rs` shows every one of them: build with `cargo fast-win --features control-gallery` and check it there after a game update or a change to a control.
 - Sliders and the color picker follow the mouse from the agent's own mouse position, because redrawing the panel replaces the component the game would drag.
+- **Two mice.** The client has one mouse, which a script owns while it runs, so the real mouse is kept from it then. `plugins/hand.rs` follows the real and the synthetic mouse separately, and a press the client never saw is matched to our own icons and controls (`continue_user_press`), so our panels work during a script without the client noticing. A press is either passed on or handled by us, never both. The game's own entries stay blocked, and so does opening ours over one, because both need a real click in the client.
+- A drag, a held button and typing belong to the hand that started them, so a script's clicks don't end the user's.
+- A box inside a panel (`Panel::boxed`) scrolls on its own. The client can't clip part of a component, so a box shows only controls that fit whole and its scroll stops at the top of a control or a grid row. It draws its content twice: once emitting nothing, to measure it, then for real. The wheel moves the box under the mouse first and the whole panel when that box is at its end.
+- The VOLCREN panel's title is the logo of the website's start page (`webapp/src/routes/+page.svelte`): the flame (`flame.rs`), left out where the panel is short, and the block letters (`wordmark.rs`). Both are drawn as sprites, because the game's fonts have neither the box characters nor letters that small. Change both together.
+- `Panel::tooltip` explains the control drawn just before it. It is ours and drawn while the user's mouse is over that control, so it works during a script too.
+- Edit boxes, numbers and spinners are ours (`plugins/typing.rs`), because the game's own ask in the chatbox. While one is being typed in, the window hook takes the keys and the client never sees them, so typing can't reach the chat or a hotkey. The character that follows a taken key is taken too, even when that key ended the typing: otherwise Enter would also open the chat.
+- The injector marks the keys it posts (`input::SYNTHETIC_KEY`, a reserved bit the hook strips), and an edit box never takes those, so a script can type while the user is in a box.
+- A number is sent when the typing ends, not per key, because half a number is often outside its range. The control shows a sent number until the plugin draws it, so quick clicks on `+` add up while a plugin in another process catches up.
+- The panel isn't redrawn for `CLICK_SETTLE_MS` after the mouse button goes down: the client handles a click a moment later, and a redraw in between replaces the component that was clicked.
 - The color picker is ours, since the game has none. Its square is one opaque sprite per hue step, not translucent layers, because of the white fringe below. `ColorPicker` remembers the hue, which black and grey lose.
 - **No packet.** Slots start at `FIRST_SLOT`, far outside the range the server enables, and every click runs a script id that only our lookup answers. Never use a slot or script id the game could own.
-- **Switching.** The server owns which game entry is open, so opening a plugin over one first clicks that entry closed and waits for the server; a game entry that opens closes the plugin.
+- **Switching.** The server owns which game entry is open, so opening a plugin over one first clicks that entry closed and waits for the server. `get_mouse_position` keeps the user's own mouse meanwhile, and the client gets that position back after the click; a game entry that opens closes the plugin.
 - **Lifetimes.** The game counts references to the scripts we hand out. A script is freed only when its count is back at `HELD` and no script is running; the patched originals stay referenced for good.
 - **Fingerprints.** `prepare` compares the three scripts it builds on with exact fingerprints and adds nothing when one differs, so a game update can remove the plugins but not run a wrong patch. After checking the new scripts, update the fingerprints and patch positions in `strip.rs`.
 - Icons have hard edges because the game draws half-transparent pixels with a white fringe.
@@ -67,7 +76,14 @@ The VOLCREN plugin (`plugins/volcren.rs`) holds all our tools as tabs. **To add 
 
 ### Overview tab (`plugins/overview.rs`)
 
-`client/cursor.rs` owns the cursor; neither the injector nor the loader knows about it. It is saved in `%LOCALAPPDATA%\agent\cursor.txt` (in the Wine prefix on Linux) and read before the first frame. All clients of a user share the file: the last change wins, and the others pick it up when their agent next loads. The event thread writes it half a second after the last change, never the game thread, and unload writes a pending one at once.
+The agent owns everything on this tab; neither the injector nor the loader knows about it.
+
+**Saved** (`client/saved.rs`): the cursor (`cursor.txt`) and the input choice (`input_block.txt`), in `%LOCALAPPDATA%\agent` (in the Wine prefix on Linux), read before the first frame. All clients of a user share the files: the last change wins, and the others pick it up when their agent next loads. The event thread writes it half a second after the last change, never the game thread, and unload writes a pending one at once.
+
+**Not saved:** the display name and the fake XP, because they belong to one client. Both are undone when the agent unloads.
+
+- The display name (`client/name.rs`) replaces the local player's name in memory and is written again each time the client decodes that player's appearance. It is tied to the account it was set for, by the clean name the client keeps beside it (`account_name` in the game state, which stays real). Scripts read the replaced name as `player_name`. Text already on screen changes when the client redraws it.
+- Fake XP (`client/total_xp.rs`) adds a random offset to the total XP wherever the client is about to draw it. Skill XP in memory stays real, so scripts and stats aren't affected.
 
 ### Development tab (`plugins/developer.rs`)
 

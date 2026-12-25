@@ -3,19 +3,28 @@ mod color;
 mod controls;
 mod developer;
 mod external;
+mod flame;
 #[cfg(feature = "control-gallery")]
 mod gallery;
+mod hand;
 mod overview;
 #[cfg_attr(not(feature = "control-gallery"), allow(dead_code))]
 mod panel;
+mod raised;
 mod renderer;
 mod script;
 mod strip;
+mod typing;
 mod volcren;
+mod wordmark;
 
 pub use external::{close as close_external, create as create_external};
+pub use hand::is_press;
 pub use renderer::hidden_names;
-pub use strip::{after_scripts, hook, on_mouse, on_script, unhook};
+pub use strip::{
+    after_scripts, hook, on_script, on_script_mouse, on_user_mouse, switching, unhook,
+};
+pub use typing::{on_char, on_key};
 
 use std::sync::Arc;
 
@@ -26,6 +35,9 @@ type Icon<'a> = &'a [u8];
 trait Plugin {
     fn name(&self) -> &str;
     fn icon(&self) -> Icon<'_>;
+    fn title(&self, panel: &mut Panel) {
+        panel.title(self.name());
+    }
     fn draw(&self, panel: &mut Panel);
 }
 

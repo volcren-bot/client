@@ -973,6 +973,25 @@ export type DebugShape =
 		b: number,
 		a: number?,
 		bold: boolean?,
+		centered: boolean?,
+	}
+	| {
+		kind: "screen_path",
+		points: { { x: number, y: number } },
+		r: number,
+		g: number,
+		b: number,
+		a: number?,
+		width: number?,
+		closed: boolean?,
+	}
+	| {
+		kind: "screen_fill",
+		points: { { x: number, y: number } },
+		r: number,
+		g: number,
+		b: number,
+		a: number?,
 	}
 
 export type HttpRequest = {

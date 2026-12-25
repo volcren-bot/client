@@ -117,6 +117,29 @@ Stats.Skill = table.freeze({
 	Sailing: "Sailing",
 }
 
+Stats.MAX_VIRTUAL_LEVEL = 126
+
+local xp_at = { 0 }
+do
+	local points = 0
+	for level = 1, Stats.MAX_VIRTUAL_LEVEL - 1 do
+		points += math.floor(level + 300 * 2 ^ (level / 7))
+		xp_at[level + 1] = math.floor(points / 4)
+	end
+end
+
+function Stats.xp_for_level(level: number): number
+	return xp_at[math.clamp(math.floor(level), 1, Stats.MAX_VIRTUAL_LEVEL)]
+end
+
+function Stats.level_for_xp(xp: number): number
+	local level = 1
+	while level < Stats.MAX_VIRTUAL_LEVEL and xp >= xp_at[level + 1] do
+		level += 1
+	end
+	return level
+end
+
 function Stats.total_experience(skills: { Skill }?): number?
 	if skills == nil then
 		return nil

@@ -30,6 +30,37 @@ local Stats = require("@volcren/stats")
 print(Stats.level(Stats.Skill.Herblore))
 ```
 
+## Stats.xp_for_level
+
+Definition:
+```luau
+Stats.MAX_VIRTUAL_LEVEL = 126
+function Stats.xp_for_level(level: number): number
+```
+The experience a level starts at, up to virtual level 126.
+
+Example:
+```luau
+local Stats = require("@volcren/stats")
+
+print(Stats.xp_for_level(99))
+```
+
+## Stats.level_for_xp
+
+Definition:
+```luau
+function Stats.level_for_xp(xp: number): number
+```
+The level that much experience gives, counting virtual levels above 99.
+
+Example:
+```luau
+local Stats = require("@volcren/stats")
+
+print(Stats.level_for_xp(Stats.xp("Mining") or 0))
+```
+
 ## Stats.total_experience
 
 Definition:

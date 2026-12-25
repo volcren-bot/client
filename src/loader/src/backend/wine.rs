@@ -10,12 +10,13 @@ use std::{
 };
 
 use injector::{
-    Client, Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage,
-    plugins::Plugin,
+    Client, Connection, GameState, Item, LoadReport, Overlay, PacketPage,
+    http::Response,
+    plugins::{Plugin, PluginRequest},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::{Scan, Settings, Target};
+use super::{Scan, Settings, Target, plugin_args};
 
 const CLIENT_EXES: &[&str] = &["osclient.exe", "osrswindows.exe"];
 const HELPER_TIMEOUT: Duration = Duration::from_secs(45);
@@ -247,20 +248,20 @@ pub fn plugins(target: &Target, settings: &Settings) -> Result<Vec<Plugin>, Stri
     global(target, settings, &["bundled-plugins"])
 }
 
-pub fn install_plugin(
+pub fn install_plugins(
     target: &Target,
     settings: &Settings,
-    id: &str,
+    ids: &[String],
 ) -> Result<Vec<Plugin>, String> {
-    global(target, settings, &["install-plugin", id])
+    global(target, settings, &plugin_args("install-plugins", ids))
 }
 
-pub fn uninstall_plugin(
+pub fn uninstall_plugins(
     target: &Target,
     settings: &Settings,
-    id: &str,
+    ids: &[String],
 ) -> Result<Vec<Plugin>, String> {
-    global(target, settings, &["uninstall-plugin", id])
+    global(target, settings, &plugin_args("uninstall-plugins", ids))
 }
 
 pub fn plugins_folder(target: &Target, settings: &Settings) -> Result<PathBuf, String> {
@@ -280,6 +281,28 @@ pub fn agent_version(target: &Target, settings: &Settings) -> Result<String, Str
 
 pub fn unload(target: &Target, settings: &Settings) -> Result<(), String> {
     call(target, settings, "unload", &[])
+}
+
+pub fn plugin_request(
+    target: &Target,
+    settings: &Settings,
+) -> Result<Option<PluginRequest>, String> {
+    call(target, settings, "plugin-request", &[])
+}
+
+pub fn plugin_answer(
+    target: &Target,
+    settings: &Settings,
+    id: u64,
+    answer: &Result<Response, String>,
+) -> Result<(), String> {
+    let reply = injector::http::reply_line(answer);
+    call(
+        target,
+        settings,
+        "plugin-answer",
+        &[&id.to_string(), &reply],
+    )
 }
 
 pub fn agent_log(
@@ -304,14 +327,6 @@ pub fn agent_status(target: &Target, settings: &Settings) -> Result<Option<Conne
 
 pub fn state(target: &Target, settings: &Settings) -> Result<GameState, String> {
     call(target, settings, "state", &[])
-}
-
-pub fn set_display_name(
-    target: &Target,
-    settings: &Settings,
-    name: &str,
-) -> Result<DisplayName, String> {
-    call(target, settings, "name", &[name])
 }
 
 pub fn proxy(target: &Target, settings: &Settings) -> Result<injector::ProxyStatus, String> {

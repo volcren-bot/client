@@ -15,6 +15,7 @@ pub fn wake_event_name(pid: u32) -> String {
 }
 
 pub const MAX_PLUGINS: usize = 8;
+pub const MAX_TEXT: usize = 64;
 const PRESS_SLOTS: usize = 128;
 const BLOCK_BYTES: usize = 1 << 17;
 
@@ -39,12 +40,45 @@ impl Shown {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Text {
+    len: u32,
+    bytes: [u8; MAX_TEXT],
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            bytes: [0; MAX_TEXT],
+        }
+    }
+}
+
+impl Text {
+    pub fn new(text: &str) -> Self {
+        let mut made = Self::default();
+        for (byte, letter) in made.bytes.iter_mut().zip(text.bytes()) {
+            *byte = letter;
+            made.len += 1;
+        }
+        made
+    }
+
+    pub fn read(&self) -> String {
+        let len = (self.len as usize).min(MAX_TEXT);
+        String::from_utf8_lossy(&self.bytes[..len]).into_owned()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Press {
     pub shown: Shown,
     pub drawing: u32,
     pub item: u32,
     pub value: i32,
+    pub text: Text,
 }
 
 #[repr(C)]
@@ -54,6 +88,7 @@ struct Slot {
     drawing: u32,
     item: u32,
     value: i32,
+    text: Text,
 }
 
 impl ring::Slot for Slot {
@@ -74,6 +109,8 @@ pub struct Plugins {
     slots: [Slot; PRESS_SLOTS],
     listing: Bytes,
     drawing: Bytes,
+    request: Bytes,
+    answer: Bytes,
 }
 
 pub const SIZE: usize = size_of::<Plugins>();
@@ -145,6 +182,7 @@ impl<'a> Mapped<'a, Plugins> {
                 write_volatile(addr_of_mut!((*slot).drawing), press.drawing);
                 write_volatile(addr_of_mut!((*slot).item), press.item);
                 write_volatile(addr_of_mut!((*slot).value), press.value);
+                write_volatile(addr_of_mut!((*slot).text), press.text);
             });
         }
     }
@@ -167,6 +205,7 @@ impl<'a> Mapped<'a, Plugins> {
                         drawing: read_volatile(addr_of!((*slot).drawing)),
                         item: read_volatile(addr_of!((*slot).item)),
                         value: read_volatile(addr_of!((*slot).value)),
+                        text: read_volatile(addr_of!((*slot).text)),
                     })
                 },
             )
@@ -179,6 +218,14 @@ impl<'a> Mapped<'a, Plugins> {
 
     pub fn drawing(self) -> Mapped<'a, Bytes> {
         unsafe { self.part(addr_of_mut!((*self.as_ptr()).drawing)) }
+    }
+
+    pub fn request(self) -> Mapped<'a, Bytes> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).request)) }
+    }
+
+    pub fn answer(self) -> Mapped<'a, Bytes> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).answer)) }
     }
 }
 
@@ -200,6 +247,7 @@ mod tests {
             drawing: 4,
             item: 2,
             value,
+            text: Text::new("ore"),
         };
         let since = plugins.pressed();
         plugins.press(press(-1));
@@ -207,6 +255,8 @@ mod tests {
         let page = plugins.presses(since);
         assert_eq!(page.entries, [Some(press(-1)), Some(press(7))]);
         assert!(plugins.presses(page.next).entries.is_empty());
+        assert_eq!(press(0).text.read(), "ore");
+        assert_eq!(Text::new(&"x".repeat(200)).read(), "x".repeat(MAX_TEXT));
     }
 
     #[test]

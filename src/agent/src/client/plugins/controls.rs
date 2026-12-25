@@ -5,6 +5,7 @@ use std::sync::{
 
 use super::{
     strip::{icon_size, icon_sprite},
+    typing::Edit,
     Icon,
 };
 
@@ -159,7 +160,9 @@ pub type Move = Arc<dyn Fn([f32; 2]) + Send + Sync>;
 #[derive(Clone)]
 pub enum Control {
     Click(Click),
+    Hold(Click),
     Drag(Drag),
+    Edit(Edit),
 }
 
 #[derive(Clone)]

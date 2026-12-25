@@ -1,6 +1,9 @@
 --!strict
+local Canvas = require("@volcren/canvas")
 
 export type Font = "small" | "normal" | "bold"
+
+export type ButtonStyle = "normal" | "flat" | "raised"
 
 export type LabelOptions = {
 	color: number?,
@@ -9,10 +12,27 @@ export type LabelOptions = {
 }
 
 export type Item = {
-	id: number,
+	id: number?,
+	sprite: number?,
 	count: number,
 	name: string,
 	color: number?,
+}
+
+export type Column = {
+	name: string,
+	width: number,
+	sorted: boolean?,
+}
+
+export type Part = {
+	text: string,
+	color: number?,
+}
+
+export type Row = {
+	cells: { string | { Part } },
+	selected: boolean?,
 }
 
 export type Setting = boolean | number | string
@@ -23,7 +43,7 @@ export type Panel = {
 	value: (self: Panel, label: string, value: string | number) -> (),
 	gap: (self: Panel, height: number) -> (),
 	checkbox: (self: Panel, label: string, checked: boolean, change: (checked: boolean) -> ()) -> (),
-	button: (self: Panel, text: string, press: () -> ()) -> (),
+	button: (self: Panel, text: string, press: () -> (), style: ButtonStyle?) -> (),
 	dropdown: (
 		self: Panel,
 		name: string,
@@ -39,16 +59,61 @@ export type Panel = {
 		value: number,
 		change: (value: number) -> ()
 	) -> (),
+	edit: (self: Panel, name: string, text: string, change: (text: string) -> ()) -> (),
+	number: (
+		self: Panel,
+		name: string,
+		min: number,
+		max: number,
+		value: number,
+		change: (value: number) -> ()
+	) -> (),
+	spinner: (
+		self: Panel,
+		name: string,
+		min: number,
+		max: number,
+		value: number,
+		change: (value: number) -> ()
+	) -> (),
 	tabs: (self: Panel, names: { string }, selected: number, change: (selected: number) -> ()) -> (),
 	item: (self: Panel, item: Item, text: string) -> (),
 	grid: (self: Panel, items: { Item }, pick: (index: number) -> ()) -> (),
+	table: (
+		self: Panel,
+		columns: { Column },
+		rows: { Row },
+		pick: (row: number) -> (),
+		sort: (column: number) -> ()
+	) -> (),
+	box: (self: Panel, title: string, draw: () -> (), height: number?) -> (),
 }
 
 export type Definition = {
 	title: string?,
 	draw: (panel: Panel) -> (),
 	update: (() -> ())?,
+	interval: number?,
+	paint: ((canvas: Canvas.Canvas) -> ())?,
 }
+
+export type Request = {
+	url: string,
+	method: string?,
+	headers: { [string]: string }?,
+	body: string?,
+	timeout: number?,
+}
+
+export type Response = {
+	ok: boolean,
+	status: number,
+	headers: { [string]: string },
+	body: string,
+	data: any,
+}
+
+type Done = (response: Response?, problem: string?) -> ()
 
 type Field = {
 	id: string?,
@@ -60,11 +125,14 @@ type Field = {
 	max: number?,
 }
 
-type Handler = (value: number) -> ()
+type Handler = (value: number, text: string) -> ()
 
 export type Plugin = {
 	render: () -> ({ any }, { [number]: Handler }),
 	update: (() -> ())?,
+	interval: number?,
+	paint: (() -> { any })?,
+	answer: (number: number, response: Response?, problem: string?) -> (),
 }
 
 local g = _G :: any
@@ -88,6 +156,36 @@ function Plugin.setting(id: string): Setting
 		error(`the manifest has no setting "{id}"`, 2)
 	end
 	return value
+end
+
+local asked: { [number]: Done } = {}
+
+function Plugin.request(request: Request, done: Done)
+	asked[g.plugin_request(request)] = done
+end
+
+local function answer(number: number, response: Response?, problem: string?)
+	local done = asked[number]
+	asked[number] = nil
+	if done then
+		done(response, problem)
+	end
+end
+
+function Plugin.hop(world: number): (boolean, string?)
+	return g.plugin_hop(world)
+end
+
+function Plugin.solve_puzzle(): (boolean, string?)
+	return g.plugin_solve_puzzle()
+end
+
+function Plugin.is_acting(): boolean
+	return g.plugin_acting()
+end
+
+function Plugin.stop_acting()
+	g.plugin_stop_acting()
 end
 
 local function whole(value: number): number
@@ -146,8 +244,12 @@ local function draw_settings(panel: Panel)
 end
 
 local function cell(item: Item): Item
+	if item.id == nil and item.sprite == nil then
+		error(`"{item.name}" has neither an id nor a sprite`, 3)
+	end
 	return {
-		id = whole(item.id),
+		id = whole(item.id or 0),
+		sprite = item.sprite and whole(item.sprite),
 		count = math.clamp(whole(item.count), 0, 2147483647),
 		name = item.name,
 		color = item.color and whole(item.color),
@@ -197,8 +299,8 @@ local function new_panel(): (Panel, { any }, { [number]: Handler })
 		end)
 	end
 
-	function panel:button(text, press)
-		add({ button = { text = tostring(text) } }, function()
+	function panel:button(text, press, style)
+		add({ button = { text = tostring(text), style = style or "normal" } }, function()
 			press()
 		end)
 	end
@@ -213,7 +315,47 @@ local function new_panel(): (Panel, { any }, { [number]: Handler })
 	end
 
 	function panel:slider(name, min, max, value, change)
-		add({ slider = { name = tostring(name), min = whole(min), max = whole(max), value = whole(value) } }, change)
+		add(
+			{ slider = { name = tostring(name), min = whole(min), max = whole(max), value = whole(value) } },
+			function(picked)
+				change(picked)
+			end
+		)
+	end
+
+	function panel:edit(name, text, change)
+		add({ edit = { name = tostring(name), text = tostring(text) } }, function(_, typed)
+			change(typed)
+		end)
+	end
+
+	local function number(
+		name: string,
+		min: number,
+		max: number,
+		value: number,
+		steps: boolean,
+		change: (value: number) -> ()
+	)
+		add({
+			number = {
+				name = tostring(name),
+				min = whole(min),
+				max = whole(max),
+				value = whole(value),
+				steps = steps,
+			},
+		}, function(picked)
+			change(picked)
+		end)
+	end
+
+	function panel:number(name, min, max, value, change)
+		number(name, min, max, value, false, change)
+	end
+
+	function panel:spinner(name, min, max, value, change)
+		number(name, min, max, value, true, change)
 	end
 
 	function panel:tabs(names, selected, change)
@@ -236,11 +378,44 @@ local function new_panel(): (Panel, { any }, { [number]: Handler })
 		end)
 	end
 
+	function panel:table(columns, rows, pick, sort)
+		local wire_columns = {}
+		for _, column in columns do
+			table.insert(wire_columns, {
+				name = column.name,
+				width = whole(column.width),
+				sorted = column.sorted == true,
+			})
+		end
+		local wire_rows = {}
+		for _, row in rows do
+			local cells = {}
+			for _, cell in row.cells do
+				table.insert(cells, if type(cell) == "string" then { { text = cell } } else cell)
+			end
+			table.insert(wire_rows, { cells = cells, selected = row.selected == true })
+		end
+		add({ table = { columns = wire_columns, rows = wire_rows } }, function(value)
+			if value < 0 then
+				sort(-value)
+			else
+				pick(value + 1)
+			end
+		end)
+	end
+
+	function panel:box(title, draw, height)
+		add({ box = { title = tostring(title), height = height and whole(height) } })
+		draw()
+		add("box_end")
+	end
+
 	return panel, items, handlers
 end
 
 function Plugin.new(definition: Definition): Plugin
 	local page = 1
+	local paint = definition.paint
 	return {
 		render = function()
 			local panel, items, handlers = new_panel()
@@ -257,6 +432,15 @@ function Plugin.new(definition: Definition): Plugin
 			return items, handlers
 		end,
 		update = definition.update,
+		interval = definition.interval,
+		paint = if paint
+			then function()
+				local canvas = Canvas.new()
+				paint(canvas)
+				return canvas.shapes
+			end
+			else nil,
+		answer = answer,
 	}
 end
 

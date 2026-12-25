@@ -4,19 +4,19 @@ use std::{
         atomic::{AtomicBool, AtomicI64, Ordering},
         OnceLock,
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use ipc::{
     read::{self, short_string, Memory},
-    state::{part, total_xp_status, Layout, TotalXpStatus},
+    state::{part, Layout},
 };
 use retour::GenericDetour;
 
 use super::{
     detour,
     offsets::ComponentInvalidate,
-    own::{note_game_thread, on_other_thread, OwnMemory, LAYOUT},
-    state::mapping,
+    own::{note_game_thread, OwnMemory, LAYOUT},
     unload::HookCall,
 };
 
@@ -144,91 +144,120 @@ unsafe extern "system" fn invalidated(client: u64, holder: u64) -> usize {
 
 fn show_offset(holder: u64, rule: &ComponentInvalidate) {
     let memory = OwnMemory;
-    let offset = OFFSET.load(Ordering::Relaxed);
     if let (Some(layout), Some(component)) = (
         LAYOUT.get(),
         memory.ptr(holder + rule.holder_component as u64),
     ) {
         if let Some(total) = real_total(&memory, layout) {
-            swap(&memory, component + rule.text as u64, total, total + offset);
+            let shown = total + offset_for(total);
+            swap(&memory, component + rule.text as u64, total, shown);
         }
     }
 }
 
-fn report(shared: ipc::state::Shared<'_>, sequence: u32, status: i32) {
-    shared.write_total_xp_status(&TotalXpStatus { sequence, status });
+fn random_offset(real: i64, seed: u64) -> i64 {
+    let mut state = seed | 1;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let digits = |n: i64| n.max(0).to_string().len();
+    let mut offset = 0;
+    for _ in 0..64 {
+        let fraction = 0.05 + (next() % 10_000) as f64 / 10_000.0 * 0.25;
+        let size = ((real as f64 * fraction) as i64).max(1_000);
+        offset = if next() % 2 == 0 { size } else { -size };
+        if real + offset <= 0 {
+            offset = size;
+        }
+        if digits(real + offset) == digits(real) {
+            break;
+        }
+    }
+    offset
 }
 
-pub fn on_request() {
-    let (Some(layout), Some(mapping)) = (LAYOUT.get(), mapping()) else {
-        return;
-    };
-    let shared = mapping.shared();
-    let Some((sequence, request)) = shared.read_total_xp_request() else {
-        return;
-    };
-    if on_other_thread() {
-        report(shared, sequence, total_xp_status::OTHER_THREAD);
+fn offset_for(total: i64) -> i64 {
+    let offset = OFFSET.load(Ordering::Relaxed);
+    if offset != 0 && total + offset > 0 {
+        return offset;
+    }
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |now| now.as_nanos() as u64);
+    let offset = random_offset(total, seed);
+    OFFSET.store(offset, Ordering::Relaxed);
+    offset
+}
+
+pub fn available() -> bool {
+    HOOK.get().is_some_and(|(detour, _)| detour.is_enabled())
+}
+
+pub fn faked() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn fake(on: bool) {
+    if on == faked() || on && !available() {
         return;
     }
-    let Some((detour, rule)) = HOOK.get().filter(|(detour, _)| detour.is_enabled()) else {
-        let status = if request.enabled == 0 {
-            total_xp_status::OFF
-        } else {
-            total_xp_status::NOT_FOUND
-        };
-        report(shared, sequence, status);
-        return;
-    };
-
-    let shown = if ENABLED.load(Ordering::Relaxed) {
-        OFFSET.load(Ordering::Relaxed)
-    } else {
-        0
-    };
-    let wanted = if request.enabled != 0 {
-        request.offset
-    } else {
-        0
-    };
-    OFFSET.store(wanted, Ordering::Relaxed);
-    ENABLED.store(wanted != 0, Ordering::Release);
-
     let memory = OwnMemory;
-    let counter = read::client(&memory, layout)
-        .filter(|_| layout.has(part::INTERFACES))
-        .and_then(|client| {
-            Some((
-                client,
-                read::component(&memory, &layout.interfaces, client, XP_COUNTER)?,
-            ))
-        });
-    if let (Some(total), Some((client, component))) = (real_total(&memory, layout), counter) {
-        let slot = rule.holder_component as usize / 8;
-        if swap(
-            &memory,
-            component + rule.text as u64,
-            total + shown,
-            total + wanted,
-        ) && rule.holder_component % 8 == 0
-            && slot < 4
-        {
-            let mut holder = [0u64; 4];
-            holder[slot] = component;
-            unsafe { detour.call(client, holder.as_ptr() as u64) };
-        }
-    }
-    let status = if wanted != 0 {
-        total_xp_status::ON
+    let total = LAYOUT.get().and_then(|layout| real_total(&memory, layout));
+    let shown = if on {
+        0
     } else {
-        total_xp_status::OFF
+        OFFSET.load(Ordering::Relaxed)
     };
-    report(shared, sequence, status);
+    OFFSET.store(0, Ordering::Relaxed);
+    ENABLED.store(on, Ordering::Release);
+    if let Some(total) = total {
+        let wanted = if on { offset_for(total) } else { 0 };
+        redraw_counter(&memory, total + shown, total + wanted);
+    }
+}
+
+fn redraw_counter(memory: &impl Memory, from: i64, to: i64) -> Option<()> {
+    let layout = LAYOUT.get().filter(|layout| layout.has(part::INTERFACES))?;
+    let (detour, rule) = HOOK.get().filter(|(detour, _)| detour.is_enabled())?;
+    let client = read::client(memory, layout)?;
+    let component = read::component(memory, &layout.interfaces, client, XP_COUNTER)?;
+    let slot = rule.holder_component as usize / 8;
+    if swap(memory, component + rule.text as u64, from, to)
+        && rule.holder_component.is_multiple_of(8)
+        && slot < 4
+    {
+        let mut holder = [0u64; 4];
+        holder[slot] = component;
+        unsafe { detour.call(client, holder.as_ptr() as u64) };
+    }
+    Some(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_random_offset_stays_in_range() {
+        for real in [0i64, 54_321, 6_019_725, 509_552_478] {
+            for seed in 1..500 {
+                let offset = random_offset(real, seed);
+                let size = offset.abs();
+                assert!(real + offset > 0 && size >= 1_000, "{real} {offset}");
+                assert!(
+                    size as f64 <= (real as f64 * 0.3).max(1_000.0) + 1.0,
+                    "{real} {offset}"
+                );
+            }
+        }
+        assert_eq!(
+            (6_019_725 + random_offset(6_019_725, 7)).to_string().len(),
+            7
+        );
+    }
 
     #[test]
     fn formats_like_the_scripts() {

@@ -17,7 +17,7 @@ pub fn validate(shapes: &[Shape]) -> Result<(), String> {
             shapes.len()
         ));
     }
-    let points: usize = shapes.iter().map(|s| s.points().count()).sum();
+    let points: usize = shapes.iter().map(|s| s.corners()).sum();
     if points > MAX_POINTS {
         return Err(format!(
             "at most {MAX_POINTS} debug shape points, got {points}"
@@ -31,7 +31,9 @@ pub fn validate(shapes: &[Shape]) -> Result<(), String> {
         return Err(format!("at most {MAX_LOCS} debug loc models, got {locs}"));
     }
     shapes.iter().try_for_each(|shape| match shape {
-        Shape::Path { width, .. } if !(1..=MAX_WIDTH).contains(width) => {
+        Shape::Path { width, .. } | Shape::ScreenPath { width, .. }
+            if !(1..=MAX_WIDTH).contains(width) =>
+        {
             Err(format!("a path's width is 1 to {MAX_WIDTH}, got {width}"))
         }
         Shape::Label { text, .. } | Shape::ScreenLabel { text, .. } if text.len() > MAX_TEXT => {
@@ -113,6 +115,7 @@ mod tests {
             text: "a".repeat(len),
             color: [0; 4],
             bold: true,
+            centered: false,
         };
         assert!(validate(&[screen(MAX_TEXT)]).is_ok());
         assert!(validate(&[screen(MAX_TEXT + 1)]).is_err());

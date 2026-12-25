@@ -1,7 +1,11 @@
 use super::{
     super::hider::{self, hide},
+    controls::Label,
     panel::Panel,
 };
+
+const WARNING_GAP: i32 = 10;
+const WARNING: &str = "Disabling rendering lowers CPU usage, but disabling things scripts need to interact with can break them as they won't be able to click them.";
 
 const GROUPS: [(&str, &[(u64, &str)]); 3] = [
     (
@@ -58,6 +62,9 @@ pub fn hidden_names(mask: u64) -> String {
 
 pub fn draw(panel: &mut Panel) {
     if hider::available() {
+        panel.gap(WARNING_GAP);
+        panel.paragraph(Label::new(WARNING));
+        panel.gap(WARNING_GAP);
         boxes(panel, hider::mask());
     } else {
         panel.label("Not supported on this game version.");

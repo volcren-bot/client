@@ -23,7 +23,7 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 84;
+pub const PROTOCOL_VERSION: u8 = 90;
 
 pub const MOUSE_UNSEEN: i32 = i32::MIN;
 
@@ -126,11 +126,11 @@ pub fn request_mutex_name(pid: u32, message: u32) -> String {
 
 pub mod input {
     pub const MODIFIERS_MESSAGE: u32 = 0x0400 + 3;
-    pub const NAME_MESSAGE: u32 = 0x0400 + 5;
-    pub const TOTAL_XP_MESSAGE: u32 = 0x0400 + 6;
     pub const CACHE_MESSAGE: u32 = 0x0400 + 13;
     pub const ACT_MESSAGE: u32 = 0x0400 + 14;
     pub const SYNTHETIC: u64 = 1 << 40;
+    pub const SWITCH_CLICK: u64 = 1 << 41;
+    pub const SYNTHETIC_KEY: isize = 1 << 25;
     pub const MOUSE_FIRST: u32 = 0x0200;
     pub const MOUSE_LAST: u32 = 0x020e;
     pub const REAL_MOUSE_BLOCK_MS: u64 = 3000;

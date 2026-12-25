@@ -1,13 +1,9 @@
-use std::{
-    io,
-    ops::RangeInclusive,
-    path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
-};
+use std::ops::RangeInclusive;
+
+use super::saved::{Saved, Stored};
 
 pub const SIZES: RangeInclusive<u8> = 4..=64;
-const SETTLED: Duration = Duration::from_millis(500);
+const SHADOW: &str = "shadow";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -15,10 +11,11 @@ pub enum Style {
     Cross,
     Dot,
     X,
+    Circle,
 }
 
 impl Style {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Cross, Self::X, Self::Dot];
+    pub const ALL: [Self; 5] = [Self::Off, Self::Cross, Self::X, Self::Dot, Self::Circle];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -26,6 +23,7 @@ impl Style {
             Self::Cross => "Cross",
             Self::Dot => "Dot",
             Self::X => "X",
+            Self::Circle => "Circle",
         }
     }
 }
@@ -35,114 +33,45 @@ pub struct Cursor {
     pub style: Style,
     pub color: i32,
     pub size: u8,
+    pub shadow: bool,
 }
 
-const DEFAULT: Cursor = Cursor {
-    style: Style::Cross,
-    color: 0xff_0000,
-    size: 20,
-};
+pub static CURSOR: Saved<Cursor> = Saved::new();
 
-impl Cursor {
+impl Stored for Cursor {
+    const FILE: &'static str = "cursor.txt";
+    const DEFAULT: Self = Self {
+        style: Style::Cross,
+        color: 0x00_92ff,
+        size: 24,
+        shadow: true,
+    };
+
     fn to_text(self) -> String {
-        format!("{} {:06X} {}\n", self.style.name(), self.color, self.size)
+        let shadow = if self.shadow { SHADOW } else { "" };
+        let line = format!(
+            "{} {:06X} {} {shadow}",
+            self.style.name(),
+            self.color,
+            self.size
+        );
+        format!("{}\n", line.trim_end())
     }
 
     fn from_text(text: &str) -> Option<Self> {
         let mut words = text.split_whitespace();
         let (style, color, size) = (words.next()?, words.next()?, words.next()?);
-        if words.next().is_some() || color.len() != 6 {
+        let shadow = words.next();
+        if shadow.is_some_and(|word| word != SHADOW) || words.next().is_some() || color.len() != 6 {
             return None;
         }
         Some(Self {
             style: Style::ALL.into_iter().find(|s| s.name() == style)?,
             color: u32::from_str_radix(color, 16).ok()? as i32,
             size: size.parse().ok().filter(|size| SIZES.contains(size))?,
+            shadow: shadow.is_some(),
         })
     }
-}
-
-struct Current {
-    cursor: Cursor,
-    changed: Option<Instant>,
-}
-
-static CURRENT: Mutex<Current> = Mutex::new(Current {
-    cursor: DEFAULT,
-    changed: None,
-});
-
-fn current() -> MutexGuard<'static, Current> {
-    CURRENT.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-pub fn get() -> Cursor {
-    current().cursor
-}
-
-pub fn change(change: impl FnOnce(&mut Cursor)) {
-    let mut current = current();
-    let before = current.cursor;
-    change(&mut current.cursor);
-    if current.cursor != before {
-        current.changed = Some(Instant::now());
-    }
-}
-
-fn path() -> io::Result<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|dir| Path::new(&dir).join("agent").join("cursor.txt"))
-        .ok_or_else(|| io::Error::other("LOCALAPPDATA isn't set"))
-}
-
-fn write(path: &Path, cursor: Cursor) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let partial = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&partial, cursor.to_text())?;
-    std::fs::rename(&partial, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&partial);
-    })
-}
-
-fn read(path: &Path) -> io::Result<Option<Cursor>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Cursor::from_text(&text)
-            .map(Some)
-            .ok_or_else(|| io::Error::other("the file isn't a saved cursor")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-pub fn load() {
-    match path().and_then(|path| read(&path)) {
-        Ok(saved) => current().cursor = saved.unwrap_or(DEFAULT),
-        Err(error) => agent_log!("Cannot load the saved cursor: {error}."),
-    }
-}
-
-fn save_after(quiet: Duration) {
-    let cursor = {
-        let mut current = current();
-        if current.changed.is_none_or(|at| at.elapsed() < quiet) {
-            return;
-        }
-        current.changed = None;
-        current.cursor
-    };
-    if let Err(error) = path().and_then(|path| write(&path, cursor)) {
-        agent_log!("Cannot save the cursor: {error}.");
-    }
-}
-
-pub fn save_when_settled() {
-    save_after(SETTLED);
-}
-
-pub fn save() {
-    save_after(Duration::ZERO);
 }
 
 #[cfg(test)]
@@ -151,25 +80,17 @@ mod tests {
 
     #[test]
     fn every_style_survives_a_save() {
-        let dir = std::env::temp_dir().join(format!("cursor-test-{}", std::process::id()));
-        let path = dir.join("new").join("cursor.txt");
-        assert_eq!(read(&path).unwrap(), None);
         for style in Style::ALL {
-            let cursor = Cursor {
-                style,
-                color: 0x00_12ef,
-                size: 64,
-            };
-            write(&path, cursor).unwrap();
-            assert_eq!(read(&path).unwrap(), Some(cursor));
+            for shadow in [false, true] {
+                let cursor = Cursor {
+                    style,
+                    color: 0x00_12ef,
+                    size: 64,
+                    shadow,
+                };
+                assert_eq!(Cursor::from_text(&cursor.to_text()), Some(cursor));
+            }
         }
-        assert_eq!(
-            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
-            1
-        );
-        std::fs::write(&path, "broken").unwrap();
-        assert!(read(&path).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -184,6 +105,7 @@ mod tests {
             "Cross FF0000 3",
             "Cross FF0000 65",
             "Cross FF0000 20 1",
+            "Cross FF0000 20 shadow 1",
         ] {
             assert_eq!(Cursor::from_text(text), None, "{text}");
         }

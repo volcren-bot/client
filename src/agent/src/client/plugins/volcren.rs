@@ -38,6 +38,10 @@ impl Plugin for Volcren {
         include_bytes!("../../../assets/volcren.bin")
     }
 
+    fn title(&self, panel: &mut Panel) {
+        panel.logo();
+    }
+
     fn draw(&self, panel: &mut Panel) {
         let tabs = PAGES.map(|(name, icon, _)| {
             (

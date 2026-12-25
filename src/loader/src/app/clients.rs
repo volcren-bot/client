@@ -1,61 +1,9 @@
-use gpui_kit::component::Sizable;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::{Entity, Focusable, Subscription};
 
 use super::*;
 use crate::ui::{theme, widgets};
 
 const COLUMN_GAP: Pixels = px(16.0);
-const DISPLAY_NAME_WIDTH: Pixels = px(140.0);
-const DISPLAY_NAME_HINT: &str = "Shown instead of your display name, in this client only, and kept across logins until reset. Empty puts the real name back.";
-
-pub(super) struct Ui {
-    pid: u32,
-    display_name: Entity<InputState>,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl Ui {
-    fn new(pid: u32, app: &LoaderApp, window: &mut Window, cx: &mut Context<LoaderApp>) -> Self {
-        let display_name = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Real name")
-                .default_value(app.display_name.clone())
-                .validate(|text, _| text.chars().count() <= injector::state::MAX_NAME_BYTES)
-        });
-        let subscriptions = vec![cx.subscribe_in(
-            &display_name,
-            window,
-            move |app, input, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    app.display_name = input.read(cx).value().to_string();
-                }
-                InputEvent::PressEnter { .. } => {
-                    window.focus(&app.chrome.focus, cx);
-                    app.submit_display_name(pid);
-                    cx.notify();
-                }
-                _ => {}
-            },
-        )];
-        Self {
-            pid,
-            display_name,
-            _subscriptions: subscriptions,
-        }
-    }
-
-    fn sync(&self, app: &LoaderApp, window: &mut Window, cx: &mut App) {
-        if !self.display_name.focus_handle(cx).is_focused(window)
-            && self.display_name.read(cx).value().as_ref() != app.display_name
-        {
-            let text = app.display_name.clone();
-            self.display_name
-                .update(cx, |input, cx| input.set_value(text, window, cx));
-        }
-    }
-}
 
 fn status_of(client: &injector::Client, agent_version: Option<&str>) -> (String, Rgba, String) {
     if client.foreign_bot.is_some() {
@@ -84,22 +32,6 @@ fn status_of(client: &injector::Client, agent_version: Option<&str>) -> (String,
 }
 
 impl LoaderApp {
-    fn can_set_display_name(&self, pid: u32) -> bool {
-        !self.busy
-            && self
-                .target_of(pid)
-                .is_some_and(|t| t.client.loaded.is_some())
-    }
-
-    fn submit_display_name(&mut self, pid: u32) {
-        if !self.can_set_display_name(pid) {
-            return;
-        }
-        if let Some(target) = self.target_of(pid).cloned() {
-            self.set_display_name(target);
-        }
-    }
-
     fn client_action(&mut self, pid: u32, action: ClientAction) {
         let Some(target) = self.target_of(pid).cloned() else {
             return;
@@ -173,55 +105,6 @@ impl LoaderApp {
                 ClientAction::Unload,
                 cx,
             ))
-    }
-
-    fn render_client_options(&self, ui: &Ui, window: &Window, cx: &mut Context<Self>) -> Div {
-        let pid = ui.pid;
-        let labels = ["Display name", "Proxy"];
-        let label_width = widgets::widest(window, &labels, theme::body()).ceil();
-        let option = |label: &'static str, control: Div| {
-            div()
-                .flex()
-                .items_center()
-                .gap(COLUMN_GAP)
-                .child(div().flex_none().w(label_width).child(label))
-                .child(control)
-        };
-        let can_set = self.can_set_display_name(pid);
-        let label = if self.display_name.trim().is_empty() {
-            "Reset"
-        } else {
-            "Set"
-        };
-        let name = div()
-            .flex()
-            .items_center()
-            .gap(theme::ITEM_GAP)
-            .child(
-                div()
-                    .id("display-name")
-                    .w(DISPLAY_NAME_WIDTH)
-                    .child(Input::new(&ui.display_name).small().disabled(!can_set))
-                    .tooltip(widgets::tooltip(DISPLAY_NAME_HINT)),
-            )
-            .child(
-                widgets::button(
-                    "set-display-name",
-                    label,
-                    can_set,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.submit_display_name(pid);
-                        cx.notify();
-                    }),
-                )
-                .tooltip(widgets::tooltip(DISPLAY_NAME_HINT)),
-            );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(option(labels[0], name))
-            .child(option(labels[1], self.render_client_proxy(pid, cx)))
     }
 
     fn render_client_proxy(&self, pid: u32, cx: &mut Context<Self>) -> Div {
@@ -367,11 +250,6 @@ impl LoaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ui = match self.clients_ui.take().filter(|ui| ui.pid == pid) {
-            Some(ui) => ui,
-            None => Ui::new(pid, self, window, cx),
-        };
-        ui.sync(self, window, cx);
         let usable = self.target_of(pid).is_some_and(|t| t.client.is_64bit);
         let page = div()
             .flex()
@@ -390,14 +268,17 @@ impl LoaderApp {
             .child(
                 div()
                     .mt(px(6.0))
-                    .child(self.render_client_options(&ui, window, cx)),
+                    .flex()
+                    .items_center()
+                    .gap(COLUMN_GAP)
+                    .child("Proxy")
+                    .child(self.render_client_proxy(pid, cx)),
             )
             .child(self.render_plugins(pid, window, cx))
         } else {
             page
         };
         let page = page.children(self.render_client_run(pid, cx));
-        self.clients_ui = Some(ui);
         div()
             .flex_1()
             .min_h_0()
@@ -477,7 +358,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("client-loaded", |app| {
             populated(app);
             app.page = Page::Client(4120);
-            app.display_name = "Alt name".into();
             app.plugins = Some(super::plugins::populated(4120));
         }),
         ("client-proxy", |app| {

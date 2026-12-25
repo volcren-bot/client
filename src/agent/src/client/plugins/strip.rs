@@ -15,16 +15,14 @@ use decode::{
     widgets::{find_children, find_widget, sub_interfaces, Widget},
 };
 use ipc::{
-    input::SYNTHETIC,
+    input::SWITCH_CLICK,
     plugins::MAX_PLUGINS,
     state::{part, Layout},
 };
 use retour::GenericDetour;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{
-        PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    },
+    UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE},
 };
 
 use crate::shared::memory::memory_manager;
@@ -33,15 +31,21 @@ use super::{
     super::{
         detour,
         hooks::hooked_window,
+        name,
         own::{OwnMemory, LAYOUT},
+        total_xp,
         unload::HookCall,
     },
     built_in,
-    controls::{Control, Drag},
+    controls::{Click, Control, Drag},
     external,
-    panel::{close_list, scroll_by, scroll_to_top, scrolled, Drawing, Panel},
+    hand::{self, inside, is_press, packed, Hand, SCRIPT, USER},
+    panel::{
+        box_children, close_list, scroll_box, scroll_by, scroll_to_top, scrolled, Drawing, Panel,
+    },
+    raised::Sign,
     script::{op, Built, Code, Script, Shared},
-    Icon, Plugin,
+    typing, Icon, Plugin,
 };
 
 const POPOUT: i32 = 728;
@@ -70,16 +74,19 @@ const LAST_CONTROL_CLICK: i32 = FIRST_CONTROL_CLICK + u16::MAX as i32;
 
 const NONE: i32 = -1;
 const SWITCH_TIMEOUT_MS: u64 = 3000;
-const CLICK_STEPS: [(u64, u32, usize); 3] = [
+const CLICK_STEPS: [(u64, u32, usize); 4] = [
     (260, WM_MOUSEMOVE, 0),
     (90, WM_LBUTTONDOWN, 1),
     (70, WM_LBUTTONUP, 0),
+    (30, WM_MOUSEMOVE, 0),
 ];
+const CLICK_LIMIT_MS: u64 = 500;
 const PREPARE_INTERVAL_MS: u64 = 250;
 const REFRESH_INTERVAL_MS: u64 = 100;
 const DRAG_REFRESH_MS: u64 = 30;
-const LEFT_BUTTON: usize = 1;
-const WHEEL_NOTCH: i32 = 120;
+const CLICK_SETTLE_MS: u64 = 80;
+const HOLD_DELAY_MS: u64 = 400;
+const HOLD_REPEAT_MS: u64 = 60;
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(1);
 
 mod work {
@@ -99,29 +106,40 @@ static WORK: AtomicU32 = AtomicU32::new(work::NONE);
 static REMOVING: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicI32 = AtomicI32::new(NONE);
 static PANEL_OF: AtomicI32 = AtomicI32::new(NONE);
-static WHEEL: AtomicI32 = AtomicI32::new(0);
 static OPENING: AtomicI32 = AtomicI32::new(NONE);
 static OPENING_UNTIL: AtomicU64 = AtomicU64::new(0);
 static CLICK_AT: AtomicU32 = AtomicU32::new(0);
 static CLICK_NEXT: AtomicU64 = AtomicU64::new(0);
 static CLICK_STEP: AtomicUsize = AtomicUsize::new(0);
+static SWITCHING_UNTIL: AtomicU64 = AtomicU64::new(0);
 static NEXT_PREPARE: AtomicU64 = AtomicU64::new(0);
 static NEXT_REFRESH: AtomicU64 = AtomicU64::new(0);
 static OWN_SPRITES: Mutex<Vec<OwnSprite>> = Mutex::new(Vec::new());
-static BUTTON_HELD: AtomicBool = AtomicBool::new(false);
+static PRESSED_AT: AtomicU64 = AtomicU64::new(0);
 static DRAG: Mutex<Option<Dragging>> = Mutex::new(None);
+static HOLD: Mutex<Option<Holding>> = Mutex::new(None);
+
+struct Holding {
+    press: Click,
+    next: u64,
+    hand: &'static Hand,
+}
 
 struct Dragging {
     drag: Drag,
+    hand: &'static Hand,
     at: [i32; 2],
     size: [i32; 2],
-    mouse: Option<[i32; 2]>,
+    seen: Option<[i32; 2]>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SpriteKey {
     Icon(u64),
     Shades(i32),
+    Raised([i32; 2], Option<Sign>),
+    Flame,
+    Wordmark,
     Hues,
 }
 
@@ -296,6 +314,17 @@ fn content() -> Option<Widget> {
     find_widget(&OwnMemory, &layout.interfaces, root, POPOUT as u16, CONTENT)
 }
 
+fn scaled_content() -> Option<Widget> {
+    Some(content()?.scaled(ui_scale(&OwnMemory, layout()?)?))
+}
+
+fn in_content(at: [i32; 2]) -> Option<[i32; 2]> {
+    let content = content().filter(|content| !content.hidden)?;
+    let scale = ui_scale(&OwnMemory, layout()?)?;
+    let place = |at: i32, start: i32| ((at as f32 + 0.5) / scale).floor() as i32 - start;
+    Some([place(at[0], content.x), place(at[1], content.y)])
+}
+
 fn panel() -> Drawing {
     let size = content()
         .filter(|content| content.width >= CONTENT_SIZE[0] / 2)
@@ -303,12 +332,15 @@ fn panel() -> Drawing {
     let open = OPEN.load(Ordering::Relaxed);
     if PANEL_OF.swap(open, Ordering::Relaxed) != open {
         scroll_to_top();
+        typing::stop();
     }
     let plugin = open_plugin().filter(|_| !REMOVING.load(Ordering::Relaxed));
+    let mouse = in_content(USER.at());
     scrolled(size[1], |scroll| {
         let mut panel = Panel::new(CONTENT_ID, FIRST_CONTROL_CLICK, size, scroll);
+        panel.point(mouse, hand::apart());
         if let Some(plugin) = &plugin {
-            panel.title(plugin.name());
+            plugin.title(&mut panel);
             plugin.draw(&mut panel);
         }
         panel.finish()
@@ -457,34 +489,54 @@ unsafe extern "system" fn sprite_lookup(
     detour.call(cache, id, border, flip_x, flip_y, shadow, loaded)
 }
 
-fn open_game_entry() -> Option<Widget> {
+fn popout_children(parent: u16) -> Option<Vec<Widget>> {
     let layout = layout()?;
     let root = root_interface(&OwnMemory, layout)?;
     let scale = ui_scale(&OwnMemory, layout)?;
-    find_children(&OwnMemory, &layout.interfaces, root, POPOUT as u16, ENTRIES)?
-        .into_iter()
-        .find(|entry| {
-            entry.index < FIRST_SLOT && !entry.hidden && entry.action.as_deref() == Some("Close")
-        })
-        .map(|entry| entry.scaled(scale))
+    let children = find_children(&OwnMemory, &layout.interfaces, root, POPOUT as u16, parent)?;
+    Some(
+        children
+            .into_iter()
+            .map(|widget| widget.scaled(scale))
+            .collect(),
+    )
+}
+
+fn open_game_entry() -> Option<Widget> {
+    popout_children(ENTRIES)?.into_iter().find(|entry| {
+        entry.index < FIRST_SLOT && !entry.hidden && entry.action.as_deref() == Some("Close")
+    })
+}
+
+pub fn switching() -> bool {
+    CLICK_STEP.load(Ordering::Acquire) > 1 && now_ms() < SWITCHING_UNTIL.load(Ordering::Relaxed)
 }
 
 fn start_click(widget: &Widget) {
-    let (x, y) = (widget.x + widget.width / 2, widget.y + widget.height / 2);
-    CLICK_AT.store((y as u16 as u32) << 16 | x as u16 as u32, Ordering::Relaxed);
+    let middle = [widget.x + widget.width / 2, widget.y + widget.height / 2];
+    CLICK_AT.store(packed(middle), Ordering::Relaxed);
     CLICK_NEXT.store(now_ms() + CLICK_STEPS[0].0, Ordering::Relaxed);
     CLICK_STEP.store(1, Ordering::Release);
 }
 
 fn continue_click() {
     let step = CLICK_STEP.load(Ordering::Acquire);
-    if step == 0 || now_ms() < CLICK_NEXT.load(Ordering::Relaxed) {
+    let released = step == 1 && !hand::client_presser().holds();
+    if step == 0 || !released && now_ms() < CLICK_NEXT.load(Ordering::Relaxed) {
         return;
+    }
+    if step == 1 {
+        SWITCHING_UNTIL.store(now_ms() + CLICK_LIMIT_MS, Ordering::Relaxed);
     }
     let (_, message, held) = CLICK_STEPS[step - 1];
     let window = HWND(hooked_window() as *mut c_void);
-    let at = LPARAM(CLICK_AT.load(Ordering::Relaxed) as isize);
-    let _ = unsafe { PostMessageW(Some(window), message, WPARAM(held | SYNTHETIC as usize), at) };
+    let at = if step == CLICK_STEPS.len() {
+        packed(memory_manager().get_mouse_position().into())
+    } else {
+        CLICK_AT.load(Ordering::Relaxed)
+    };
+    let wparam = WPARAM(held | SWITCH_CLICK as usize);
+    let _ = unsafe { PostMessageW(Some(window), message, wparam, LPARAM(at as isize)) };
     match CLICK_STEPS.get(step) {
         Some(&(wait, ..)) => {
             CLICK_NEXT.store(now_ms() + wait, Ordering::Relaxed);
@@ -495,17 +547,14 @@ fn continue_click() {
 }
 
 fn panel_child(child: i32) -> Option<Widget> {
-    let layout = layout()?;
-    let root = root_interface(&OwnMemory, layout)?;
-    let scale = ui_scale(&OwnMemory, layout)?;
-    find_children(&OwnMemory, &layout.interfaces, root, POPOUT as u16, CONTENT)?
+    popout_children(CONTENT)?
         .into_iter()
         .find(|widget| widget.index == child)
-        .map(|widget| widget.scaled(scale))
 }
 
-fn control_clicked(index: usize) {
+fn control_clicked(index: usize, hand: &'static Hand) {
     close_list();
+    continue_typing();
     let control = STRIP.get().and_then(|strip| {
         strip
             .drawn
@@ -519,13 +568,25 @@ fn control_clicked(index: usize) {
     });
     match control {
         Some(Control::Click(press)) => press(),
+        Some(Control::Hold(press)) => {
+            press();
+            if let Ok(mut hold) = HOLD.lock() {
+                *hold = Some(Holding {
+                    press,
+                    next: now_ms() + HOLD_DELAY_MS,
+                    hand,
+                });
+            }
+        }
+        Some(Control::Edit(edit)) => typing::start(&edit),
         Some(Control::Drag(drag)) => {
             if let (Some(area), Ok(mut dragging)) = (panel_child(drag.child), DRAG.lock()) {
                 *dragging = Some(Dragging {
                     drag,
+                    hand,
                     at: [area.x, area.y],
                     size: [area.width, area.height],
-                    mouse: None,
+                    seen: None,
                 });
             }
         }
@@ -541,11 +602,11 @@ fn continue_drag() {
     let Some(drag) = dragging.as_mut() else {
         return;
     };
-    let mouse = <[i32; 2]>::from(memory_manager().get_mouse_position());
-    let changed = drag.mouse.replace(mouse) != Some(mouse);
+    let mouse = drag.hand.at();
+    let changed = drag.seen.replace(mouse) != Some(mouse);
     let shares = drag.drag.shares(mouse, drag.at, drag.size);
     let moved = Arc::clone(&drag.drag.moved);
-    if !BUTTON_HELD.load(Ordering::Relaxed) {
+    if !drag.hand.holds() {
         *dragging = None;
     }
     drop(dragging);
@@ -555,39 +616,103 @@ fn continue_drag() {
     }
 }
 
-fn continue_wheel() {
-    let turned = WHEEL.load(Ordering::Relaxed);
-    let notches = turned / WHEEL_NOTCH;
-    if notches == 0 {
+fn continue_hold() {
+    let Ok(mut hold) = HOLD.lock() else {
+        return;
+    };
+    if hold.as_ref().is_some_and(|holding| !holding.hand.holds()) {
+        *hold = None;
+    }
+    let now = now_ms();
+    let Some(holding) = hold.as_mut().filter(|holding| now >= holding.next) else {
+        return;
+    };
+    holding.next = now + HOLD_REPEAT_MS;
+    let press = Arc::clone(&holding.press);
+    drop(hold);
+    press();
+    NEXT_REFRESH.store(0, Ordering::Relaxed);
+}
+
+fn continue_typing() {
+    if !typing::active() {
         return;
     }
-    WHEEL.fetch_sub(notches * WHEEL_NOTCH, Ordering::Relaxed);
-    let over = layout()
-        .and_then(|layout| ui_scale(&OwnMemory, layout))
-        .zip(content())
-        .is_some_and(|(scale, content)| {
-            let area = content.scaled(scale);
-            let (x, y) = memory_manager().get_mouse_position();
-            (area.x..area.x + area.width).contains(&x)
-                && (area.y..area.y + area.height).contains(&y)
-        });
-    if over && open_plugin().is_some() && scroll_by(notches) {
+    if open_plugin().is_none() || REMOVING.load(Ordering::Relaxed) || !shown() {
+        typing::stop();
+        return;
+    }
+    let on_edit = || {
+        typing::child()
+            .and_then(panel_child)
+            .is_some_and(|area| USER.over(&area))
+    };
+    if typing::run(on_edit) {
+        NEXT_REFRESH.store(0, Ordering::Relaxed);
+    }
+}
+
+fn continue_wheel(hand: &Hand) {
+    let notches = hand.take_notches();
+    if notches == 0 || open_plugin().is_none() {
+        return;
+    }
+    let boxed = box_children()
+        .into_iter()
+        .find(|&(_, child)| panel_child(child).is_some_and(|area| hand.over(&area)));
+    let moved = boxed.is_some_and(|(index, _)| scroll_box(index, notches))
+        || scaled_content().is_some_and(|content| hand.over(&content)) && scroll_by(notches);
+    if moved {
         close_list();
         NEXT_REFRESH.store(0, Ordering::Relaxed);
     }
 }
 
-pub fn on_mouse(message: u32, wparam: usize, synthetic: bool) {
-    match message {
-        WM_LBUTTONDOWN => BUTTON_HELD.store(true, Ordering::Relaxed),
-        WM_LBUTTONUP => BUTTON_HELD.store(false, Ordering::Relaxed),
-        WM_MOUSEMOVE if !synthetic && wparam & LEFT_BUTTON == 0 => {
-            BUTTON_HELD.store(false, Ordering::Relaxed)
+pub fn on_script_mouse(message: u32, wparam: usize, at: u32) {
+    if is_press(message) {
+        PRESSED_AT.store(now_ms(), Ordering::Relaxed);
+    }
+    hand::on_script(message, wparam, at);
+}
+
+pub fn on_user_mouse(message: u32, wparam: usize, at: u32, blocked: bool) {
+    if is_press(message) {
+        if !blocked {
+            PRESSED_AT.store(now_ms(), Ordering::Relaxed);
         }
-        WM_MOUSEWHEEL if OPEN.load(Ordering::Relaxed) != NONE => {
-            WHEEL.fetch_sub((wparam >> 16) as i16 as i32, Ordering::Relaxed);
+        typing::on_mouse_down();
+    }
+    hand::on_user(message, wparam, at, blocked, now_ms());
+}
+
+fn control_at(at: [i32; 2]) -> Option<usize> {
+    let at = in_content(at)?;
+    let drawn = STRIP.get()?.drawn.lock().ok()?;
+    let areas = &drawn.panel.as_ref()?.areas;
+    areas.iter().rposition(|area| area.contains(at))
+}
+
+fn continue_user_press(redraw: &impl Fn(i32)) {
+    let Some(at) = hand::take_press(now_ms()) else {
+        return;
+    };
+    if REMOVING.load(Ordering::Relaxed) || !shown() {
+        return;
+    }
+    let entry = popout_children(ENTRIES)
+        .into_iter()
+        .flatten()
+        .find(|entry| entry.index >= FIRST_SLOT && !entry.hidden && inside(entry, at));
+    if let Some(entry) = entry {
+        let index = entry.index - FIRST_SLOT;
+        if plugin(index).is_some() && game_entry_open() == Some(false) {
+            entry_clicked(index);
+            redraw(REDRAW_SCRIPT);
         }
-        _ => {}
+    } else if open_plugin().is_some() {
+        if let Some(index) = control_at(at) {
+            control_clicked(index, &USER);
+        }
     }
 }
 
@@ -625,7 +750,7 @@ pub fn on_script(id: i32) {
             }
         }
         FIRST_CONTROL_CLICK..=LAST_CONTROL_CLICK if open_plugin().is_some() => {
-            control_clicked((id - FIRST_CONTROL_CLICK) as usize);
+            control_clicked((id - FIRST_CONTROL_CLICK) as usize, hand::client_presser());
         }
         _ => {}
     }
@@ -633,7 +758,8 @@ pub fn on_script(id: i32) {
 
 fn panel_changed(strip: &Strip) -> bool {
     let now = now_ms();
-    if open_plugin().is_none() || now < NEXT_REFRESH.load(Ordering::Relaxed) {
+    let settled = PRESSED_AT.load(Ordering::Relaxed) + CLICK_SETTLE_MS;
+    if open_plugin().is_none() || now < NEXT_REFRESH.load(Ordering::Relaxed).max(settled) {
         return false;
     }
     NEXT_REFRESH.store(now + REFRESH_INTERVAL_MS, Ordering::Relaxed);
@@ -690,12 +816,18 @@ unsafe fn add(redraw: &impl Fn(i32)) {
 
 pub unsafe fn after_scripts(redraw: impl Fn(i32)) {
     continue_click();
+    continue_user_press(&redraw);
     continue_drag();
-    continue_wheel();
+    continue_hold();
+    continue_typing();
+    continue_wheel(&USER);
+    continue_wheel(&SCRIPT);
     match WORK.load(Ordering::Acquire) {
         work::ADD => add(&redraw),
         work::REMOVE => {
             REMOVING.store(true, Ordering::Relaxed);
+            name::reset();
+            total_xp::fake(false);
             if shown() {
                 redraw(REDRAW_SCRIPT);
             }

@@ -7,6 +7,7 @@
 ## Main
 
 - [Camera](camera.md)
+- [Canvas](canvas.md)
 - [Clickbox](clickbox.md)
 - [CombatAchievements](combat_achievements.md)
 - [CombatSafespot](combat_safespot.md)

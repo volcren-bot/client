@@ -67,7 +67,6 @@ use ipc::{
     packets::{self as packet_log, Log, direction, packets_memory_name},
     plugins::{self, Plugins},
     proxy::{self as proxy_memory, Request as ProxyRequest},
-    read::short_string_text,
     request_mutex_name,
     script_runs::{
         self as script_log, arg_kind, phase as script_runs_phase, script_runs_memory_name,
@@ -77,9 +76,8 @@ use ipc::{
     state::{
         ActRequest, ActState, CACHE_BATCH, CACHE_FILE_MISSING, CACHE_FILE_NO_ROOM, CacheReply,
         CacheRequest, ITEM_ICON_HEIGHT, ITEM_ICON_SHOW_COUNT, ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout,
-        ModelRequest, ReadError, Shared, TotalXpRequest, WorkerRequest, WorldLayout, cache_status,
-        game_state::LOGGED_IN, model_target, name_status, part, state_memory_name, total_xp_status,
-        worker_kind, worker_status,
+        ModelRequest, ReadError, Shared, WorkerRequest, WorldLayout, cache_status,
+        game_state::LOGGED_IN, model_target, part, state_memory_name, worker_kind, worker_status,
     },
     unload_event_name,
     varc_log::{self, varc_log_memory_name},
@@ -87,8 +85,8 @@ use ipc::{
 };
 
 use crate::{
-    Client, Connection, DisplayName, GameState, Image, ItemIconRequest, Layer, LoadReport,
-    NamedItem, Overlay, Position, Proxy, ProxyStatus, Rgba, TotalXp, Widget, dll_version,
+    Client, Connection, GameState, Image, ItemIconRequest, Layer, LoadReport, NamedItem, Overlay,
+    Position, Proxy, ProxyStatus, Rgba, Widget, dll_version,
     memory::Memory,
     projection::{self, Terrain},
     state,
@@ -144,6 +142,24 @@ fn new_event(name: String) -> Option<Handle> {
 fn create_mutex(name: String) -> Option<Handle> {
     let name = wide(name);
     Handle::new(unsafe { CreateMutexW(null(), 0, name.as_ptr()) })
+}
+
+pub struct RunGuard {
+    _held: Handle,
+}
+
+fn run_mutex(pid: u32) -> (Option<Handle>, bool) {
+    let handle = create_mutex(format!("AGENT_SCRIPT_RUN_{pid}"));
+    let held = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    (handle, held)
+}
+
+pub fn hold_run(pid: u32) -> Option<RunGuard> {
+    run_mutex(pid).0.map(|held| RunGuard { _held: held })
+}
+
+pub(crate) fn run_active(pid: u32) -> bool {
+    run_mutex(pid).1
 }
 
 struct SlotGuard<'a>(&'a Handle);
@@ -813,69 +829,6 @@ const OTHER_THREAD: &str = "the client runs its game on another thread than its 
 
 fn game_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace('\u{a0}', " ")
-}
-
-pub fn set_display_name(pid: u32, name: &str) -> Result<DisplayName, String> {
-    let (layout, memory) = reader(pid, 0, "")?;
-    let request = state::name_request(&memory, &layout, name)?;
-    let status = ask(
-        pid,
-        ipc::input::NAME_MESSAGE,
-        |shared| shared.write_name_request(&request),
-        |shared| shared.read_name_status(100).map(|s| (s.sequence, s)),
-    )?;
-    let real = short_string_text(&status.real)
-        .filter(|real| !real.is_empty())
-        .map(game_text);
-    match status.status {
-        name_status::KEPT => Ok(DisplayName::Kept { real }),
-        name_status::WAITING => Ok(DisplayName::Waiting),
-        name_status::OFF => Ok(DisplayName::Off),
-        name_status::LONG_NAME => Err(
-            "the client keeps this player's name as a long string, which can't be replaced safely"
-                .into(),
-        ),
-        name_status::OTHER_THREAD => Err(format!("{OTHER_THREAD}, so the name isn't replaced")),
-        name_status::NOT_FOUND => Err(
-            "agent didn't find the client's appearance decoder, so it can't keep the name".into(),
-        ),
-        other => Err(format!("unknown display name status {other}")),
-    }
-}
-
-pub fn set_total_xp(pid: u32, offset: Option<i64>) -> Result<TotalXp, String> {
-    let (layout, memory) = reader(pid, part::SKILLS, "the skills")?;
-    let real = state::total_xp(&memory, &layout);
-    let request = TotalXpRequest {
-        enabled: offset.is_some_and(|o| o != 0) as u32,
-        offset: offset.unwrap_or(0),
-        ..Default::default()
-    };
-    let status = ask(
-        pid,
-        ipc::input::TOTAL_XP_MESSAGE,
-        |shared| shared.write_total_xp_request(&request),
-        |shared| {
-            shared
-                .read_total_xp_status(100)
-                .map(|s| (s.sequence, s.status))
-        },
-    )?;
-    match status {
-        total_xp_status::ON => Ok(TotalXp::Fake {
-            offset: request.offset,
-            real,
-        }),
-        total_xp_status::OFF => Ok(TotalXp::Off),
-        total_xp_status::NOT_FOUND => Err(
-            "agent didn't find the client's component invalidation, so it can't fake the total XP"
-                .into(),
-        ),
-        total_xp_status::OTHER_THREAD => {
-            Err(format!("{OTHER_THREAD}, so the total XP isn't faked"))
-        }
-        other => Err(format!("unknown total XP status {other}")),
-    }
 }
 
 static PROXIES: Mutex<Vec<(u32, View)>> = Mutex::new(Vec::new());

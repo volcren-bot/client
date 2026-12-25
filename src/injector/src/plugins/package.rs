@@ -10,7 +10,7 @@ use ipc::plugins::MAX_PLUGINS;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::icon;
+use super::{consent::Consent, icon};
 use crate::form;
 
 pub const MANIFEST: &str = "manifest.json";
@@ -20,6 +20,7 @@ const MAX_FILE: u64 = 2 << 20;
 const MAX_FILES: usize = 200;
 const MAX_DEPTH: usize = 4;
 const MAX_NAME: usize = 24;
+const MAX_CONSENT: usize = 400;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,19 +28,25 @@ pub struct Manifest {
     pub name: String,
     pub version: String,
     #[serde(default)]
+    order: Option<u32>,
+    #[serde(default)]
     settings: Option<Value>,
+    #[serde(default)]
+    consent: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Package {
     pub id: String,
     pub name: String,
+    pub order: Option<u32>,
     pub icon: Vec<u8>,
     pub dir: PathBuf,
     pub main: String,
     pub modules: HashMap<String, String>,
     pub settings: Vec<Value>,
     pub data: PathBuf,
+    pub consent: Option<Consent>,
 }
 
 fn whole(field: &Value, key: &str) -> bool {
@@ -143,6 +150,15 @@ fn load(dir: &Path, id: &str, data: &Path) -> Result<Package, String> {
     }
     let settings =
         settings(manifest.settings).map_err(|error| format!("{MANIFEST}: settings: {error}"))?;
+    let consent = manifest.consent.map(|text| text.trim().to_owned());
+    if consent
+        .as_ref()
+        .is_some_and(|text| text.is_empty() || text.chars().count() > MAX_CONSENT)
+    {
+        return Err(format!(
+            "{MANIFEST}: consent must have 1 to {MAX_CONSENT} characters"
+        ));
+    }
     let icon = read(&dir.join(ICON)).map_err(problem(ICON))?;
     let icon = icon::from_png(&icon).map_err(|error| format!("{ICON}: {error}"))?;
     let mut modules = HashMap::new();
@@ -154,12 +170,14 @@ fn load(dir: &Path, id: &str, data: &Path) -> Result<Package, String> {
     Ok(Package {
         id: id.to_owned(),
         name: clean(name),
+        order: manifest.order,
         icon,
         dir: dir.to_path_buf(),
         main,
         modules,
         settings,
         data: data.join(id),
+        consent: consent.map(|text| Consent::new(text, data, id)),
     })
 }
 
@@ -184,14 +202,14 @@ pub fn scan(folder: &Path, data: &Path) -> (Vec<Package>, Vec<String>) {
     dirs.sort();
     let (mut packages, mut problems) = (Vec::new(), Vec::new());
     for (id, dir) in dirs {
-        if packages.len() == MAX_PLUGINS {
-            problems.push(format!("{id}: only {MAX_PLUGINS} plugins fit"));
-            continue;
-        }
         match load(&dir, &id, data) {
             Ok(package) => packages.push(package),
             Err(error) => problems.push(format!("{id}: {error}")),
         }
+    }
+    packages.sort_by_key(|package| package.order.unwrap_or(u32::MAX));
+    for package in packages.drain(packages.len().min(MAX_PLUGINS)..) {
+        problems.push(format!("{}: only {MAX_PLUGINS} plugins fit", package.id));
     }
     (packages, problems)
 }
@@ -282,5 +300,8 @@ mod tests {
         }
         let (packages, problems) = scan(&folder.0, Path::new("data"));
         assert_eq!((packages.len(), problems.len()), (MAX_PLUGINS, 1));
+        folder.plugin("z", r#"{ "name": "Z", "version": "1", "order": 1 }"#);
+        let (packages, _) = scan(&folder.0, Path::new("data"));
+        assert_eq!([&*packages[0].id, &*packages[1].id], ["z", "p0"]);
     }
 }

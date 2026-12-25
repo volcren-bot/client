@@ -118,7 +118,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 ## HTTP whitelist
 
 - At most `MAX_HTTP_IN_FLIGHT` requests across all scripts; beyond that the answer is an error.
-- Built-in hosts: those of `api_url`, `supabase_url`, `site_url`, `prices_url`. User entries live in `app.ron`, out of scripts' reach. `*.example.com` matches subdomains only.
+- Built-in hosts: those of `api_url`, `supabase_url`, `site_url`, `prices_url`, and `PLUGIN_HOSTS` for our side-loaded plugins, whose requests go through the same list ([plugins.md](plugins.md)). User entries live in `app.ron`, out of scripts' reach. `*.example.com` matches subdomains only.
 - Redirects are followed by hand (max 5), each host checked; `Authorization`/`Cookie`/`Proxy-Authorization` are dropped on a host change or https-to-http.
 
 ## Feedback

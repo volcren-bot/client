@@ -29,6 +29,12 @@ fn run_args(
     }
 }
 
+fn plugin_args<'a>(verb: &'a str, ids: &'a [String]) -> Vec<&'a str> {
+    std::iter::once(verb)
+        .chain(ids.iter().map(String::as_str))
+        .collect()
+}
+
 const AGENT_READY_TIMEOUT: Duration = Duration::from_secs(60);
 const AGENT_READY_POLL: Duration = Duration::from_millis(500);
 

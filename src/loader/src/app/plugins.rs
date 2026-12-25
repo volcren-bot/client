@@ -10,8 +10,8 @@ const FOLDER_HINT: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Action {
     Read,
-    Install(String),
-    Uninstall(String),
+    Install(Vec<String>),
+    Uninstall(Vec<String>),
 }
 
 pub(super) struct Plugins {
@@ -52,8 +52,8 @@ impl LoaderApp {
         self.background(move |settings| {
             let result = match &action {
                 Action::Read => backend::plugins(&target, &settings),
-                Action::Install(id) => backend::install_plugin(&target, &settings, id),
-                Action::Uninstall(id) => backend::uninstall_plugin(&target, &settings, id),
+                Action::Install(ids) => backend::install_plugins(&target, &settings, ids),
+                Action::Uninstall(ids) => backend::uninstall_plugins(&target, &settings, ids),
             };
             Event::Plugins {
                 pid,
@@ -70,8 +70,12 @@ impl LoaderApp {
         result: Result<Vec<Plugin>, String>,
     ) {
         match (&action, &result) {
-            (Action::Install(id), Ok(_)) => self.info(format!("Installed the plugin {id}.")),
-            (Action::Uninstall(id), Ok(_)) => self.info(format!("Uninstalled the plugin {id}.")),
+            (Action::Install(ids), Ok(_)) => {
+                self.info(format!("Installed plugins: {}.", ids.join(", ")))
+            }
+            (Action::Uninstall(ids), Ok(_)) => {
+                self.info(format!("Uninstalled plugins: {}.", ids.join(", ")))
+            }
             (Action::Install(_) | Action::Uninstall(_), Err(error)) => self.error(error.clone()),
             (Action::Read, _) => {}
         }
@@ -81,6 +85,8 @@ impl LoaderApp {
         plugins.waiting = false;
         if action == Action::Read || result.is_ok() {
             plugins.list = result;
+        } else {
+            self.change_plugins(pid, Action::Read);
         }
     }
 
@@ -138,7 +144,7 @@ impl LoaderApp {
                     ICON_UPDATE
                 },
                 label,
-                Action::Install(plugin.id.clone()),
+                Action::Install(vec![plugin.id.clone()]),
             )
         };
         let uninstall = || {
@@ -146,7 +152,7 @@ impl LoaderApp {
                 "uninstall-plugin",
                 ICON_CLEAR,
                 "Uninstall",
-                Action::Uninstall(plugin.id.clone()),
+                Action::Uninstall(vec![plugin.id.clone()]),
             )
             .tooltip(widgets::tooltip("Its settings and saved data are kept."))
         };
@@ -163,6 +169,67 @@ impl LoaderApp {
             .child(div().flex_none().w(name_width).child(plugin.name.clone()))
             .child(widgets::weak(plugin.version.clone()))
             .child(buttons)
+    }
+
+    fn render_all_plugins(
+        &self,
+        pid: u32,
+        list: &[Plugin],
+        window: &Window,
+        idle: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ids = |wanted: fn(State) -> bool| -> Vec<String> {
+            list.iter()
+                .filter(|plugin| wanted(plugin.state))
+                .map(|plugin| plugin.id.clone())
+                .collect()
+        };
+        let install = (ICON_LOAD, "Install plugins");
+        let uninstall = (ICON_CLEAR, "Uninstall plugins");
+        let width = widgets::icon_button_width(window, &[install, uninstall]);
+        let button = |key: &'static str,
+                      (icon, label): (&'static str, &'static str),
+                      ids: Vec<String>,
+                      action: fn(Vec<String>) -> Action| {
+            let enabled = idle && !ids.is_empty();
+            widgets::icon_button(
+                key,
+                icon,
+                label,
+                width,
+                enabled,
+                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    app.change_plugins(pid, action(ids.clone()));
+                    cx.notify();
+                }),
+            )
+        };
+        div().flex().child(
+            widgets::button_group(false)
+                .child(
+                    button(
+                        "install-plugins",
+                        install,
+                        ids(|state| state != State::Current),
+                        Action::Install,
+                    )
+                    .tooltip(widgets::tooltip(
+                        "Installs every plugin below and updates the outdated ones.",
+                    )),
+                )
+                .child(
+                    button(
+                        "uninstall-plugins",
+                        uninstall,
+                        ids(|state| state != State::Missing),
+                        Action::Uninstall,
+                    )
+                    .tooltip(widgets::tooltip(
+                        "Uninstalls every plugin below. Settings, saved data and plugins you added yourself are kept.",
+                    )),
+                ),
+        )
     }
 
     pub(super) fn render_plugins(&self, pid: u32, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -191,9 +258,11 @@ impl LoaderApp {
                         ],
                     ),
                 );
-                section.children(list.iter().enumerate().map(|(index, plugin)| {
-                    self.render_plugin(pid, index, plugin, widths, idle, cx)
-                }))
+                section
+                    .child(self.render_all_plugins(pid, list, window, idle, cx))
+                    .children(list.iter().enumerate().map(|(index, plugin)| {
+                        self.render_plugin(pid, index, plugin, widths, idle, cx)
+                    }))
             }
             Some(Err(error)) => section.child(widgets::error(error.clone())),
             None => section,

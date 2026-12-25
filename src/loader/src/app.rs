@@ -18,7 +18,7 @@ use gpui_kit::{
     Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div,
     img, point, prelude::FluentBuilder, px, relative, size,
 };
-use injector::{Connection, DisplayName, GameState, LoadReport, varp};
+use injector::{Connection, GameState, LoadReport, varp};
 use serde::{Deserialize, Serialize};
 
 use loader::backend::{self, Scan, Settings, Target};
@@ -106,11 +106,6 @@ enum Event {
         hash: String,
         pid: u32,
         result: Result<injector::house::Survey, String>,
-    },
-    Name {
-        pid: u32,
-        name: String,
-        result: Result<DisplayName, String>,
     },
     Proxy {
         pid: u32,
@@ -1294,7 +1289,6 @@ pub struct LoaderApp {
     sidebar_open: bool,
     queue_sidebar_open: bool,
     terminal: Option<crate::terminal::Terminal>,
-    display_name: String,
     editor: Editor,
     last_script: Option<String>,
     runs: Vec<Run>,
@@ -1307,7 +1301,6 @@ pub struct LoaderApp {
     queues: crate::queue::Saved,
     queue_runners: Vec<crate::queue::Runner>,
     queue_page: queue_page::Page,
-    clients_ui: Option<clients::Ui>,
     plugins: Option<plugins::Plugins>,
     proxies: crate::proxies::Proxies,
     assigned_proxies: crate::proxies::Assigned,
@@ -1348,6 +1341,7 @@ pub struct LoaderApp {
     log_collapsed: bool,
     log_kept_collapsed: bool,
     agent_logs: HashMap<u32, agent_log::AgentLog>,
+    plugin_web: crate::plugin_web::PluginWeb,
     followed_tab: (Page, Option<u64>),
     loader_log: Log,
     output_ui: output::Ui,
@@ -1431,7 +1425,6 @@ impl LoaderApp {
             sidebar_open: false,
             queue_sidebar_open: false,
             terminal: None,
-            display_name: String::new(),
             editor: Editor {
                 file: load_default_script()
                     .or_else(|| storage.get(SCRIPT_KEY))
@@ -1445,7 +1438,6 @@ impl LoaderApp {
             queues: storage.get(crate::queue::STORAGE_KEY).unwrap_or_default(),
             queue_runners: Vec::new(),
             queue_page: queue_page::Page::default(),
-            clients_ui: None,
             plugins: None,
             proxies: crate::proxies::Proxies::load(),
             assigned_proxies: crate::proxies::Assigned::default(),
@@ -1495,6 +1487,7 @@ impl LoaderApp {
             log_collapsed: false,
             log_kept_collapsed: false,
             agent_logs: HashMap::new(),
+            plugin_web: Default::default(),
             followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
@@ -3068,15 +3061,6 @@ impl LoaderApp {
         }
     }
 
-    fn set_display_name(&mut self, target: Target) {
-        let pid = target.client.pid;
-        let name = self.display_name.trim().to_owned();
-        self.spawn(move |settings| {
-            let result = backend::set_display_name(&target, &settings, &name);
-            Event::Name { pid, name, result }
-        });
-    }
-
     fn handle_events(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             if !matches!(
@@ -3321,17 +3305,6 @@ impl LoaderApp {
                         self.assigned_proxies.answered(pid, result);
                     }
                 }
-                Event::Name { pid, name, result } => match result {
-                    Ok(DisplayName::Kept { real }) => self.info(format!(
-                        "{pid}: showing \"{name}\" instead of {}, kept across logins. Text already on screen changes when the client redraws it (the chatbox's input line soon, the quest tab's summary after switching tabs).",
-                        real.map_or_else(|| "the real name".to_owned(), |real| format!("\"{real}\""))
-                    )),
-                    Ok(DisplayName::Waiting) => {
-                        self.info(format!("{pid}: \"{name}\" will show once that account is logged in."))
-                    }
-                    Ok(DisplayName::Off) => self.info(format!("{pid}: the real display name shows.")),
-                    Err(error) => self.error(format!("Setting the display name in {pid} failed: {error}")),
-                },
                 Event::AccountName(result) => crate::script::write(&self.accounts).client_name(result),
                 Event::HouseRead {
                     index,
@@ -4496,6 +4469,8 @@ impl LoaderApp {
         self.poll_widget_mouse();
         self.poll_proxy();
         self.read_plugins();
+        self.plugin_web
+            .follow(&self.targets, &self.settings, &self.http_whitelist);
     }
 
     pub fn work(&mut self) {

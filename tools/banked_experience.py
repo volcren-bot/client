@@ -132,4 +132,5 @@ def main(folder, item_ids, out):
     print(f"{len(items)} items")
 
 
-main(*map(Path, sys.argv[1:]))
+if __name__ == "__main__":
+    main(*map(Path, sys.argv[1:]))

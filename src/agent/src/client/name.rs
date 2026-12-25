@@ -3,23 +3,30 @@ use std::{
     panic::catch_unwind,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
+        Mutex, MutexGuard, OnceLock, PoisonError,
     },
 };
 
 use ipc::{
-    read::{client, local_name_object, short_string_text, Memory, NAME_CLEAN},
-    state::{name_status, Layout, NameStatus},
+    read::{client, local_name_object, short_string, short_string_text, Memory, NAME_CLEAN},
+    state::Layout,
 };
 use retour::GenericDetour;
 
 use super::{
     detour,
     offsets::AppearanceDecoder,
-    own::{note_game_thread, on_other_thread, OwnMemory, LAYOUT},
-    state::mapping,
+    own::{note_game_thread, OwnMemory, LAYOUT},
     unload::HookCall,
 };
+
+pub const LONGEST: usize = 23;
+
+const NOT_FOUND: &str = "Not found in this client version.";
+const LOGGED_OUT: &str = "Log in to set a name.";
+const OTHER_ACCOUNT: &str = "Shows on the account it was set for.";
+const TOO_LONG: &str = "Too long: a space counts as two letters.";
+const LONG_REAL_NAME: &str = "This account's name can't be replaced.";
 
 #[derive(Clone, Copy)]
 struct Kept {
@@ -30,14 +37,14 @@ struct Kept {
 
 struct Keeper {
     kept: Option<Kept>,
-    sequence: u32,
-    reported: Option<NameStatus>,
+    typed: String,
+    problem: Option<&'static str>,
 }
 
 static KEEPER: Mutex<Keeper> = Mutex::new(Keeper {
     kept: None,
-    sequence: 0,
-    reported: None,
+    typed: String::new(),
+    problem: None,
 });
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -109,55 +116,69 @@ fn on_appearance(player: u64, actor_id: u32) {
     let Some(object) = memory.ptr(player + layout.world.player_name as u64) else {
         return;
     };
-    let status = apply(&mut keeper, &memory, object, &kept, Some(kept.display));
-    report_kept(&mut keeper, status);
+    apply(&mut keeper, &memory, object, &kept, Some(kept.display));
 }
 
-pub fn on_request() {
-    let (Some(layout), Some(mapping)) = (LAYOUT.get(), mapping()) else {
-        return;
-    };
-    let shared = mapping.shared();
-    let Some((sequence, request)) = shared.read_name_request() else {
-        return;
-    };
-    let Ok(mut keeper) = KEEPER.lock() else {
-        return;
-    };
-    keeper.sequence = sequence;
-    let memory = OwnMemory;
+fn keeper() -> MutexGuard<'static, Keeper> {
+    KEEPER.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-    if on_other_thread() {
-        report(&mut keeper, sequence, name_status::OTHER_THREAD, None);
-        return;
-    }
-    if request.enabled == 0 {
+pub fn typed() -> String {
+    keeper().typed.clone()
+}
+
+pub fn problem() -> Option<&'static str> {
+    let keeper = keeper();
+    let other_account = || {
+        let kept = keeper.kept?;
+        let object = local_name_object(&OwnMemory, LAYOUT.get()?)?;
+        let (_, clean) = names(&OwnMemory, object)?;
+        (text(&clean) != text(&kept.account)).then_some(OTHER_ACCOUNT)
+    };
+    keeper.problem.or_else(other_account)
+}
+
+pub fn set(name: &str) {
+    let mut keeper = keeper();
+    keeper.typed = name.to_owned();
+    keeper.problem = keep(&mut keeper, name.trim()).err();
+}
+
+pub fn reset() {
+    set("");
+}
+
+fn keep(keeper: &mut Keeper, name: &str) -> Result<(), &'static str> {
+    let memory = OwnMemory;
+    let layout = LAYOUT.get().ok_or(NOT_FOUND)?;
+    if name.is_empty() {
         ACTIVE.store(false, Ordering::Release);
-        restore(&mut keeper, &memory, layout);
-        report(&mut keeper, sequence, name_status::OFF, None);
-        return;
+        restore(keeper, &memory, layout);
+        return Ok(());
     }
     if !DECODER.get().is_some_and(|(detour, _)| detour.is_enabled()) {
-        report(&mut keeper, sequence, name_status::NOT_FOUND, None);
-        return;
+        return Err(NOT_FOUND);
     }
-
+    let display = short_string(name.replace(' ', "\u{a0}").as_bytes()).ok_or(TOO_LONG)?;
+    let object = local_name_object(&memory, layout).ok_or(LOGGED_OUT)?;
+    let (_, account) = names(&memory, object).ok_or(LOGGED_OUT)?;
+    if short_string_text(&account).is_none() {
+        return Err(LONG_REAL_NAME);
+    }
     let previous = keeper
         .kept
-        .filter(|k| text(&k.account) == text(&request.account));
+        .filter(|kept| text(&kept.account) == text(&account));
     let kept = Kept {
-        display: request.display,
-        account: request.account,
-        real: previous.and_then(|p| p.real),
+        display,
+        account,
+        real: previous.and_then(|previous| previous.real),
     };
-    let shown = previous.map(|p| p.display);
     keeper.kept = Some(kept);
     ACTIVE.store(true, Ordering::Release);
-    let status = match local_name_object(&memory, layout) {
-        Some(object) => apply(&mut keeper, &memory, object, &kept, shown),
-        None => name_status::WAITING,
-    };
-    report_kept(&mut keeper, status);
+    keeper.problem = None;
+    let shown = previous.map(|previous| previous.display);
+    apply(keeper, &memory, object, &kept, shown);
+    keeper.problem.map_or(Ok(()), Err)
 }
 
 fn apply(
@@ -166,29 +187,23 @@ fn apply(
     object: u64,
     kept: &Kept,
     shown: Option<[u8; 24]>,
-) -> i32 {
+) {
     let Some((display, clean)) = names(memory, object) else {
-        return name_status::WAITING;
+        return;
     };
-    if text(&clean) != text(&kept.account) {
-        return name_status::WAITING;
-    }
-    if text(&display) == text(&kept.display) {
-        return name_status::KEPT;
+    if text(&clean) != text(&kept.account) || text(&display) == text(&kept.display) {
+        return;
     }
     if short_string_text(&display).is_none() {
-        return name_status::LONG_NAME;
+        keeper.problem = Some(LONG_REAL_NAME);
+        return;
     }
     if !shown.is_some_and(|shown| text(&display) == text(&shown)) {
         if let Some(k) = keeper.kept.as_mut() {
             k.real = Some(display);
         }
     }
-    if memory.write(object, &kept.display) {
-        name_status::KEPT
-    } else {
-        name_status::WAITING
-    }
+    memory.write(object, &kept.display);
 }
 
 fn restore(keeper: &mut Keeper, memory: &impl Memory, layout: &Layout) {
@@ -204,24 +219,5 @@ fn restore(keeper: &mut Keeper, memory: &impl Memory, layout: &Layout) {
     };
     if text(&clean) == text(&kept.account) && text(&display) == text(&kept.display) {
         memory.write(object, &real);
-    }
-}
-
-fn report_kept(keeper: &mut Keeper, status: i32) {
-    let (sequence, real) = (keeper.sequence, keeper.kept.and_then(|k| k.real));
-    report(keeper, sequence, status, real);
-}
-
-fn report(keeper: &mut Keeper, sequence: u32, status: i32, real: Option<[u8; 24]>) {
-    let Some(mapping) = mapping() else { return };
-    let shared = mapping.shared();
-    let new = NameStatus {
-        sequence,
-        status,
-        real: real.unwrap_or_default(),
-    };
-    if keeper.reported != Some(new) {
-        shared.write_name_status(&new);
-        keeper.reported = Some(new);
     }
 }

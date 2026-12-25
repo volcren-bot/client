@@ -1,0 +1,10 @@
+{
+	"name": "Skill Calculator",
+	"version": "1.0.0",
+	"order": 1,
+	"settings": {
+		"fields": [
+			{ "id": "xp_rate", "kind": "number", "label": "Experience multiplier", "min": 1, "max": 32, "default": 1, "integer": true }
+		]
+	}
+}

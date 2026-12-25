@@ -288,29 +288,14 @@ fn world_mesh(state: &mut State, layout: &ipc::state::Layout) -> Option<Mesh> {
 
 fn screen_mesh(state: &State) -> Mesh {
     let mut mesh = Mesh::default();
-    let Some(glyphs) = state.glyphs.as_ref() else {
-        return mesh;
-    };
     for shape in state.channels.iter().flat_map(|c| &c.shapes) {
-        if let Shape::ScreenLabel {
-            at: [x, y],
-            text,
-            color,
-            bold,
-        } = shape
-        {
-            if let Some(face) = glyphs.face(*bold) {
-                mesh.label(
-                    face,
-                    text,
-                    [*x as f32, *y as f32],
-                    *color,
-                    Anchor::BottomLeft,
-                );
-            }
-        }
+        mesh.screen_shape(shape, state.glyphs.as_ref());
     }
     mesh
+}
+
+fn pixel([x, y]: [i32; 2]) -> [f32; 2] {
+    [x as f32, y as f32]
 }
 
 fn loc_model(kind: u8, [x, y]: [i32; 2], id: i32) -> Option<Model> {
@@ -358,15 +343,7 @@ impl Mesh {
             } => {
                 let ends: Vec<Option<[f32; 2]>> =
                     screen.by_ref().take(points.len()).map(shown).collect();
-                let edges = match (*closed, ends.len()) {
-                    (true, n) if n > 2 => n,
-                    (_, n) => n.saturating_sub(1),
-                };
-                for i in 0..edges {
-                    if let (Some(a), Some(b)) = (ends[i], ends[(i + 1) % ends.len()]) {
-                        self.segment(a, b, f32::from((*width).max(1)), *color);
-                    }
-                }
+                self.path(&ends, *color, *width, *closed);
             }
             Shape::Arrow {
                 color, offset_y, ..
@@ -390,7 +367,58 @@ impl Mesh {
                     self.model(model, *faces, *hull);
                 }
             }
-            Shape::ScreenLabel { .. } => {}
+            Shape::ScreenLabel { .. } | Shape::ScreenPath { .. } | Shape::ScreenFill { .. } => {}
+        }
+    }
+
+    fn screen_shape(&mut self, shape: &Shape, glyphs: Option<&Glyphs>) {
+        match shape {
+            Shape::ScreenLabel {
+                at,
+                text,
+                color,
+                bold,
+                centered,
+            } => {
+                let anchor = if *centered {
+                    Anchor::BottomCentre
+                } else {
+                    Anchor::BottomLeft
+                };
+                if let Some(face) = glyphs.and_then(|glyphs| glyphs.face(*bold)) {
+                    self.label(face, text, pixel(*at), *color, anchor);
+                }
+            }
+            Shape::ScreenPath {
+                points,
+                color,
+                width,
+                closed,
+            } => {
+                let ends = points.iter().map(|&at| shown(pixel(at)));
+                self.path(&ends.collect::<Vec<_>>(), *color, *width, *closed);
+            }
+            Shape::ScreenFill { points, color } => {
+                if let [first, rest @ ..] = &points[..] {
+                    for pair in rest.windows(2) {
+                        let corners = [pixel(*first), pixel(pair[0]), pixel(pair[1])];
+                        self.triangle(corners, [SOLID; 3], *color);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn path(&mut self, ends: &[Option<[f32; 2]>], color: [u8; 4], width: u8, closed: bool) {
+        let edges = match (closed, ends.len()) {
+            (true, n) if n > 2 => n,
+            (_, n) => n.saturating_sub(1),
+        };
+        for i in 0..edges {
+            if let (Some(a), Some(b)) = (ends[i], ends[(i + 1) % ends.len()]) {
+                self.segment(a, b, f32::from(width.max(1)), color);
+            }
         }
     }
 
@@ -649,11 +677,38 @@ mod tests {
             text: "A".into(),
             color: [255; 4],
             bold: false,
+            centered: false,
         };
         let mut screen = [[0.0, 0.0]].into_iter();
         mesh.shape(&shape, &mut screen, None, None);
         assert!(mesh.vertices.is_empty());
         assert_eq!(screen.next(), Some([0.0, 0.0]));
+    }
+
+    #[test]
+    fn screen_shapes_are_drawn_where_they_are() {
+        let mut mesh = Mesh::default();
+        let points = vec![[0, 0], [10, 0], [10, 10], [0, 10]];
+        mesh.screen_shape(
+            &Shape::ScreenFill {
+                points: points.clone(),
+                color: [9; 4],
+            },
+            None,
+        );
+        assert_eq!(mesh.vertices.len(), 2 * 3);
+        assert_eq!(mesh.vertices[5].position, [0.0, 10.0]);
+        let mut mesh = Mesh::default();
+        mesh.screen_shape(
+            &Shape::ScreenPath {
+                points,
+                color: [9; 4],
+                width: 1,
+                closed: true,
+            },
+            None,
+        );
+        assert_eq!(mesh.vertices.len(), 4 * 6);
     }
 
     #[test]

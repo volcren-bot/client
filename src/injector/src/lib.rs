@@ -377,19 +377,19 @@ pub use input::{act, send as send_input, send_with as send_input_with};
 pub(crate) use win::paint_overlay;
 #[cfg(windows)]
 pub use win::{
-    ItemWatcher, PacketWatcher, ScriptWatcher, agent_log, boat, cache_archive_files,
+    ItemWatcher, PacketWatcher, RunGuard, ScriptWatcher, agent_log, boat, cache_archive_files,
     cache_archives, cache_files, cache_locs, chat_messages, check_cache, client_cycle,
     collision_area, connection, dev_options, draw, draw_batch, draw_lines, entry_swaps, enum_def,
-    every_item_def, find_path, game_state, game_val_names, ground_items, house, in_instance,
-    item_changes_wait, item_container, item_containers, item_families, item_icons, item_ids,
-    item_names, item_params, item_placeholder, item_stackable, item_two_handed, last_script_run,
-    list_clients, load, loc_model, loc_shown, locs, map_regions, memory_words, menu, menu_click,
-    menu_layout, menu_open, menu_shift, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
-    npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs, packet_layouts, packets,
-    player_hitsplats, player_model, player_overhead_text, player_plane, player_words, players,
-    project, project_from, projectiles, proxy, raw_packet_layouts, reach_route, reach_tiles,
-    scene_collision, scene_route, scene_tiles, scene_tiles_next_frame, screenshot, script_runs,
-    sea_room, sea_route, selected_widget, server_tile, set_display_name, set_proxy, set_total_xp,
+    every_item_def, find_path, game_state, game_val_names, ground_items, hold_run, house,
+    in_instance, item_changes_wait, item_container, item_containers, item_families, item_icons,
+    item_ids, item_names, item_params, item_placeholder, item_stackable, item_two_handed,
+    last_script_run, list_clients, load, loc_model, loc_shown, locs, map_regions, memory_words,
+    menu, menu_click, menu_layout, menu_open, menu_shift, movement, nav_plan, npc_actions,
+    npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs,
+    packet_layouts, packets, player_hitsplats, player_model, player_overhead_text, player_plane,
+    player_words, players, project, project_from, projectiles, proxy, raw_packet_layouts,
+    reach_route, reach_tiles, scene_collision, scene_route, scene_tiles, scene_tiles_next_frame,
+    screenshot, script_runs, sea_room, sea_route, selected_widget, server_tile, set_proxy,
     spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc, varc_changes,
     varp_value, varps, wait_watchers, watch_client, widget, widget_children, widget_dump,
     widget_model, widget_tree, widget_words, world_debug, world_entities, world_reach, world_route,
@@ -856,43 +856,6 @@ impl Overlay {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DisplayName {
-    Kept { real: Option<String> },
-    Waiting,
-    Off,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TotalXp {
-    Fake { offset: i64, real: Option<i64> },
-    Off,
-}
-
-pub fn random_total_xp_offset(real: i64, seed: u64) -> i64 {
-    let mut state = seed | 1;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
-    let digits = |n: i64| n.max(0).to_string().len();
-    let mut offset = 0;
-    for _ in 0..64 {
-        let fraction = 0.05 + (next() % 10_000) as f64 / 10_000.0 * 0.25;
-        let size = ((real as f64 * fraction) as i64).max(1_000);
-        offset = if next() % 2 == 0 { size } else { -size };
-        if real + offset <= 0 {
-            offset = size;
-        }
-        if digits(real + offset) == digits(real) {
-            break;
-        }
-    }
-    offset
-}
-
 #[cfg(test)]
 mod tests {
     use decode::Chunk;
@@ -1010,27 +973,5 @@ mod tests {
         };
         assert_eq!(position.chunk(), Chunk { x: 50, y: 53 });
         assert_eq!(position.chunk().id(), 12853);
-    }
-
-    #[test]
-    fn random_total_xp_offsets_stay_in_range() {
-        for real in [0i64, 54_321, 6_019_725, 509_552_478] {
-            for seed in 1..500 {
-                let offset = random_total_xp_offset(real, seed);
-                assert!(real + offset > 0, "{real} {offset}");
-                let size = offset.abs();
-                assert!(size >= 1_000, "{real} {offset}");
-                assert!(
-                    size as f64 <= (real as f64 * 0.3).max(1_000.0) + 1.0,
-                    "{real} {offset}"
-                );
-            }
-        }
-        assert_eq!(
-            (6_019_725 + random_total_xp_offset(6_019_725, 7))
-                .to_string()
-                .len(),
-            7
-        );
     }
 }

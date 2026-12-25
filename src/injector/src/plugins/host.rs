@@ -1,8 +1,10 @@
 use std::{
+    collections::BTreeMap,
     fs,
+    io::{Read, Write},
     os::windows::{io::AsRawHandle, process::CommandExt},
-    path::PathBuf,
-    process::{Command, Stdio},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
     rc::Rc,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -13,19 +15,29 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use decode::plugins::{Drawing, Entry, Item, Listing, encode};
-use ipc::plugins::Shown;
+use decode::{
+    plugins::{Drawing, Entry, Item, Listing, encode},
+    shapes::Shape,
+};
+use ipc::{block::Fetch, plugins::Shown, world_shapes};
 use windows_sys::Win32::{
     Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
     System::Threading::CREATE_NO_WINDOW,
 };
 
 use super::{
+    action::Action,
     bundled::{self, Plugin},
     package::{Package, scan},
     runner::{Message, Output, run},
+    web::{Answer, PluginRequest, Requests, Step},
 };
-use crate::win::{PluginsLink, list_clients, log_to_agent, own_copy, process_lives};
+use crate::{
+    http::{Request, Response},
+    win::{
+        PluginsLink, list_clients, log_to_agent, own_copy, process_lives, publish_world, run_active,
+    },
+};
 
 const CHECK_MS: u32 = 250;
 const AGENT_START: Duration = Duration::from_secs(5);
@@ -56,16 +68,40 @@ fn reload_clients() {
     }
 }
 
-pub fn install(id: &str) -> Result<Vec<Plugin>, String> {
-    bundled::install(&folder()?, id)?;
+fn change(
+    ids: &[&str],
+    change: impl Fn(&Path, &str) -> Result<(), String>,
+) -> Result<Vec<Plugin>, String> {
+    let folder = folder()?;
+    let changed = ids.iter().try_for_each(|id| change(&folder, id));
     reload_clients();
-    bundled()
+    changed.and_then(|()| bundled())
 }
 
-pub fn uninstall(id: &str) -> Result<Vec<Plugin>, String> {
-    bundled::uninstall(&folder()?, id)?;
-    reload_clients();
-    bundled()
+pub fn install(ids: &[&str]) -> Result<Vec<Plugin>, String> {
+    change(ids, bundled::install)
+}
+
+pub fn uninstall(ids: &[&str]) -> Result<Vec<Plugin>, String> {
+    change(ids, bundled::uninstall)
+}
+
+pub fn request(pid: u32) -> Result<Option<PluginRequest>, String> {
+    let link = PluginsLink::open(pid)?;
+    Ok(match link.shared().request().fetch(None) {
+        Fetch::Changed { bytes, .. } => serde_json::from_slice(&bytes).ok(),
+        Fetch::Same | Fetch::Busy => None,
+    })
+}
+
+pub fn answer(pid: u32, id: u64, answer: Result<Response, String>) -> Result<(), String> {
+    let link = PluginsLink::open(pid)?;
+    let block = link.shared().answer();
+    let publish = |answer| {
+        let bytes = serde_json::to_vec(&Answer { id, answer }).unwrap_or_default();
+        block.publish(std::process::id(), &bytes)
+    };
+    publish(answer).or_else(|_| publish(Err("the answer is too large for a plugin".into())))
 }
 
 fn ready_link(pid: u32) -> Result<PluginsLink, String> {
@@ -112,18 +148,109 @@ struct Screen {
     pid: u32,
     link: PluginsLink,
     shown: Mutex<Option<Shown>>,
+    requests: Mutex<Requests>,
+    action: Mutex<Option<Child>>,
+    drawings: Mutex<Drawings>,
 }
 
 impl Screen {
     fn shown(&self) -> MutexGuard<'_, Option<Shown>> {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn requests(&self) -> MutexGuard<'_, Requests> {
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn action(&self) -> MutexGuard<'_, Option<Child>> {
+        self.action.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn act(self: &Arc<Self>, name: &str, action: Action) -> Result<(), String> {
+        let mut current = self.action();
+        if current.is_some() {
+            return Err("it is already busy".into());
+        }
+        if run_active(self.pid) {
+            return Err("a script is running".into());
+        }
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let mut run = Command::new(exe)
+            .args(["run", &self.pid.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let pipes = (run.stdin.take(), run.stdout.take(), run.stderr.take());
+        *current = Some(run);
+        let (screen, name) = (self.clone(), name.to_owned());
+        thread::spawn(move || {
+            let (input, output, errors) = pipes;
+            if let Some(mut input) = input {
+                let _ = input.write_all(action.source().as_bytes());
+            }
+            let errors = thread::spawn(move || read_all(errors));
+            let mut said = read_all(output);
+            said.push('\n');
+            said.push_str(&errors.join().unwrap_or_default());
+            if let Some(mut run) = screen.action().take() {
+                let _ = run.wait();
+            }
+            let said = said.replace('\0', "\n");
+            for line in said.lines().filter(|line| !line.trim().is_empty()) {
+                log_to_agent(screen.pid, &name, line);
+            }
+        });
+        Ok(())
+    }
+
+    fn drawings(&self) -> MutexGuard<'_, Drawings> {
+        self.drawings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wipe(&self, generation: u32) -> Result<(), String> {
+        let mut drawings = self.drawings();
+        drawings.generation = generation;
+        drawings.plugins.clear();
+        publish_world(self.pid, world_shapes::PLUGINS, &[])
+    }
+
+    fn paint(&self, at: Shown, shapes: Vec<Shape>) -> Result<(), String> {
+        let mut drawings = self.drawings();
+        if drawings.generation != at.generation {
+            return Ok(());
+        }
+        drawings.plugins.insert(at.plugin, shapes);
+        let all: Vec<Shape> = drawings.plugins.values().flatten().cloned().collect();
+        let shown = publish_world(self.pid, world_shapes::PLUGINS, &all);
+        if shown.is_err() {
+            drawings.plugins.remove(&at.plugin);
+        }
+        shown
+    }
+}
+
+#[derive(Default)]
+struct Drawings {
+    generation: u32,
+    plugins: BTreeMap<u32, Vec<Shape>>,
+}
+
+fn read_all(pipe: Option<impl Read>) -> String {
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = pipe.read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 struct Panel {
     screen: Arc<Screen>,
     name: String,
     at: Shown,
+    messages: Sender<Message>,
 }
 
 impl Output for Panel {
@@ -149,6 +276,31 @@ impl Output for Panel {
             log_to_agent(self.screen.pid, &self.name, line);
         }
     }
+
+    fn request(&self, number: u32, request: Request) {
+        let plugin = self.messages.clone();
+        self.screen
+            .requests()
+            .ask(&self.name, number, request, plugin);
+    }
+
+    fn act(&self, action: Action) -> Result<(), String> {
+        self.screen.act(&self.name, action)
+    }
+
+    fn acting(&self) -> bool {
+        self.screen.action().is_some()
+    }
+
+    fn stop_acting(&self) {
+        if let Some(run) = self.screen.action().as_mut() {
+            let _ = run.kill();
+        }
+    }
+
+    fn paint(&self, shapes: Vec<Shape>) -> Result<(), String> {
+        self.screen.paint(self.at, shapes)
+    }
 }
 
 struct Running {
@@ -161,6 +313,7 @@ impl Running {
         let (messages, received) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let back = messages.clone();
         thread::Builder::new()
             .name(package.id.clone())
             .spawn(move || {
@@ -169,6 +322,7 @@ impl Running {
                     screen,
                     name: package.name.clone(),
                     at,
+                    messages: back,
                 };
                 run(&package, Some(pid), &received, stopped, Rc::new(panel));
             })?;
@@ -195,6 +349,13 @@ impl Host {
         self.show(None);
         self.running.clear();
         self.generation = self.generation.wrapping_add(1);
+        if let Err(error) = self.screen.wipe(self.generation) {
+            log_to_agent(
+                self.screen.pid,
+                "Plugins",
+                &format!("Drawing is off: {error}."),
+            );
+        }
         let (packages, mut problems) = scan(&self.folder, &self.data);
         let mut plugins = Vec::new();
         for (index, package) in packages.into_iter().enumerate() {
@@ -242,6 +403,31 @@ impl Host {
         }
     }
 
+    fn pass_requests(&self, own: u32, answered: &mut Option<u32>) {
+        let shared = self.screen.link.shared();
+        let answer = match shared.answer().fetch(*answered) {
+            Fetch::Changed {
+                sequence, bytes, ..
+            } => {
+                *answered = Some(sequence);
+                serde_json::from_slice::<Answer>(&bytes).ok()
+            }
+            Fetch::Same | Fetch::Busy => None,
+        };
+        let bytes = match self.screen.requests().step(Instant::now(), answer) {
+            Step::Nothing => return,
+            Step::Clear => Vec::new(),
+            Step::Publish(asked) => serde_json::to_vec(&asked).unwrap_or_default(),
+        };
+        if shared.request().publish(own, &bytes).is_err() {
+            log_to_agent(
+                self.screen.pid,
+                "Plugins",
+                "A request was too large to send.",
+            );
+        }
+    }
+
     fn show(&self, shown: Option<Shown>) {
         let before = std::mem::replace(&mut *self.screen.shown(), shown);
         if before != shown {
@@ -261,6 +447,11 @@ pub fn host(pid: u32) -> Result<(), String> {
             pid,
             link,
             shown: Mutex::new(None),
+            requests: Mutex::new(Requests::new(
+                started.as_ref().map_or(0, |time| time.as_millis() as u64),
+            )),
+            action: Mutex::new(None),
+            drawings: Mutex::default(),
         }),
         folder,
         data: agent_folder()?.join("plugin-data"),
@@ -272,6 +463,7 @@ pub fn host(pid: u32) -> Result<(), String> {
     shared.claim(own);
     let mut pressed = shared.pressed();
     let mut loaded = None;
+    let mut answered = None;
     while shared.agent_loaded() && shared.host() == own && process_lives(pid) {
         let wanted = shared.reloads();
         if loaded != Some(wanted) {
@@ -286,9 +478,11 @@ pub fn host(pid: u32) -> Result<(), String> {
                 drawing: press.drawing,
                 item: press.item,
                 value: press.value,
+                text: press.text.read(),
             };
             host.send(Some(press.shown), message);
         }
+        host.pass_requests(own, &mut answered);
         screen.link.wait(CHECK_MS);
     }
     Ok(())

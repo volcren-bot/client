@@ -72,6 +72,17 @@ pub enum Shape {
         text: String,
         color: Color,
         bold: bool,
+        centered: bool,
+    },
+    ScreenPath {
+        points: Vec<[i32; 2]>,
+        color: Color,
+        width: u8,
+        closed: bool,
+    },
+    ScreenFill {
+        points: Vec<[i32; 2]>,
+        color: Color,
     },
 }
 
@@ -81,9 +92,19 @@ impl Shape {
             Self::Path { points, .. } => (points, [None, None]),
             Self::Arrow { from, to, .. } => (&[], [Some(from), Some(to)]),
             Self::Label { at, .. } => (&[], [Some(at), None]),
-            Self::Loc { .. } | Self::ScreenLabel { .. } => (&[], [None, None]),
+            Self::Loc { .. }
+            | Self::ScreenLabel { .. }
+            | Self::ScreenPath { .. }
+            | Self::ScreenFill { .. } => (&[], [None, None]),
         };
         path.iter().chain(ends.into_iter().flatten())
+    }
+
+    pub fn corners(&self) -> usize {
+        match self {
+            Self::ScreenPath { points, .. } | Self::ScreenFill { points, .. } => points.len(),
+            _ => self.points().count(),
+        }
     }
 }
 
@@ -148,14 +169,26 @@ mod tests {
                 text: "Alching".into(),
                 color: [255, 0, 255, 255],
                 bold: true,
+                centered: true,
+            },
+            Shape::ScreenPath {
+                points: vec![[1, 2], [3, 4], [5, 6]],
+                color: [1, 2, 3, 4],
+                width: 2,
+                closed: true,
+            },
+            Shape::ScreenFill {
+                points: vec![[1, 2], [3, 4], [5, 6], [7, 8]],
+                color: [1, 2, 3, 4],
             },
         ];
+        assert_eq!(shapes[5].corners() + shapes[6].corners(), 7);
         assert_eq!(
             shapes
                 .iter()
                 .map(|s| s.points().count())
                 .collect::<Vec<_>>(),
-            [2, 2, 1, 0, 0]
+            [2, 2, 1, 0, 0, 0, 0]
         );
         assert_eq!(decode(&encode(&shapes)), Some(shapes));
         assert_eq!(decode(&encode(&[])), Some(Vec::new()));

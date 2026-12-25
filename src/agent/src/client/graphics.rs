@@ -444,7 +444,9 @@ const POINT_FS: &CStr = c"
     void main() {
         vec2 coord = gl_PointCoord * 2.0 - 1.0;
         float arm = max(2.0 / pointSize.x, 0.125);
-        if (colorBStyle.y > 2.5) {
+        if (colorBStyle.y > 3.5) {
+            if (abs(length(coord) - 1.0 + arm) > arm) discard;
+        } else if (colorBStyle.y > 2.5) {
             if (abs(abs(coord.x) - abs(coord.y)) > arm * 1.4142) discard;
         } else if (colorBStyle.y > 1.5) {
             if (length(coord) > 1.0) discard;
@@ -454,16 +456,13 @@ const POINT_FS: &CStr = c"
         FragColor = vec4(colorRG, colorBStyle.x, 1.0);
     }";
 
+const SHADOW_SHARE: f32 = 16.0;
+
 pub fn draw_cursor(x: i32, y: i32, w: i32, h: i32, cursor: Cursor) {
     let program = *POINT_SHADER.get_or_init(|| link_program(POINT_VS, POINT_FS));
     let vao = vao();
     let gl = gl();
 
-    let x_ndc = (x as f32 / w as f32) * 2.0 - 1.0;
-    let y_ndc = 1.0 - (y as f32 / h as f32) * 2.0;
-    let pos = [x_ndc, y_ndc];
-    let [_, r, g, b] = cursor.color.to_be_bytes().map(|c| c as f32 / 255.0);
-    let color_rg = [r, g];
     let size = f32::from(cursor.size);
     let point_size = [size, 0.0];
     let shape = match cursor.style {
@@ -471,18 +470,27 @@ pub fn draw_cursor(x: i32, y: i32, w: i32, h: i32, cursor: Cursor) {
         Style::Cross => 1.0,
         Style::Dot => 2.0,
         Style::X => 3.0,
+        Style::Circle => 4.0,
     };
-    let color_b_style = [b, shape];
+    let drop = (size / SHADOW_SHARE).round().max(1.0);
+    let shadow = cursor.shadow.then_some((drop, 0));
 
     unsafe {
         (gl.use_program)(program);
         (gl.bind_vertex_array)(vao);
         glPointSize(size);
-        (gl.uniform_2fv)(0, 1, pos.as_ptr());
-        (gl.uniform_2fv)(1, 1, color_rg.as_ptr());
-        (gl.uniform_2fv)(2, 1, color_b_style.as_ptr());
         (gl.uniform_2fv)(3, 1, point_size.as_ptr());
-        glDrawArrays(POINTS, 0, 1);
+        for (drop, color) in shadow.into_iter().chain([(0.0, cursor.color)]) {
+            let [_, r, g, b] = color.to_be_bytes().map(|c| c as f32 / 255.0);
+            let pos = [
+                (x as f32 + drop) / w as f32 * 2.0 - 1.0,
+                1.0 - (y as f32 + drop) / h as f32 * 2.0,
+            ];
+            (gl.uniform_2fv)(0, 1, pos.as_ptr());
+            (gl.uniform_2fv)(1, 1, [r, g].as_ptr());
+            (gl.uniform_2fv)(2, 1, [b, shape].as_ptr());
+            glDrawArrays(POINTS, 0, 1);
+        }
     };
 }
 

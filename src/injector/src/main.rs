@@ -140,35 +140,18 @@ fn dispatch(args: &[&str]) -> String {
                 .and_then(|proxy| injector::set_proxy(pid, proxy.as_ref()))
         }),
         ["bundled-plugins"] => json(injector::plugins::bundled()),
-        ["install-plugin", id] => json(injector::plugins::install(id)),
-        ["uninstall-plugin", id] => json(injector::plugins::uninstall(id)),
+        ["install-plugins", ids @ ..] => json(injector::plugins::install(ids)),
+        ["uninstall-plugins", ids @ ..] => json(injector::plugins::uninstall(ids)),
+        ["plugin-request", pid] => with_pid(pid, injector::plugins::request),
+        ["plugin-answer", pid, id, reply] => with_pid(pid, |pid| {
+            let id = num(id).ok_or("a request number is needed")?;
+            injector::plugins::answer(pid, id, http::parse_reply(reply))
+        }),
         ["plugins-folder"] => json(injector::plugins::folder()),
         ["load", pid] => with_pid(pid, load),
         ["unload", pid] => with_pid(pid, injector::unload),
         ["status", pid] => with_pid(pid, |pid| Ok(injector::connection(pid))),
         ["state", pid] => with_pid(pid, injector::game_state),
-        ["name", pid, name] => with_pid(pid, |pid| injector::set_display_name(pid, name)),
-        ["total-xp", pid, offset] => with_pid(pid, |pid| match *offset {
-            "off" => injector::set_total_xp(pid, None),
-            "random" => injector::game_state(pid).and_then(|state| {
-                let real: i64 = state
-                    .skills
-                    .iter()
-                    .flatten()
-                    .map(|s| s.xp.max(0) as i64)
-                    .sum();
-                let seed = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(1, |d| d.as_nanos() as u64);
-                injector::set_total_xp(pid, Some(injector::random_total_xp_offset(real, seed)))
-            }),
-            offset => match offset.parse() {
-                Ok(offset) => injector::set_total_xp(pid, Some(offset)),
-                Err(_) => Err(format!(
-                    "Invalid offset: {offset} (a number, random or off)"
-                )),
-            },
-        }),
         ["varps", pid] => with_pid(pid, injector::varps),
         ["varp", pid, id] => checked(args, "varp command", || {
             Some(injector::varp_value(num(pid)?, num(id)?))
@@ -513,13 +496,13 @@ fn run() -> ExitCode {
             "Usage: injector list | agent-version | load <pid> | unload <pid> | status <pid> | state <pid> | agent-log <pid> <since>"
         );
         eprintln!(
-            "       injector plugins <pid> | bundled-plugins | install-plugin <id> | uninstall-plugin <id> | plugins-folder"
+            "       injector plugins <pid> | bundled-plugins | install-plugins <id>... | uninstall-plugins <id>... | plugins-folder"
         );
         eprintln!(
             "       injector widget <pid> <group> <child> | children <pid> <group> <child> | interfaces <pid> | screenshot <pid> <file.bmp>"
         );
         eprintln!(
-            "       injector varp <pid> <id> | varps <pid> | varbit <pid> <id> | enum <pid> <id> | item-params <pid> <ids...> | name <pid> <display name>"
+            "       injector varp <pid> <id> | varps <pid> | varbit <pid> <id> | enum <pid> <id> | item-params <pid> <ids...>"
         );
         eprintln!(
             "       injector proxy <pid> [off | <host> <port> [username [password]]] | proxy-version"
@@ -704,6 +687,8 @@ fn run_script(args: &[&str]) -> ExitCode {
         }
         follow_client_debugging(pid);
     }
+    #[cfg(windows)]
+    let _running = pid.and_then(injector::hold_run);
 
     let mut input = BufReader::new(std::io::stdin());
     let mut first = String::new();

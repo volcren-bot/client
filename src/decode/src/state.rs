@@ -1,9 +1,6 @@
 use ipc::{
-    read::{
-        NAME_CLEAN, SHORT_STRING_MAX, client, game_state_in, local_name_object, local_player,
-        local_player_in, short_string,
-    },
-    state::{Layout, NameRequest, SKILL_NAMES, array, game_state as states, interfaces, part},
+    read::{NAME_CLEAN, client, game_state_in, local_player, local_player_in},
+    state::{Layout, SKILL_NAMES, array, game_state as states, interfaces, part},
 };
 
 pub use ipc::read::current_game_state as current;
@@ -81,43 +78,8 @@ fn skills(memory: &impl Memory, layout: &Layout, client: u64) -> Option<Vec<Skil
     )
 }
 
-pub fn total_xp(memory: &impl Memory, layout: &Layout) -> Option<i64> {
-    let skills = skills(memory, layout, client(memory, layout)?)?;
-    Some(skills.iter().map(|s| s.xp.max(0) as i64).sum())
-}
-
 fn name(memory: &impl Memory, address: u64) -> Option<String> {
     Some(read_string(memory, address)?.replace('\u{a0}', " ")).filter(|name| !name.is_empty())
-}
-
-pub const MAX_NAME_BYTES: usize = SHORT_STRING_MAX;
-
-pub fn name_request(
-    memory: &impl Memory,
-    layout: &Layout,
-    name: &str,
-) -> Result<NameRequest, String> {
-    if name.is_empty() {
-        return Ok(NameRequest::default());
-    }
-    if !layout.has(part::PLAYER | part::WORLD) {
-        return Err("agent didn't find the local player's name".into());
-    }
-    let display = short_string(name.replace(' ', "\u{a0}").as_bytes()).ok_or_else(|| {
-        format!("a name can be at most {MAX_NAME_BYTES} bytes (a space counts as two)")
-    })?;
-    let object = local_name_object(memory, layout)
-        .ok_or("log in first: the name is set for the account logged in")?;
-    let mut account = [0u8; 24];
-    if !memory.read(object + NAME_CLEAN, &mut account) || account[23] & 0x80 != 0 {
-        return Err("the account's name can't be read".into());
-    }
-    Ok(NameRequest {
-        enabled: 1,
-        display,
-        account,
-        ..NameRequest::default()
-    })
 }
 
 fn scale(memory: &impl Memory, layout: &Layout, client: u64) -> Option<f32> {
@@ -652,29 +614,6 @@ mod tests {
         );
         assert_eq!(varps(&m, &l), None);
         assert_eq!(varp(&m, &l, 173), None);
-    }
-
-    #[test]
-    fn asks_for_a_name_for_the_logged_in_account() {
-        let (mut m, l) = (logged_in(), layout());
-        m.put_short_string(0x24_0018, "p_4i_n");
-        let request = name_request(&m, &l, "Test Player").unwrap();
-        assert_eq!(request.enabled, 1);
-        assert_eq!(&request.display[..12], "Test\u{a0}Player".as_bytes());
-        assert_eq!(request.display[23], 23 - 12);
-        assert_eq!(&request.account[..6], b"p_4i_n");
-        assert_eq!(
-            name_request(&m, &l, "").unwrap(),
-            NameRequest::default(),
-            "empty asks for the real name"
-        );
-        assert!(name_request(&m, &l, "twenty three bytes long").is_err());
-
-        m.put_i32(CLIENT + l.game_state as u64, states::LOGIN_SCREEN);
-        assert!(
-            name_request(&m, &l, "Test Player").is_err(),
-            "needs the account logged in"
-        );
     }
 
     #[test]

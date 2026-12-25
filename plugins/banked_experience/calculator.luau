@@ -1,6 +1,7 @@
 --!strict
 local Host = require("@volcren/host")
 local Modifiers = require("./data/modifiers")
+local Stats = require("@volcren/stats")
 local Training = require("./data/training")
 local Types = require("./types")
 
@@ -40,7 +41,6 @@ export type Need = {
 }
 
 local MAX_XP = 200_000_000
-local MAX_LEVEL = 126
 local HERBS_PER_CAST = 27
 local RUNES_PER_CAST = 2
 
@@ -67,28 +67,11 @@ table.sort(skills)
 
 Calculator.skills = skills
 
-local xp_at = { 0 }
-do
-	local points = 0
-	for level = 1, MAX_LEVEL - 1 do
-		points += math.floor(level + 300 * 2 ^ (level / 7))
-		xp_at[level + 1] = math.floor(points / 4)
-	end
-end
-
-function Calculator.level_at(xp: number): number
-	local level = 1
-	while level < MAX_LEVEL and xp >= xp_at[level + 1] do
-		level += 1
-	end
-	return level
-end
-
 function Calculator.after(xp: number, gained: number): (number, number, number)
 	local total = math.min(MAX_XP, math.floor(xp + gained))
-	local level = Calculator.level_at(total)
-	local next_level = math.min(level + 1, MAX_LEVEL)
-	return level, next_level, math.max(xp_at[next_level] - total, 0)
+	local level = Stats.level_for_xp(total)
+	local next_level = math.min(level + 1, Stats.MAX_VIRTUAL_LEVEL)
+	return level, next_level, math.max(Stats.xp_for_level(next_level) - total, 0)
 end
 
 function Calculator.modifiers(skill: string): { Types.Modifier }

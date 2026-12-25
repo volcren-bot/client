@@ -465,54 +465,6 @@ impl Layout {
     }
 }
 
-pub mod name_status {
-    pub const OFF: i32 = 0;
-    pub const KEPT: i32 = 1;
-    pub const WAITING: i32 = 2;
-    pub const LONG_NAME: i32 = -1;
-    pub const OTHER_THREAD: i32 = -2;
-    pub const NOT_FOUND: i32 = -3;
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NameRequest {
-    pub enabled: u32,
-    pub reserved: u32,
-    pub display: [u8; 24],
-    pub account: [u8; 24],
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NameStatus {
-    pub sequence: u32,
-    pub status: i32,
-    pub real: [u8; 24],
-}
-
-pub mod total_xp_status {
-    pub const OFF: i32 = 0;
-    pub const ON: i32 = 1;
-    pub const NOT_FOUND: i32 = -1;
-    pub const OTHER_THREAD: i32 = -2;
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TotalXpRequest {
-    pub enabled: u32,
-    pub reserved: u32,
-    pub offset: i64,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TotalXpStatus {
-    pub sequence: u32,
-    pub status: i32,
-}
-
 pub mod game_val {
     pub const OBJ: u32 = 0;
     pub const VARBIT: u32 = 4;
@@ -823,18 +775,6 @@ pub struct LayoutMemory {
     pub protocol: u32,
     pub sequence: u32,
     pub layout: Layout,
-    pub request_sequence: u32,
-    pub reserved: u32,
-    pub name_request: NameRequest,
-    pub status_sequence: u32,
-    pub reserved2: u32,
-    pub name_status: NameStatus,
-    pub xp_request_sequence: u32,
-    pub reserved3: u32,
-    pub total_xp_request: TotalXpRequest,
-    pub xp_status_sequence: u32,
-    pub reserved4: u32,
-    pub total_xp_status: TotalXpStatus,
     pub cache_request_sequence: u32,
     pub reserved17: u32,
     pub cache_request: CacheRequest,
@@ -951,10 +891,6 @@ impl Shared<'_> {
     }
 
     seqlocked!(sequence, layout: Layout; write write);
-    seqlocked!(request_sequence, name_request: NameRequest; request write_name_request, read_name_request(1));
-    seqlocked!(status_sequence, name_status: NameStatus; reply write_name_status, read_name_status);
-    seqlocked!(xp_request_sequence, total_xp_request: TotalXpRequest; request write_total_xp_request, read_total_xp_request(1));
-    seqlocked!(xp_status_sequence, total_xp_status: TotalXpStatus; reply write_total_xp_status, read_total_xp_status);
     seqlocked!(cache_request_sequence, cache_request: CacheRequest; request write_cache_request, read_cache_request(1));
     seqlocked!(cache_reply_sequence, cache_reply: CacheReply; fill write_cache_reply_with);
     seqlocked!(worker_request_sequence, worker_request: WorkerRequest; request write_worker_request, read_worker_request(100));
@@ -1094,10 +1030,6 @@ mod tests {
         assert_eq!(size_of::<WorldLayout>(), 128);
         assert_eq!(size_of::<WorldSelectLayout>(), 26 * 4);
         assert_eq!(offset_of!(Layout, interfaces), 16 + 16 + 24 + 16 + 32);
-        assert_eq!(size_of::<NameRequest>(), 8 + 48);
-        assert_eq!(size_of::<NameStatus>(), 8 + 24);
-        assert_eq!(size_of::<TotalXpRequest>(), 16);
-        assert_eq!(size_of::<TotalXpStatus>(), 8);
         assert_eq!(
             size_of::<CameraLayout>() + size_of::<MinimapLayout>(),
             7 * 4
@@ -1110,7 +1042,7 @@ mod tests {
         assert_eq!(size_of::<PathLayout>(), 4 * 4);
         assert_eq!(size_of::<MenuStateLayout>(), 36 * 4);
         assert_eq!(
-            offset_of!(LayoutMemory, request_sequence),
+            offset_of!(LayoutMemory, cache_request_sequence),
             8 + 104 + 96 + 128 + 104 + 28 + 96 + 36 + 40 + 8 + 4 + 96 + 32 + 16 + 144 + 4
         );
         let entry = MENU_OPTION_SIZE + MENU_TARGET_SIZE + 28;
@@ -1163,36 +1095,6 @@ mod tests {
             assert!(!read.has(part::GAME_STATE | part::VARPS));
             assert_eq!(read, layout);
         }
-    }
-
-    #[test]
-    fn name_requests_and_status_round_trip() {
-        let mut memory = memory();
-        let ptr = memory.as_mut_ptr();
-        let shared = create(ptr);
-        assert_eq!(
-            shared.read_name_request(),
-            Some((0, NameRequest::default()))
-        );
-        let request = NameRequest {
-            enabled: 1,
-            display: crate::read::short_string(b"Test\xc2\xa0Player").unwrap(),
-            account: crate::read::short_string(b"p_4i_n").unwrap(),
-            ..NameRequest::default()
-        };
-        let sequence = shared.write_name_request(&request);
-        assert_eq!(sequence, 2);
-        assert_eq!(shared.read_name_request(), Some((2, request)));
-        assert_eq!(shared.write_name_request(&request), 4);
-
-        let status = NameStatus {
-            sequence: 4,
-            status: name_status::KEPT,
-            real: [1; 24],
-        };
-        shared.write_name_status(&status);
-        assert_eq!(shared.read_name_status(1), Some(status));
-        assert_eq!(shared.read(1), Ok(Layout::default()));
     }
 
     #[test]

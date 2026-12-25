@@ -3,10 +3,16 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub const ICON_SIZE: usize = 30;
 const MAX_ITEMS: usize = 200;
 const MAX_TEXT: usize = 200;
+const MAX_EDIT: usize = 64;
 const MAX_OPTIONS: usize = 24;
 const MAX_GAP: i32 = 500;
+const MAX_BOX: i32 = 2000;
 const MAX_CELLS: usize = 400;
 const MAX_TABS: usize = 4;
+const MAX_COLUMNS: usize = 6;
+const MAX_ROWS: usize = 600;
+const MAX_PARTS: usize = 8;
+const MAX_LINES: usize = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -40,9 +46,20 @@ pub enum Font {
     Bold,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonStyle {
+    #[default]
+    Normal,
+    Flat,
+    Raised,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     pub id: i32,
+    #[serde(default)]
+    pub sprite: Option<i32>,
     pub count: i32,
     pub name: String,
     #[serde(default)]
@@ -53,10 +70,54 @@ impl Cell {
     fn checked(self) -> Self {
         Self {
             id: self.id.max(0),
+            sprite: self.sprite.map(|sprite| sprite.max(0)),
             count: self.count.max(0),
             name: clean(&self.name),
             color: self.color.map(|color| color & 0xff_ffff),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub width: i32,
+    #[serde(default)]
+    pub sorted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub text: String,
+    #[serde(default)]
+    pub color: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    pub cells: Vec<Vec<Part>>,
+    #[serde(default)]
+    pub selected: bool,
+}
+
+impl Row {
+    fn checked(self, columns: usize) -> Result<Self, String> {
+        if self.cells.len() != columns || self.cells.iter().any(|cell| cell.len() > MAX_PARTS) {
+            return Err(format!(
+                "a table's row needs {columns} cells of at most {MAX_PARTS} parts"
+            ));
+        }
+        let part = |part: Part| Part {
+            text: clean(&part.text),
+            color: part.color.map(|color| color & 0xff_ffff),
+        };
+        let cells = self.cells.into_iter();
+        Ok(Self {
+            cells: cells
+                .map(|cell| cell.into_iter().map(part).collect())
+                .collect(),
+            selected: self.selected,
+        })
     }
 }
 
@@ -88,6 +149,8 @@ pub enum Item {
     },
     Button {
         text: String,
+        #[serde(default)]
+        style: ButtonStyle,
     },
     Dropdown {
         name: String,
@@ -100,6 +163,17 @@ pub enum Item {
         max: i32,
         value: i32,
     },
+    Edit {
+        name: String,
+        text: String,
+    },
+    Number {
+        name: String,
+        min: i32,
+        max: i32,
+        value: i32,
+        steps: bool,
+    },
     Tabs {
         names: Vec<String>,
         selected: u32,
@@ -110,6 +184,22 @@ pub enum Item {
     },
     Grid {
         cells: Vec<Cell>,
+    },
+    Box {
+        title: String,
+        #[serde(default)]
+        height: Option<i32>,
+    },
+    BoxEnd,
+    Table {
+        columns: Vec<Column>,
+        rows: Vec<Row>,
+    },
+    Modal {
+        title: String,
+        lines: Vec<String>,
+        no: String,
+        yes: String,
     },
 }
 
@@ -150,7 +240,10 @@ impl Item {
                 label: clean(&label),
                 checked,
             },
-            Self::Button { text } => Self::Button { text: clean(&text) },
+            Self::Button { text, style } => Self::Button {
+                text: clean(&text),
+                style,
+            },
             Self::Dropdown {
                 name,
                 options,
@@ -165,6 +258,28 @@ impl Item {
                     name: clean(&name),
                     options: options.iter().map(|option| clean(option)).collect(),
                     selected,
+                }
+            }
+            Self::Edit { name, text } => Self::Edit {
+                name: clean(&name),
+                text: clean(&text).chars().take(MAX_EDIT).collect(),
+            },
+            Self::Number {
+                name,
+                min,
+                max,
+                value,
+                steps,
+            } => {
+                if min > max {
+                    return Err(format!("number \"{name}\" can't go from {min} to {max}"));
+                }
+                Self::Number {
+                    name: clean(&name),
+                    min,
+                    max,
+                    value: value.clamp(min, max),
+                    steps,
                 }
             }
             Self::Slider {
@@ -192,6 +307,48 @@ impl Item {
                     selected,
                 }
             }
+            Self::Box { title, height } => Self::Box {
+                title: clean(&title),
+                height: height.map(|height| height.clamp(0, MAX_BOX)),
+            },
+            Self::BoxEnd => Self::BoxEnd,
+            Self::Modal {
+                title,
+                lines,
+                no,
+                yes,
+            } => Self::Modal {
+                title: clean(&title),
+                lines: lines
+                    .iter()
+                    .take(MAX_LINES)
+                    .map(|line| clean(line))
+                    .collect(),
+                no: clean(&no),
+                yes: clean(&yes),
+            },
+            Self::Table { columns, rows } => {
+                if columns.is_empty() || columns.len() > MAX_COLUMNS || rows.len() > MAX_ROWS {
+                    return Err(format!(
+                        "a table needs 1 to {MAX_COLUMNS} columns and at most {MAX_ROWS} rows"
+                    ));
+                }
+                let count = columns.len();
+                Self::Table {
+                    columns: columns
+                        .into_iter()
+                        .map(|column| Column {
+                            name: clean(&column.name),
+                            width: column.width.clamp(1, 1000),
+                            sorted: column.sorted,
+                        })
+                        .collect(),
+                    rows: rows
+                        .into_iter()
+                        .map(|row| row.checked(count))
+                        .collect::<Result<_, _>>()?,
+                }
+            }
             Self::Item { item, text } => Self::Item {
                 item: item.checked(),
                 text: clean(&text),
@@ -217,6 +374,18 @@ pub fn checked(items: Vec<Item>) -> Result<Vec<Item>, String> {
             "{} items were drawn; a panel holds {MAX_ITEMS}",
             items.len()
         ));
+    }
+    let mut open = false;
+    for item in &items {
+        match item {
+            Item::Box { .. } | Item::Table { .. } | Item::Modal { .. } if open => {
+                return Err("a box can't hold another box, a table or a modal".into());
+            }
+            Item::BoxEnd if !open => return Err("a box ends that never started".into()),
+            Item::Box { .. } => open = true,
+            Item::BoxEnd => open = false,
+            _ => {}
+        }
     }
     items.into_iter().map(Item::checked).collect()
 }
@@ -288,6 +457,38 @@ mod tests {
         );
         assert!(checked(vec![slider(3, 3)]).is_err());
         assert!(checked(vec![slider(i32::MIN, i32::MAX)]).is_err());
+        let number = |min, max| Item::Number {
+            name: "n".into(),
+            min,
+            max,
+            value: 99,
+            steps: true,
+        };
+        assert!(checked(vec![number(5, 4)]).is_err());
+        let Ok([Item::Number { value: 9, .. }]) = checked(vec![number(1, 9)]).as_deref() else {
+            panic!("a number stays in its range");
+        };
+        let start = || Item::Box {
+            title: "b".into(),
+            height: Some(-1),
+        };
+        assert!(checked(vec![start(), Item::BoxEnd, start(), Item::BoxEnd]).is_ok());
+        assert!(checked(vec![start(), start()]).is_err());
+        assert!(checked(vec![Item::BoxEnd]).is_err());
+        let table = |cells: usize| Item::Table {
+            columns: vec![Column {
+                name: "World".into(),
+                width: 1,
+                sorted: true,
+            }],
+            rows: vec![Row {
+                cells: vec![Vec::new(); cells],
+                selected: false,
+            }],
+        };
+        assert!(checked(vec![table(1)]).is_ok());
+        assert!(checked(vec![table(2)]).is_err());
+        assert!(checked(vec![start(), table(1), Item::BoxEnd]).is_err());
         let empty = Item::Dropdown {
             name: "d".into(),
             options: Vec::new(),
@@ -296,6 +497,7 @@ mod tests {
         assert!(checked(vec![empty]).is_err());
         let cell = Cell {
             id: 995,
+            sprite: Some(-1),
             count: -1,
             name: "Coins\u{e9}".into(),
             color: Some(-1),
@@ -305,6 +507,7 @@ mod tests {
             checked(grid(vec![cell.clone()])),
             Ok(grid(vec![Cell {
                 id: 995,
+                sprite: Some(0),
                 count: 0,
                 name: "Coins?".into(),
                 color: Some(0xff_ffff),

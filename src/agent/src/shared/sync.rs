@@ -11,7 +11,7 @@ use windows::{
 use ipc::{unload_event_name, work_event_name, worker_reply_event_name};
 
 use super::windows::wide;
-use crate::client::{cursor, unload::unload};
+use crate::client::{cursor::CURSOR, input_block::BLOCK, unload::unload};
 
 const SAVE_CHECK: Duration = Duration::from_millis(500);
 
@@ -47,7 +47,8 @@ impl Events {
                 agent_log!("Waiting for events failed, stopping the listener.");
                 return;
             }
-            cursor::save_when_settled();
+            CURSOR.save_when_settled();
+            BLOCK.save_when_settled();
         }
     }
 }

@@ -254,10 +254,19 @@ fn script_model(m: crate::EntityModel) -> ScriptModel {
 }
 
 #[derive(Serialize)]
-struct ScriptResponse {
+pub(crate) struct ScriptResponse {
     ok: bool,
     #[serde(flatten)]
     response: crate::http::Response,
+}
+
+impl ScriptResponse {
+    pub(crate) fn new(response: crate::http::Response) -> Self {
+        Self {
+            ok: (200..300).contains(&response.status),
+            response,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -309,7 +318,7 @@ impl From<crate::landmass::Route> for WorldRoute {
     }
 }
 
-fn to_lua<T: Serialize>(lua: &Lua, value: &T) -> mlua::Result<mlua::Value> {
+pub(crate) fn to_lua<T: Serialize>(lua: &Lua, value: &T) -> mlua::Result<mlua::Value> {
     lua.to_value_with(
         value,
         SerializeOptions::new()
@@ -469,7 +478,17 @@ fn color_arg(t: &mlua::Table) -> mlua::Result<decode::shapes::Color> {
     Ok([c.r, c.g, c.b, c.a])
 }
 
-fn world_shape(t: &mlua::Table) -> mlua::Result<decode::shapes::Shape> {
+fn shape_points(t: &mlua::Table) -> mlua::Result<Vec<[i32; 2]>> {
+    t.get::<Vec<mlua::Table>>("points")?
+        .iter()
+        .map(|point| {
+            let at = |axis| point.get::<f64>(axis).map(|at| at.round() as i32);
+            Ok([at("x")?, at("y")?])
+        })
+        .collect()
+}
+
+pub(crate) fn world_shape(t: &mlua::Table) -> mlua::Result<decode::shapes::Shape> {
     let kind: String = t.get("kind")?;
     if kind == "loc" {
         let transparent = |name: &str| -> mlua::Result<decode::shapes::Color> {
@@ -507,6 +526,17 @@ fn world_shape(t: &mlua::Table) -> mlua::Result<decode::shapes::Shape> {
             text: t.get("text")?,
             color,
             bold: t.get::<Option<bool>>("bold")?.unwrap_or(false),
+            centered: t.get::<Option<bool>>("centered")?.unwrap_or(false),
+        }),
+        "screen_path" => Ok(decode::shapes::Shape::ScreenPath {
+            points: shape_points(t)?,
+            color,
+            width: t.get::<Option<u8>>("width")?.unwrap_or(2),
+            closed: t.get::<Option<bool>>("closed")?.unwrap_or(false),
+        }),
+        "screen_fill" => Ok(decode::shapes::Shape::ScreenFill {
+            points: shape_points(t)?,
+            color,
         }),
         _ => Err(mlua::Error::RuntimeError(format!(
             "unknown debug shape kind: {kind}"
@@ -1526,6 +1556,7 @@ pub fn load_plugin(
     pid: Option<u32>,
     print: impl FnMut(String) + 'static,
     interrupt: impl Fn() -> Result<(), String> + 'static,
+    extend: impl FnOnce(&Lua) -> mlua::Result<()>,
 ) -> mlua::Result<(Lua, mlua::Value)> {
     const NAME: &str = "main.luau";
     let lua = new_lua()?;
@@ -1573,6 +1604,7 @@ pub fn load_plugin(
         crate::plugins::data::save(&dir, &name, &value).map_err(runtime)
     })?;
     globals.set("plugin_save", save)?;
+    extend(&lua)?;
     lua.sandbox(true)?;
     let value = lua
         .load(source.main)
@@ -2464,16 +2496,7 @@ fn install(
                     }
                 };
                 Ok(match crate::http::request(&request) {
-                    Ok(response) => (
-                        to_lua(
-                            lua,
-                            &ScriptResponse {
-                                ok: (200..300).contains(&response.status),
-                                response,
-                            },
-                        )?,
-                        None,
-                    ),
+                    Ok(response) => (to_lua(lua, &ScriptResponse::new(response))?, None),
                     Err(error) => (mlua::Value::Nil, Some(error)),
                 })
             },
@@ -2663,6 +2686,15 @@ mod tests {
                 text: "Alching".into(),
                 color: [255, 0, 255, 255],
                 bold: true,
+                centered: false,
+            }
+        );
+        let fill = "{ kind = 'screen_fill', points = { { x = 1.6, y = 2 }, { x = 3, y = 4 } }, r = 1, g = 2, b = 3 }";
+        assert_eq!(
+            shape(fill).unwrap(),
+            decode::shapes::Shape::ScreenFill {
+                points: vec![[2, 2], [3, 4]],
+                color: [1, 2, 3, 255],
             }
         );
         let loc = shape("{ kind = 'loc', loc_kind = 10, x = 3200, y = 3201, id = 99, faces = { r = 255, g = 255, b = 0, a = 70 } }").unwrap();
@@ -3359,7 +3391,7 @@ mod tests {
             settings: &[],
             data: PathBuf::new(),
         };
-        load_plugin(source, None, |_| {}, || Ok(())).unwrap();
+        load_plugin(source, None, |_| {}, || Ok(()), |_| Ok(())).unwrap();
     }
 
     #[test]

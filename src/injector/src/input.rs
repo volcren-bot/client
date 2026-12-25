@@ -363,7 +363,7 @@ fn key_lparam(vk: u32, down: bool) -> LPARAM {
     let extended = matches!(vk, 0x21..=0x28 | 0x2c..=0x2e | 0x5b..=0x5d | 0x6f | 0x90) as isize;
     let lparam = 1 | scancode << 16 | extended << 24;
     if down {
-        lparam
+        lparam | input::SYNTHETIC_KEY
     } else {
         lparam | 1 << 30 | 1 << 31
     }

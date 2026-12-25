@@ -15,6 +15,7 @@ use crate::ui::{theme, widgets};
 const ACTIONS_WIDTH: Pixels = px(90.0);
 const INPUT_WIDTH: Pixels = px(300.0);
 const DIALOG_PADDING: Pixels = px(8.0);
+const PLUGIN_HOSTS: [&str; 2] = ["togcrowdsourcing.com", "www.togcrowdsourcing.com"];
 const MAX_USER_ENTRIES: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,6 +89,7 @@ impl Whitelist {
                 builtin.push(host);
             }
         }
+        builtin.extend(PLUGIN_HOSTS.map(str::to_owned));
         Self {
             builtin,
             user: user
@@ -208,7 +210,7 @@ impl Page {
             .gap(theme::LINE_GAP)
             .child(widgets::heading("HTTP whitelist"))
             .child(widgets::weak(
-                "Scripts can only make HTTP requests to these hosts. Redirects to any other host are refused.",
+                "Scripts and plugins can only make HTTP requests to these hosts. Redirects to any other host are refused.",
             ))
             .child(widgets::warning("Don't add hosts you don't trust."))
             .child(
@@ -299,7 +301,7 @@ fn render_dialog(
         .border_color(theme::BORDER)
         .child(widgets::heading("Add URL"))
         .child(widgets::separator())
-        .child("A host or URL scripts may send requests to. Use *.example.com for every subdomain.")
+        .child("A host or URL scripts and plugins may send requests to. Use *.example.com for every subdomain.")
         .child(Input::new(input).small().w(INPUT_WIDTH))
         .when_some(draft.error.clone(), |this, error| {
             this.child(widgets::error(error))

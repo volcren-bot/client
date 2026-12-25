@@ -1,4 +1,9 @@
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{
+    atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed},
+    Mutex, PoisonError,
+};
+
+use decode::plugins::ButtonStyle;
 
 use super::{
     controls::{Face, Font, Image, Label, Tabs},
@@ -25,6 +30,7 @@ static ICONS: Tabs = Tabs::new();
 static PRESSES: AtomicI32 = AtomicI32::new(0);
 static LEVEL: AtomicI32 = AtomicI32::new(40);
 static FRUIT_PICKED: AtomicUsize = AtomicUsize::new(1);
+static TYPED: Mutex<String> = Mutex::new(String::new());
 static TICKED: AtomicBool = AtomicBool::new(true);
 
 pub struct Gallery;
@@ -76,6 +82,17 @@ impl Plugin for Gallery {
         panel.checkbox("Checkbox", TICKED.load(Relaxed), |on| {
             TICKED.store(on, Relaxed)
         });
+        panel.header("Typing");
+        let typed = TYPED.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        panel.edit("Text", &typed, |text| {
+            text.clone_into(&mut TYPED.lock().unwrap_or_else(PoisonError::into_inner))
+        });
+        panel.number("Number", 0..=100, level, |value| {
+            LEVEL.store(value, Relaxed)
+        });
+        panel.spinner("Spinner", 0..=100, level, |value| {
+            LEVEL.store(value, Relaxed)
+        });
         panel.header("Buttons");
         panel.value("Pressed", &PRESSES.load(Relaxed).to_string());
         panel.columns(3, |panel, column| {
@@ -85,6 +102,21 @@ impl Plugin for Gallery {
                 _ => Face::both(gear, "Both"),
             };
             panel.button(face, "Button", press);
+        });
+        panel.columns(3, |panel, column| {
+            let (style, text) = [
+                (ButtonStyle::Flat, "Flat"),
+                (ButtonStyle::Raised, "Raised"),
+                (ButtonStyle::Raised, "+"),
+            ][column as usize];
+            panel.styled_button(style, Face::text(text), text, press);
+        });
+        panel.boxed("Box", Some(140), |panel| {
+            for row in 1..=12 {
+                panel.checkbox(format!("Row {row}"), TICKED.load(Relaxed), |on| {
+                    TICKED.store(on, Relaxed)
+                });
+            }
         });
         panel.header("Icon tabs");
         let tabs = [("Gear", Face::icon(gear)), ("Sound", Face::icon(speaker))];

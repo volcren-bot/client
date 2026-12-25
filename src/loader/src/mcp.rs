@@ -609,7 +609,7 @@ fn snippet_path(workspace: &Path, pid: u32, source: &str) -> Result<PathBuf, Str
 const TALK: &str = include_str!("mcp/talk.luau");
 const INTERACT: &str = include_str!("mcp/interact.luau");
 const OPEN_BANK: &str = include_str!("mcp/open_bank.luau");
-const SOLVE_PUZZLE: &str = include_str!("mcp/solve_puzzle.luau");
+const SOLVE_PUZZLE: &str = injector::plugins::SOLVE_PUZZLE;
 const TRAVEL: &str = include_str!("mcp/travel.luau");
 
 fn builtin(

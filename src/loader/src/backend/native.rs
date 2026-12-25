@@ -6,11 +6,13 @@ use std::{
 };
 
 use injector::{
-    Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage, plugins::Plugin,
+    Connection, GameState, Item, LoadReport, Overlay, PacketPage,
+    http::Response,
+    plugins::{Plugin, PluginRequest},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::{Scan, Settings, Target};
+use super::{Scan, Settings, Target, plugin_args};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Location;
@@ -92,20 +94,20 @@ pub fn plugins(_target: &Target, settings: &Settings) -> Result<Vec<Plugin>, Str
     helper_call(settings, &["bundled-plugins"])
 }
 
-pub fn install_plugin(
+pub fn install_plugins(
     _target: &Target,
     settings: &Settings,
-    id: &str,
+    ids: &[String],
 ) -> Result<Vec<Plugin>, String> {
-    helper_call(settings, &["install-plugin", id])
+    helper_call(settings, &plugin_args("install-plugins", ids))
 }
 
-pub fn uninstall_plugin(
+pub fn uninstall_plugins(
     _target: &Target,
     settings: &Settings,
-    id: &str,
+    ids: &[String],
 ) -> Result<Vec<Plugin>, String> {
-    helper_call(settings, &["uninstall-plugin", id])
+    helper_call(settings, &plugin_args("uninstall-plugins", ids))
 }
 
 pub fn plugins_folder(_target: &Target, settings: &Settings) -> Result<PathBuf, String> {
@@ -119,6 +121,22 @@ pub fn load(target: &Target, settings: &Settings) -> Result<LoadReport, String> 
 
 pub fn unload(target: &Target, _settings: &Settings) -> Result<(), String> {
     injector::unload(target.client.pid)
+}
+
+pub fn plugin_request(
+    target: &Target,
+    _settings: &Settings,
+) -> Result<Option<PluginRequest>, String> {
+    injector::plugins::request(target.client.pid)
+}
+
+pub fn plugin_answer(
+    target: &Target,
+    _settings: &Settings,
+    id: u64,
+    answer: &Result<Response, String>,
+) -> Result<(), String> {
+    injector::plugins::answer(target.client.pid, id, answer.clone())
 }
 
 pub fn agent_log(
@@ -139,14 +157,6 @@ pub fn agent_status(target: &Target, settings: &Settings) -> Result<Option<Conne
 
 pub fn state(target: &Target, _settings: &Settings) -> Result<GameState, String> {
     injector::game_state(target.client.pid)
-}
-
-pub fn set_display_name(
-    target: &Target,
-    _settings: &Settings,
-    name: &str,
-) -> Result<DisplayName, String> {
-    injector::set_display_name(target.client.pid, name)
 }
 
 pub fn proxy(target: &Target, _settings: &Settings) -> Result<injector::ProxyStatus, String> {

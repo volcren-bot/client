@@ -1,0 +1,14 @@
+{
+	"name": "Tears of Guthix",
+	"version": "1.0.0",
+	"order": 3,
+	"consent": "This plugin sends the streams you see, your current world number and your IP address to togcrowdsourcing.com, a website that VOLCREN doesn't control or verify.\n\nDo you want to use it?",
+	"settings": {
+		"fields": [
+			{ "kind": "label", "label": "World list" },
+			{ "id": "only_optimal", "kind": "check", "label": "Only show the best worlds", "default": false },
+			{ "id": "hide_pvp", "kind": "check", "label": "Hide PvP worlds", "default": true },
+			{ "id": "hide_high_risk", "kind": "check", "label": "Hide high risk worlds", "default": false }
+		]
+	}
+}

@@ -1,0 +1,17 @@
+{
+	"name": "Puzzle Solver",
+	"version": "1.0.0",
+	"order": 4,
+	"settings": {
+		"fields": [
+			{ "kind": "label", "label": "Puzzle boxes" },
+			{ "id": "show_moves", "kind": "check", "label": "Show the next moves", "default": true },
+			{ "id": "style", "kind": "choice", "label": "Style", "options": ["Arrows", "Dots"], "default": "Arrows" },
+			{ "id": "moves", "kind": "number", "label": "Moves to show", "min": 1, "max": 8, "default": 4 },
+			{ "kind": "label", "label": "Light boxes" },
+			{ "id": "show_buttons", "kind": "check", "label": "Highlight the buttons", "default": true },
+			{ "kind": "label", "label": "Both" },
+			{ "id": "show_left", "kind": "check", "label": "Show what's left above it", "default": true }
+		]
+	}
+}

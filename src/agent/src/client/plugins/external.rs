@@ -7,7 +7,7 @@ use std::{
 use decode::plugins::{self as wire, Drawing, Entry, Item, Listing};
 use ipc::{
     block::Fetch,
-    plugins::{self, Plugins, Press, Shown, MAX_PLUGINS},
+    plugins::{self, Plugins, Press, Shown, Text, MAX_PLUGINS},
     Mapped,
 };
 use windows::{
@@ -27,7 +27,7 @@ use windows::{
 use super::{
     super::{agent_log::now_ms, writer::Owner},
     controls::{Face, Font, Label},
-    panel::Panel,
+    panel::{Panel, Picked},
     Icon, Plugin,
 };
 
@@ -287,7 +287,7 @@ impl Plugin for External {
 
     fn draw(&self, panel: &mut Panel) {
         match self.drawing() {
-            Some(drawing) => draw_items(panel, self.at, &drawing),
+            Some(drawing) => draw_items(panel, self.at, drawing.number, &drawing.items, 0),
             None => panel.label("Loading..."),
         }
     }
@@ -300,17 +300,24 @@ fn press(press: Press) {
     });
 }
 
-fn draw_items(panel: &mut Panel, at: Shown, drawing: &Drawing) {
-    for (index, item) in (0..).zip(&drawing.items) {
-        let number = drawing.number;
-        let send = move |value: i32| {
+fn draw_items(panel: &mut Panel, at: Shown, number: u32, items: &[Item], first: u32) {
+    let mut boxed = 0;
+    for (index, item) in (first..).zip(items) {
+        if boxed > 0 {
+            boxed -= 1;
+            continue;
+        }
+        let use_item = move |value, text| {
             press(Press {
                 shown: at,
                 drawing: number,
                 item: index,
                 value,
+                text,
             })
         };
+        let send = move |value: i32| use_item(value, Text::default());
+        let type_text = move |text: &str| use_item(0, Text::new(text));
         match item {
             Item::Label {
                 text,
@@ -337,7 +344,9 @@ fn draw_items(panel: &mut Panel, at: Shown, drawing: &Drawing) {
             Item::Checkbox { label, checked } => {
                 panel.checkbox(label.as_str(), *checked, move |on| send(on.into()))
             }
-            Item::Button { text } => panel.button(Face::text(text.as_str()), text, move || send(0)),
+            Item::Button { text, style } => {
+                panel.styled_button(*style, Face::text(text.as_str()), text, move || send(0));
+            }
             Item::Dropdown {
                 name,
                 options,
@@ -354,6 +363,21 @@ fn draw_items(panel: &mut Panel, at: Shown, drawing: &Drawing) {
                 max,
                 value,
             } => panel.slider(name, *min..=*max, *value, send),
+            Item::Edit { name, text } => panel.edit(name, text, move |text| type_text(text)),
+            Item::Number {
+                name,
+                min,
+                max,
+                value,
+                steps,
+            } => {
+                let draw = if *steps {
+                    Panel::spinner
+                } else {
+                    Panel::number
+                };
+                draw(panel, name, *min..=*max, *value, send);
+            }
             Item::Tabs { names, selected } => {
                 let faces: Vec<(&str, Face)> = names
                     .iter()
@@ -361,6 +385,28 @@ fn draw_items(panel: &mut Panel, at: Shown, drawing: &Drawing) {
                     .collect();
                 panel.tab_row(&faces, *selected as usize, move |tab| send(tab as i32));
             }
+            Item::Box { title, height } => {
+                let inside = &items[(index - first) as usize + 1..];
+                let end = inside.iter().position(|item| *item == Item::BoxEnd);
+                let inside = &inside[..end.unwrap_or(inside.len())];
+                boxed = inside.len();
+                panel.boxed(title, *height, |panel| {
+                    draw_items(panel, at, number, inside, index + 1)
+                });
+            }
+            Item::BoxEnd => {}
+            Item::Modal {
+                title,
+                lines,
+                no,
+                yes,
+            } => panel.modal(title, lines, [no, yes], move |yes| send(yes as i32)),
+            Item::Table { columns, rows } => panel.table(columns, rows, move |picked| {
+                send(match picked {
+                    Picked::Row(row) => row as i32,
+                    Picked::Column(column) => -1 - column as i32,
+                })
+            }),
             Item::Item { item, text } => panel.item(item, text),
             Item::Grid { cells } => panel.grid(cells, move |cell| send(cell as i32)),
         }

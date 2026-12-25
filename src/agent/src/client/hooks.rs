@@ -28,7 +28,7 @@ use windows::{
             WindowsAndMessaging::{
                 CallWindowProcW, GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
                 WM_CHAR, WM_IME_NOTIFY, WM_IME_SETCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-                WM_MOUSEMOVE, WNDPROC,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WNDPROC,
             },
         },
     },
@@ -39,6 +39,7 @@ use super::graphics::{
     draw_cursor, draw_overlay, load_opengl_extensions, read_frame, release_frame_buffers,
     restore_state,
 };
+use super::input_block::{Block, BLOCK};
 use super::offsets::{
     find_actor_lists, find_actor_names, find_actor_path, find_actor_position,
     find_animation_height, find_appearance_decoder, find_camera, find_chat, find_client,
@@ -63,7 +64,7 @@ use crate::shared::{
     memory::{memory_manager, try_memory_manager, MemoryManager, MEMORY_MANAGER},
     sync::Events,
 };
-use ipc::input::{ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, NAME_MESSAGE, TOTAL_XP_MESSAGE};
+use ipc::input::{ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, SYNTHETIC_KEY};
 use ipc::packets::Name;
 use ipc::state::{
     part, CameraLayout, ChatLayout, CollisionLayout, GroundItemsLayout, InterfaceLayout, Layout,
@@ -72,6 +73,7 @@ use ipc::state::{
 };
 use ipc::{image_fits, overlay_mode, IMAGE_DATA_SIZE};
 
+const KEY_WAS_DOWN: isize = 1 << 30;
 const MODIFIER_KEYS: [u8; 3] = [0x10, 0x11, 0x12];
 static KEYBOARD_MODIFIERS: Mutex<[bool; 3]> = Mutex::new([false; 3]);
 static LAST_CHAR: AtomicU8 = AtomicU8::new(0);
@@ -147,9 +149,10 @@ unsafe extern "system" fn hooked_wndproc(
 }
 
 static LAST_SYNTHETIC_MOUSE: AtomicU64 = AtomicU64::new(0);
+static PRESS_KEPT: AtomicBool = AtomicBool::new(false);
 
 fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
-    use ipc::input::{MOUSE_FIRST, MOUSE_LAST, REAL_MOUSE_BLOCK_MS, SYNTHETIC};
+    use ipc::input::{MOUSE_FIRST, MOUSE_LAST, REAL_MOUSE_BLOCK_MS, SWITCH_CLICK, SYNTHETIC};
     if !(MOUSE_FIRST..=MOUSE_LAST).contains(&msg) {
         return Some(wparam);
     }
@@ -163,32 +166,72 @@ fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
         LAST_SYNTHETIC_MOUSE.store(now, Ordering::Relaxed);
         return Some(WPARAM((wparam.0 as u64 & !SYNTHETIC) as usize));
     }
+    if wparam.0 as u64 & SWITCH_CLICK != 0 {
+        return Some(WPARAM((wparam.0 as u64 & !SWITCH_CLICK) as usize));
+    }
     let last = LAST_SYNTHETIC_MOUSE.load(Ordering::Relaxed);
-    (last == 0 || now.saturating_sub(last) > REAL_MOUSE_BLOCK_MS).then_some(wparam)
+    let never = BLOCK.get() == Block::Never;
+    (never || last == 0 || now.saturating_sub(last) > REAL_MOUSE_BLOCK_MS).then_some(wparam)
+}
+
+fn follow_mouse(at: LPARAM) {
+    let (x, y) = (at.0 as i16 as i32, (at.0 >> 16) as i16 as i32);
+    memory_manager().set_mouse_position(x, y);
 }
 
 unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     super::input_watch::on_message(msg, wparam, lparam);
     let synthetic = wparam.0 as u64 & ipc::input::SYNTHETIC != 0;
+    let switch_click = wparam.0 as u64 & ipc::input::SWITCH_CLICK != 0;
+    let mouse = (ipc::input::MOUSE_FIRST..=ipc::input::MOUSE_LAST).contains(&msg);
+    let real = mouse && !synthetic && !switch_click;
     let Some(wparam) = filter_mouse(msg, wparam) else {
+        super::plugins::on_user_mouse(msg, wparam.0, lparam.0 as u32, true);
+        if super::plugins::is_press(msg) {
+            PRESS_KEPT.store(true, Ordering::Relaxed);
+        }
         return LRESULT(0);
     };
-    super::plugins::on_mouse(msg, wparam.0, synthetic);
+    if real && super::plugins::switching() {
+        if msg == WM_MOUSEMOVE {
+            follow_mouse(lparam);
+        }
+        return LRESULT(0);
+    }
+    if real {
+        super::plugins::on_user_mouse(msg, wparam.0, lparam.0 as u32, false);
+        if super::plugins::is_press(msg) {
+            PRESS_KEPT.store(false, Ordering::Relaxed);
+        }
+        if msg == WM_LBUTTONUP && PRESS_KEPT.swap(false, Ordering::Relaxed) {
+            return LRESULT(0);
+        }
+    } else if mouse && synthetic {
+        super::plugins::on_script_mouse(msg, wparam.0, lparam.0 as u32);
+    }
     match msg {
         MODIFIERS_MESSAGE => toggle_modifiers(hwnd, wparam),
-        NAME_MESSAGE => super::name::on_request(),
-        TOTAL_XP_MESSAGE => super::total_xp::on_request(),
         CACHE_MESSAGE => super::cache::on_request(),
         ACT_MESSAGE => super::act::on_request(),
         WM_KILLFOCUS => release_modifiers(hwnd),
         WM_IME_SETCONTEXT | WM_IME_NOTIFY => {}
         WM_KEYDOWN => {
+            let synthetic = lparam.0 & SYNTHETIC_KEY != 0;
+            let lparam = LPARAM(lparam.0 & !SYNTHETIC_KEY);
+            let repeated = lparam.0 & KEY_WAS_DOWN != 0;
+            if super::plugins::on_key(wparam.0, repeated, synthetic) {
+                return LRESULT(0);
+            }
             if KEYBOARD_MODIFIERS.lock().unwrap().contains(&true) {
                 LAST_CHAR.store(wparam.0 as u8, Ordering::Relaxed);
             }
             return call_original(hwnd, msg, wparam, lparam);
         }
         WM_CHAR => {
+            if super::plugins::on_char(wparam.0) {
+                return LRESULT(0);
+            }
+            let lparam = LPARAM(lparam.0 & !SYNTHETIC_KEY);
             let held = *KEYBOARD_MODIFIERS.lock().unwrap();
             let wparam = if held.contains(&true) {
                 modified_char(LAST_CHAR.load(Ordering::Relaxed), held)
@@ -198,8 +241,9 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             return call_original(hwnd, msg, wparam, lparam);
         }
         WM_MOUSEMOVE => {
-            let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
-            memory_manager().set_mouse_position(x, y);
+            if !switch_click {
+                follow_mouse(lparam);
+            }
             return call_original(hwnd, msg, wparam, lparam);
         }
         _ => return call_original(hwnd, msg, wparam, lparam),
@@ -291,7 +335,7 @@ unsafe fn draw_frame() {
     }
 
     let fits = image_fits(width, height);
-    let cursor = super::cursor::get();
+    let cursor = super::cursor::CURSOR.get();
     let (mouse, dest, overlay) = {
         let mem_manager = memory_manager();
         mem_manager.set_viewport(offset_x, offset_y, width, height, window_height);
@@ -393,10 +437,10 @@ pub unsafe fn unhook_all() {
     unhook_wndproc();
     unhook_wgl_swap_buffers();
     super::frame::unhook();
+    super::plugins::unhook();
     super::name::unhook_decoder();
     super::total_xp::unhook();
     super::packets::unhook();
-    super::plugins::unhook();
     super::script_runs::unhook();
     super::varc_log::unhook();
     super::item_log::unhook();
@@ -1063,7 +1107,8 @@ pub unsafe extern "system" fn start(lparam: *mut c_void) -> u32 {
     super::agent_log::log_panics();
     let result = catch_unwind(AssertUnwindSafe(|| {
         super::proxy::start(pid);
-        super::cursor::load();
+        super::cursor::CURSOR.load();
+        super::input_block::BLOCK.load();
         let _ = MEMORY_MANAGER.set(Mutex::new(MemoryManager::create_map(pid)));
         super::world_shapes::create(pid);
         super::plugins::create_external(pid);
