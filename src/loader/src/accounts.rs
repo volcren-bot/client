@@ -345,6 +345,12 @@ impl Accounts {
         self.change_saved(index, |entry| toggle(&mut entry.house, kind, built));
     }
 
+    pub fn set_house_box(&mut self, index: usize, tier: Option<injector::house::BoxTier>) {
+        self.change_saved(index, |entry| {
+            injector::house::BoxTier::save(&mut entry.house, tier)
+        });
+    }
+
     pub fn set_house(&mut self, index: usize, pieces: Vec<String>) {
         self.change_saved(index, |entry| entry.house = pieces.clone());
     }

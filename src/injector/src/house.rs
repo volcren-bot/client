@@ -4,8 +4,10 @@ use crate::Loc;
 
 pub const EXIT_PORTAL: i32 = 4525;
 
+pub const BOX: &str = "box";
+
 pub const PIECES: &[(&str, &str, &[&str])] = &[
-    ("box", "Basic jewellery box", &["Jewellery Box"]),
+    (BOX, "Jewellery box", &["Jewellery Box"]),
     ("glory", "Mounted glory", &["Amulet of Glory"]),
     ("cape", "Mounted mythical cape", &["Mythical cape"]),
     (
@@ -28,6 +30,61 @@ pub const PIECES: &[(&str, &str, &[&str])] = &[
     ("occult_altar", "Occult altar", &["Altar of the Occult"]),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxTier {
+    Basic,
+    Fancy,
+    Ornate,
+}
+
+impl BoxTier {
+    pub const ALL: [Self; 3] = [Self::Basic, Self::Fancy, Self::Ornate];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Basic => "Basic",
+            Self::Fancy => "Fancy",
+            Self::Ornate => "Ornate",
+        }
+    }
+
+    fn marker(self) -> Option<&'static str> {
+        match self {
+            Self::Basic => None,
+            Self::Fancy => Some("fancy_box"),
+            Self::Ornate => Some("ornate_box"),
+        }
+    }
+
+    fn of_name(name: &str) -> Option<Self> {
+        let name = name.to_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|tier| name == format!("{} jewellery box", tier.label().to_lowercase()))
+    }
+
+    pub fn saved(pieces: &[String]) -> Option<Self> {
+        let has = |kind: &str| pieces.iter().any(|piece| piece == kind);
+        if !has(BOX) {
+            return None;
+        }
+        Self::ALL
+            .into_iter()
+            .rev()
+            .find(|tier| tier.marker().is_none_or(has))
+    }
+
+    pub fn save(pieces: &mut Vec<String>, tier: Option<Self>) {
+        pieces.retain(|piece| {
+            piece != BOX && !Self::ALL.iter().any(|tier| tier.marker() == Some(piece))
+        });
+        if let Some(tier) = tier {
+            pieces.push(BOX.to_owned());
+            pieces.extend(tier.marker().map(str::to_owned));
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Survey {
     pub inside: bool,
@@ -41,19 +98,23 @@ fn named(name: &str, parts: &[&str]) -> bool {
 
 pub fn survey(in_instance: bool, locs: &[Loc]) -> Survey {
     let inside = in_instance && locs.iter().any(|loc| loc.id == EXIT_PORTAL);
-    let pieces = if inside {
-        PIECES
-            .iter()
-            .filter(|(_, _, parts)| {
-                locs.iter().any(|loc| {
-                    loc.clickable && loc.name.as_deref().is_some_and(|name| named(name, parts))
-                })
-            })
-            .map(|(kind, _, _)| (*kind).to_owned())
-            .collect()
-    } else {
-        Vec::new()
+    let names = || {
+        locs.iter()
+            .filter(|loc| loc.clickable)
+            .filter_map(|loc| loc.name.as_deref())
     };
+    let mut pieces = Vec::new();
+    if inside {
+        pieces.extend(
+            PIECES
+                .iter()
+                .filter(|(_, _, parts)| names().any(|name| named(name, parts)))
+                .map(|(kind, _, _)| (*kind).to_owned()),
+        );
+        if let Some(tier) = names().find_map(BoxTier::of_name) {
+            BoxTier::save(&mut pieces, Some(tier));
+        }
+    }
     Survey { inside, pieces }
 }
 
@@ -93,7 +154,11 @@ mod tests {
         ];
         let read = survey(true, &locs);
         assert!(read.inside);
-        assert_eq!(read.pieces, ["box", "fairy_ring", "spirit_tree", "pool"]);
+        assert_eq!(
+            read.pieces,
+            ["fairy_ring", "spirit_tree", "pool", "box", "ornate_box"]
+        );
+        assert_eq!(BoxTier::saved(&read.pieces), Some(BoxTier::Ornate));
         assert_eq!(
             survey(false, &locs),
             Survey {
@@ -102,5 +167,25 @@ mod tests {
             }
         );
         assert!(!survey(true, &locs[1..]).inside);
+    }
+
+    #[test]
+    fn a_box_tier_is_kept_beside_the_box_and_replaces_the_last_one() {
+        let mut pieces = vec!["box".to_owned(), "pool".to_owned()];
+        assert_eq!(
+            BoxTier::saved(&pieces),
+            Some(BoxTier::Basic),
+            "no marker is a basic box"
+        );
+        BoxTier::save(&mut pieces, Some(BoxTier::Fancy));
+        assert_eq!(pieces, ["pool", "box", "fancy_box"]);
+        BoxTier::save(&mut pieces, Some(BoxTier::Ornate));
+        assert_eq!(pieces, ["pool", "box", "ornate_box"]);
+        assert_eq!(BoxTier::saved(&pieces), Some(BoxTier::Ornate));
+        BoxTier::save(&mut pieces, Some(BoxTier::Basic));
+        assert_eq!(pieces, ["pool", "box"]);
+        BoxTier::save(&mut pieces, None);
+        assert_eq!(pieces, ["pool"]);
+        assert_eq!(BoxTier::saved(&pieces), None);
     }
 }

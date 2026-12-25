@@ -1,6 +1,7 @@
 use gpui_kit::component::Sizable;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement;
+use injector::house::{BOX, BoxTier, PIECES};
 
 use super::*;
 use crate::ui::{theme, widgets};
@@ -96,7 +97,10 @@ impl LoaderApp {
                 if accounts.saved_entry(index).map(|entry| &entry.hash) != Some(&hash) {
                     return;
                 }
-                let found = survey.pieces.len();
+                let found = PIECES
+                    .iter()
+                    .filter(|(kind, _, _)| survey.pieces.iter().any(|piece| piece == kind))
+                    .count();
                 accounts.set_house(index, survey.pieces);
                 Note::Read(match found {
                     0 => format!("Read from client {pid}: none of these are built."),
@@ -218,8 +222,9 @@ impl LoaderApp {
             }),
             _ => None,
         };
-        let pieces = injector::house::PIECES
+        let pieces = PIECES
             .iter()
+            .filter(|(kind, _, _)| *kind != BOX)
             .map(|&(kind, label, _)| {
                 let accounts = self.accounts.clone();
                 Checkbox::new(kind)
@@ -236,7 +241,7 @@ impl LoaderApp {
             .flex_col()
             .gap(theme::LINE_GAP)
             .child(widgets::weak(
-                "What this account's house has, so scripts can use it before they go inside. Scripts read the house's town, the Portal Nexus and a fancy or ornate jewellery box from the game themselves.",
+                "What this account's house has, so scripts can use it before they go inside. Scripts read the house's town and the Portal Nexus from the game themselves.",
             ))
             .child(
                 div()
@@ -248,7 +253,40 @@ impl LoaderApp {
                     .when(self.account_page.reading, |this| this.child(Spinner::new().small())),
             )
             .children(note)
+            .child(
+                div()
+                    .mt(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(theme::ITEM_GAP)
+                    .child("Jewellery box")
+                    .child(self.box_tier_combo(index, entry, cx)),
+            )
             .child(div().mt(px(6.0)).child(shared::two_columns(pieces)))
+    }
+
+    fn box_tier_combo(
+        &self,
+        index: usize,
+        entry: &crate::accounts::Entry,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let chosen = BoxTier::saved(&entry.house);
+        let label = |tier: Option<BoxTier>| tier.map_or("None", BoxTier::label);
+        let choices = std::iter::once(None)
+            .chain(BoxTier::ALL.map(Some))
+            .map(|tier| {
+                let app = cx.entity().downgrade();
+                widgets::Choice::new(label(tier), tier == chosen, move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        crate::script::write(&app.accounts).set_house_box(index, tier);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            })
+            .collect();
+        widgets::combo("house-box", label(chosen), choices)
     }
 
     fn render_account_transports(
@@ -365,7 +403,11 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("account-house", |app| {
             saved(app);
-            crate::accounts::snapshot_account(&app.accounts, &["glory", "pool"], &[]);
+            crate::accounts::snapshot_account(
+                &app.accounts,
+                &["glory", "pool", "box", "fancy_box"],
+                &[],
+            );
             app.page = Page::Account(0, AccountTab::House);
             app.account_page.note = Some((0, Note::Outside));
         }),

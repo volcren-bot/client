@@ -146,6 +146,7 @@ House.FURNITURE = {
 	pool = { "Pool of" },
 	occult_altar = { "Altar of the Occult" },
 } :: { [string]: { string } }
+House.SAVED_BOX_TIERS = { fancy = "fancy_box", ornate = "ornate_box" } :: { [BoxTier]: string }
 House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "spirit_tree", "pool", "occult_altar" }
 
 export type Furniture = "nexus" | "box" | "glory" | "cape" | "talisman" | "digsite"
@@ -287,6 +288,14 @@ function House.survey()
 	surveyed = found
 end
 
+local function account_has_piece(kind: string): boolean?
+	local account = Host.account_settings()
+	if account == nil then
+		return nil
+	end
+	return table.find(account.house, kind) ~= nil
+end
+
 function House.seen(kind: string): boolean?
 	if surveyed ~= nil then
 		return surveyed[kind] ~= nil
@@ -294,11 +303,7 @@ function House.seen(kind: string): boolean?
 	if table.find(House.SAVED, kind) == nil then
 		return nil
 	end
-	local account = Host.account_settings()
-	if account == nil then
-		return nil
-	end
-	return table.find(account.house, kind) ~= nil
+	return account_has_piece(kind)
 end
 
 function House.furniture(kind: string): string?
@@ -436,6 +441,23 @@ function House.nexus_left_click(): string?
 	return if key > 0 then load_nexus_names()[key] else nil
 end
 
+function House.box_left_click(): string?
+	local value = Host.varbit(House.BOX_VARBIT) or 0
+	return if value > 0 then House.box_places("ornate")[value] else nil
+end
+
+local function saved_box_tier(): BoxTier?
+	if not account_has_piece("box") then
+		return nil
+	end
+	for _, tier in { "ornate", "fancy" } :: { BoxTier } do
+		if account_has_piece(House.SAVED_BOX_TIERS[tier]) then
+			return tier
+		end
+	end
+	return "basic"
+end
+
 function House.box_tier(): BoxTier?
 	local seen = House.furniture("box")
 	if seen ~= nil then
@@ -448,11 +470,15 @@ function House.box_tier(): BoxTier?
 	if surveyed ~= nil and seen == nil then
 		return nil
 	end
-	local value = Host.varbit(House.BOX_VARBIT) or 0
-	if value > 0 then
-		return House.BOX_TIERS[value + 1]
+	local from_account, left_click = saved_box_tier(), House.box_left_click()
+	local biggest: BoxTier? = nil
+	for _, tier in ipairs(House.BOX_TIERS) do
+		local has_left_click = left_click ~= nil and table.find(House.BOX_PLACES[tier], left_click) ~= nil
+		if tier == from_account or has_left_click then
+			biggest = tier
+		end
 	end
-	return if House.seen("box") then "basic" else nil
+	return biggest
 end
 
 function House.box_places(tier: BoxTier?): { string }
@@ -508,6 +534,10 @@ function House.start_teleport(by: Furniture, place: string): (boolean, string?, 
 			local box = House.reach(House.FURNITURE.box)
 			if box == nil then
 				return false, "no jewellery box in this house", true
+			end
+			local left_click = House.box_left_click()
+			if left_click ~= nil and House.same_place(left_click, place) and Objects.approach(box, left_click) then
+				return true, nil, nil
 			end
 			opened, why = module.open(box)
 		else

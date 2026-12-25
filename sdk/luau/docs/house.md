@@ -6,7 +6,7 @@ The player's house. Its layout is the player's choice, so nothing here assumes a
 local House = require("@volcren/house")
 ```
 
-The transport data treats the whole house as one tile, `House.TILE`: every way in arrives there and every way out leaves from there (see `Transports.house`). From anywhere you can read the house's town, the Portal Nexus teleports and its left-click, and the jewellery box size once fancy or ornate. Mounted pieces, the pool and the altar only show inside: until `House.survey` sees them in a run, the account's House tab in the loader says which are built (`House.SAVED`). Struck-through box places only show in the box. The spellbook altar is `OccultAltar`.
+The transport data treats the whole house as one tile, `House.TILE`: every way in arrives there and every way out leaves from there (see `Transports.house`). From anywhere you can read the house's town, the Portal Nexus teleports and its left-click, and the jewellery box's left-click. The box's tier, mounted pieces, the pool and the altar only show inside: until `House.survey` sees them in a run, the account's House tab in the loader says which are built (`House.SAVED`). Struck-through box places only show in the box. The spellbook altar is `OccultAltar`.
 
 ## Constants
 
@@ -39,6 +39,7 @@ House.MOUNTED_PLACES = { glory = { ... }, cape = { ... }, talisman = { ... }, di
 House.POOL_OPTION = "Drink"
 House.POOL_RUN_BELOW = 80
 House.POOLS = { { name = "ornate", restores = { ... } }, ... }
+House.SAVED_BOX_TIERS = { fancy = "fancy_box", ornate = "ornate_box" }
 House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "spirit_tree", "pool", "occult_altar" }
 ```
 - `TILE`: the data's stand-in tile for the house. `EXIT_PORTAL`/`EXIT_OPTION`: the exit portal loc and its option.
@@ -48,10 +49,10 @@ House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "sp
 - `NEXUS_SLOT_VARBITS`: the 30 Nexus slots in list order, each a teleport key or 0. `NEXUS_LEFT_CLICK_VARBIT`: its left-click.
 - `NEXUS_ENUM`, `NEXUS_NAME_PARAM`: the cache enum of Nexus teleports (key to struct) and the struct's name param.
 - `NEXUS_ALTERNATES`: second places (Grand Exchange, Seers' Village, Yanille) by slot, listed after their teleport once the diary varbit `unlocked_by` is set.
-- `BOX_VARBIT`: box size (0 basic or none, 1 fancy, 2 ornate). `BOX_TIERS`, `BOX_PLACES`: sizes and the places each adds to the one below.
+- `BOX_VARBIT`: the box's left-click teleport: 0 for none, else the place's number in the ornate box's list (`House.box_left_click`). `BOX_TIERS`, `BOX_PLACES`: the tiers, lowest first, and the places each adds to the one below.
 - `MOUNTED_PLACES`: places of each mounted piece. `POOL_OPTION`: the pool's option.
 - `POOLS`: what each pool restores, by a word in its name, most first: `special` (all), `run` (revitalisation up), `prayer` (rejuvenation up), `stats` (fancy up, not hitpoints), `hitpoints` and `poison` (ornate, also its trailblazer skin; poison covers venom). `POOL_RUN_BELOW`: run energy under this counts as needing the pool.
-- `SAVED`: the `FURNITURE` kinds that can't be read from outside, so the loader keeps them per account (`Host.account_settings`); `box` there means a basic box. The loader's `injector::house::PIECES` lists the same kinds and name parts.
+- `SAVED`: the `FURNITURE` kinds that can't be read from outside, so the loader keeps them per account (`Host.account_settings`); `box` there means a box of any tier, and `SAVED_BOX_TIERS` names the entry beside it for a fancy or ornate one. The loader's `injector::house::PIECES` lists the same kinds and name parts.
 
 ## House.Furniture
 
@@ -67,7 +68,7 @@ Definition:
 ```luau
 export type BoxTier = "basic" | "fancy" | "ornate"
 ```
-Box sizes, smallest first; each includes the places of smaller ones.
+Box tiers, lowest first; each includes the places of the lower ones.
 
 ## House.NexusTeleport
 
@@ -302,13 +303,28 @@ local House = require("@volcren/house")
 print(House.nexus_left_click())
 ```
 
+## House.box_left_click
+
+Definition:
+```luau
+function House.box_left_click(): string?
+```
+The place the jewellery box's left-click teleports to, from anywhere; nil when none is set. It is also the name of the box's option.
+
+Example:
+```luau
+local House = require("@volcren/house")
+
+print(House.box_left_click()) -- Burthorpe
+```
+
 ## House.box_tier
 
 Definition:
 ```luau
 function House.box_tier(): BoxTier?
 ```
-The box size from the last survey, else `BOX_VARBIT`, else basic when `House.seen("box")` (the varbit reads a basic box as none). Nil when a survey saw no box, or none of these knows of one.
+The box's tier from the last survey. Until there is one, the higher of the tier picked on the account's House tab in the loader and the lowest tier that has the left-click's place: Burthorpe is on a basic box, the Monastery on a fancy one. Nil when a survey saw no box, or none of these knows of one.
 
 Example:
 ```luau
@@ -353,7 +369,7 @@ Definition:
 ```luau
 function House.start_teleport(by: Furniture, place: string): (boolean, string?, boolean?)
 ```
-Starts a teleport by one piece (through `Nexus`, `Jewellerybox` or `Mounted`), reaching it first; doesn't wait for arrival. On failure returns false, why, and a third `true` when retrying is pointless (not built, or doesn't offer `place`).
+Starts a teleport by one piece (through `Nexus`, `Jewellerybox` or `Mounted`), reaching it first; doesn't wait for arrival. On failure returns false, why, and a third `true` when retrying is pointless (not built, or doesn't offer `place`). A box whose left-click already goes to `place` is clicked with that option, without its menu; the menu is opened when that click fails.
 
 Example:
 ```luau

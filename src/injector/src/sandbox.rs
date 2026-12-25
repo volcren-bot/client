@@ -4432,6 +4432,68 @@ assert(c == nil or c.option ~= 'Barrows', 'so it is left out')
     }
 
     #[test]
+    fn the_box_tier_comes_from_the_account_and_what_its_left_click_proves() {
+        chooser_test(
+            r#"
+local House = require('@volcren/house')
+local value, house = 0, {}
+Host.varbit = function(id) return if id == House.BOX_VARBIT then value else 0 end
+Host.account_settings = function() return { off = {}, house = house } end
+local function tier(left_click, ...)
+    value, house = left_click, { ... }
+    return House.box_tier()
+end
+assert(tier(0) == nil, 'nothing knows of a box')
+assert(tier(0, 'box') == 'basic')
+assert(tier(0, 'box', 'fancy_box') == 'fancy')
+assert(tier(0, 'box', 'ornate_box') == 'ornate')
+assert(tier(5) == 'basic', 'every box goes to Burthorpe')
+assert(tier(5, 'box', 'fancy_box') == 'fancy', 'and says no more than the account')
+assert(tier(12, 'box') == 'fancy', 'only a fancy one goes to the Monastery')
+assert(tier(27, 'box', 'fancy_box') == 'ornate')
+assert(tier(12, 'box', 'ornate_box') == 'ornate')
+assert(tier(99, 'box') == 'basic', 'a value without a place')
+assert(#House.box_places('ornate') == 27)
+for index, place in { [1] = "Emir's Arena", [5] = 'Burthorpe', [10] = "Warriors' Guild", [12] = 'Monastery', [19] = 'Farming Guild', [20] = 'Miscellania', [27] = 'Al Kharid' } do
+    value = index
+    assert(House.box_left_click() == place, place)
+end
+value = 0
+assert(House.box_left_click() == nil)
+value, house = 5, { 'box', 'fancy_box' }
+assert(House.offers('Monastery')[1] == 'box', 'offered before a visit')
+assert(#House.offers('Al Kharid') == 0)
+"#,
+        );
+    }
+
+    #[test]
+    fn a_box_already_set_to_the_place_is_clicked_without_its_menu() {
+        chooser_test(
+            r#"
+local House = require('@volcren/house')
+local Box = require('@volcren/jewellerybox')
+local Objects = require('@volcren/objects')
+local clicked, opened, can_click = {}, 0, true
+House.inside = function() return true end
+House.reach = function() return { id = 1, name = 'Fancy Jewellery Box', x = 0, y = 0, plane = 0 } end
+Host.varbit = function(id) return if id == House.BOX_VARBIT then 12 else 0 end
+Objects.approach = function(_, option) table.insert(clicked, option) return can_click end
+Box.open = function() opened += 1 return true end
+Box.find = function(name) return { name = name } end
+Box.select = function() return 'key' end
+assert(House.start_teleport('box', 'Monastery'))
+assert(clicked[1] == 'Monastery' and opened == 0, 'its option, no menu')
+assert(House.start_teleport('box', 'Burthorpe'))
+assert(#clicked == 1 and opened == 1, 'another place takes the menu')
+can_click = false
+assert(House.start_teleport('box', 'Monastery'))
+assert(#clicked == 2 and opened == 2, 'and so does a click that fails')
+"#,
+        );
+    }
+
+    #[test]
     fn a_house_ring_and_tree_count_once_a_visit_has_shown_them() {
         chooser_test(
             r#"

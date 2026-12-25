@@ -131,7 +131,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Account house
 
-- The House tab keeps only what can't be read from outside the house (`injector::house::PIECES`). Scripts read the Nexus, boxes and town from varbits themselves.
+- The House tab keeps only what can't be read from outside the house (`injector::house::PIECES`). Scripts read the Nexus and town from varbits themselves. The jewellery box's tier is picked there (`BoxTier`) and saved as `box`, with `fancy_box` or `ornate_box` beside it for those tiers.
 - "Read from client" runs `injector house <pid>` only after the client's account matches the entry's hash, and replaces the saved pieces only when the player is inside a house. It can't tell whose house it is.
 - A run's own survey wins for that run and is never written back.
 
