@@ -212,6 +212,43 @@ pub fn find_scene(pe: &Pe) -> Result<Scene, ScanError> {
     one(found)
 }
 
+fn sets_lowest_plane(pe: &Pe, rva: u32, scene: &Scene) -> Option<u32> {
+    const HEAD: usize = 24;
+    let on_scene = |i: &Instruction| {
+        i.op0_kind() == OpKind::Memory
+            && i.memory_base() == Register::RCX
+            && i.memory_index() == Register::None
+    };
+    let instrs = decode_at(pe, rva, HEAD);
+    let stored = instrs.iter().position(|i| {
+        i.mnemonic() == Mnemonic::Mov
+            && on_scene(i)
+            && i.op1_kind() == OpKind::Register
+            && i.op1_register() == Register::EDX
+    })?;
+    let field = instrs[stored].memory_displacement64() as u32;
+    let before_calls = instrs[stored..]
+        .iter()
+        .take_while(|i| i.mnemonic() != Mnemonic::Call);
+    (field > scene.tiles)
+        .then_some(before_calls)?
+        .any(|i| {
+            i.mnemonic() == Mnemonic::Cmp
+                && on_scene(i)
+                && i.memory_displacement64() as u32 == scene.size_x
+        })
+        .then_some(field)
+}
+
+pub fn find_lowest_plane(pe: &Pe, scene: &Scene) -> Result<u32, ScanError> {
+    one(pe
+        .functions
+        .iter()
+        .filter(|&&(begin, end)| has_dword(pe.bytes(begin, end), scene.size_x))
+        .filter_map(|&(begin, _)| sets_lowest_plane(pe, begin, scene))
+        .collect())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GameObjectLayout {
     pub renderable: u32,

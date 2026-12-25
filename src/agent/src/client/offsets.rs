@@ -7,6 +7,7 @@ mod actor_path;
 mod camera;
 mod chat;
 mod frame;
+mod ground;
 mod ground_items;
 mod hider;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub use actor_path::find_actor_path;
 pub use camera::find_camera;
 pub use chat::find_chat;
 pub use frame::{find_frame, Frame};
+pub use ground::{find_ground, Ground, MAX_MODEL as MAX_GROUND_MODEL, NO_COLOUR};
 pub use ground_items::{find_ground_item_ownership, find_ground_items, find_item_pile};
 pub use hider::{find_hider, Hider};
 pub use item_icon::find_item_icon;
@@ -68,7 +70,7 @@ pub use projection::find_projection;
 pub use render::{find_render, Render};
 pub use scene::{
     find_collision_maps, find_decoration_layout, find_game_object_layout, find_loc_configs,
-    find_scene, loc_kind, GameObjectLayout, LocConfigs, Scene,
+    find_lowest_plane, find_scene, loc_kind, GameObjectLayout, LocConfigs, Scene,
 };
 pub use scene_loader::find_instance_flag;
 pub use script_runs::{
@@ -2425,6 +2427,8 @@ mod tests {
                 find_game_object_layout(pe, &scene),
             );
             found("loc configs", build, find_loc_configs(pe, &scene, &game));
+            found("lowest plane", build, find_lowest_plane(pe, &scene));
+            found("ground", build, find_ground(pe));
             let decoration = found(
                 "decoration layout",
                 build,
@@ -2640,6 +2644,7 @@ mod no_panics {
             put("scene", r(&scene));
             if let Ok(s) = &scene {
                 put("collision maps", r(&guard(|| find_collision_maps(pe, s))));
+                put("lowest plane", r(&guard(|| find_lowest_plane(pe, s))));
                 let game = guard(|| find_game_object_layout(pe, s));
                 put("game object layout", r(&game));
                 if let Ok(g) = &game {
@@ -2660,6 +2665,7 @@ mod no_panics {
             }
             put("item icon", r(&guard(|| find_item_icon(pe))));
             put("render", r(&guard(|| find_render(pe))));
+            put("ground", r(&guard(|| find_ground(pe))));
             put("frame", r(&guard(|| find_frame(pe))));
             let name = build.file_name().unwrap().to_string_lossy().to_string();
             table.push((name, row));

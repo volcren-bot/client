@@ -513,7 +513,14 @@ fn object_renderables(
     }
 }
 
-pub fn visit_renderables(mut visit: impl FnMut(u8, u64)) -> Option<()> {
+fn is_ground_detail(memory: &OwnMemory, rules: &Rules, kind: u8, object: u64) -> bool {
+    kind == loc_kind::GROUND_DECORATION
+        && memory
+            .u64(object + rules.scene.tag as u64)
+            .is_some_and(|tag| tag & TAG_NOT_CLICKABLE != 0)
+}
+
+pub fn visit_renderables(mut visit: impl FnMut(u8, bool, u64)) -> Option<()> {
     let memory = OwnMemory;
     let rules = RULES.get()?;
     let view = view(&memory, rules, None)?;
@@ -533,17 +540,18 @@ pub fn visit_renderables(mut visit: impl FnMut(u8, u64)) -> Option<()> {
             };
             for (slot, kind, _) in single_slots(rules) {
                 if let Some(object) = tile.ptr(slot) {
-                    object_renderables(&memory, rules, cache, object, |r| visit(kind, r));
+                    let detail = is_ground_detail(&memory, rules, kind, object);
+                    object_renderables(&memory, rules, cache, object, |r| visit(kind, detail, r));
                 }
             }
             if let Some(pile) = rules.item_pile.and_then(|offset| tile.ptr(offset)) {
                 object_renderables(&memory, rules, cache, pile, |r| {
-                    visit(loc_kind::ITEM_PILE, r)
+                    visit(loc_kind::ITEM_PILE, false, r)
                 });
             }
             for object in game_objects(&memory, rules, &tile, &mut blocks.game) {
                 if let Some(renderable) = memory.ptr(object.object + rules.game.renderable as u64) {
-                    visit(loc_kind::GAME, renderable);
+                    visit(loc_kind::GAME, false, renderable);
                 }
             }
         }

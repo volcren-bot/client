@@ -15,6 +15,7 @@ use ipc::{
 };
 
 use super::{
+    lower_planes::{self, LowerPlanes},
     offsets::{loc_kind, Hider},
     own::{OwnMemory, LAYOUT},
 };
@@ -42,7 +43,10 @@ pub mod hide {
     pub const GROUND_DECORATIONS: u64 = 1 << 19;
     pub const OBJECTS: u64 = 1 << 20;
     pub const GROUND_ITEMS: u64 = 1 << 21;
-    pub const ALL: u64 = (1 << 22) - 1;
+    pub const LOWER_PLANES: u64 = 1 << 22;
+    pub const GROUND_DETAIL: u64 = 1 << 23;
+    pub const GROUND: u64 = 1 << 24;
+    pub const ALL: u64 = (1 << 25) - 1;
 }
 
 const THRALLS: [i32; 18] = [
@@ -73,6 +77,7 @@ const NPC_BITS: u64 = hide::NPCS
 const SCENE_BITS: u64 = hide::WALLS
     | hide::WALL_DECORATIONS
     | hide::GROUND_DECORATIONS
+    | hide::GROUND_DETAIL
     | hide::OBJECTS
     | hide::GROUND_ITEMS;
 const ENTITY_SIZE: usize = 32;
@@ -95,6 +100,13 @@ struct Rule {
 struct Tracked {
     hidden: HashMap<u64, u64>,
     hidden_2d: HashMap<u64, u64>,
+    lower_planes: LowerPlanes,
+}
+
+impl Tracked {
+    fn shows_everything(&self) -> bool {
+        self.hidden.is_empty() && self.hidden_2d.is_empty() && self.lower_planes.shown()
+    }
 }
 
 static RULE: OnceLock<Rule> = OnceLock::new();
@@ -273,8 +285,11 @@ fn collect(rule: &Rule, layout: &Layout, mask: u64, walk: u64) -> Wanted {
         }
     }
     if walk & SCENE_BITS != 0 {
-        super::scene::visit_renderables(|kind, renderable| {
+        super::scene::visit_renderables(|kind, detail, renderable| {
             wanted.hide(renderable, when(mask, scene_bit(kind)));
+            if detail {
+                wanted.hide(renderable, when(mask, hide::GROUND_DETAIL));
+            }
         });
     }
     wanted
@@ -318,6 +333,20 @@ pub fn available() -> bool {
     RULE.get().is_some()
 }
 
+pub fn supported() -> u64 {
+    let optional = [
+        (
+            LAYOUT.get().is_some_and(lower_planes::available),
+            hide::LOWER_PLANES,
+        ),
+        (super::ground::available(), hide::GROUND),
+    ];
+    optional
+        .into_iter()
+        .filter(|(available, _)| !available)
+        .fold(hide::ALL, |all, (_, bit)| all & !bit)
+}
+
 pub fn mask() -> u64 {
     MASK.load(Ordering::Acquire)
 }
@@ -340,6 +369,13 @@ pub fn on_frame() {
     let layout = LAYOUT
         .get()
         .filter(|layout| read::current_game_state(&memory, layout) == Some(game_state::LOGGED_IN));
+    if let Some(layout) = layout {
+        tracked
+            .lower_planes
+            .apply(layout, mask & hide::LOWER_PLANES != 0);
+    } else if stopping {
+        tracked.lower_planes.forget();
+    }
     let walk = walked(mask, tracked);
     match layout {
         Some(layout) if walk != 0 => {
@@ -366,10 +402,7 @@ pub fn on_frame() {
         }
     }
     if stopping {
-        STOPPED.store(
-            tracked.hidden.is_empty() && tracked.hidden_2d.is_empty(),
-            Ordering::Release,
-        );
+        STOPPED.store(tracked.shows_everything(), Ordering::Release);
     }
 }
 
@@ -396,11 +429,7 @@ pub fn reveal(addresses: &[u64]) {
 pub fn stop() {
     let idle = TRACKED
         .lock()
-        .map(|tracked| {
-            tracked
-                .as_ref()
-                .is_none_or(|t| t.hidden.is_empty() && t.hidden_2d.is_empty())
-        })
+        .map(|tracked| tracked.as_ref().is_none_or(Tracked::shows_everything))
         .unwrap_or(true);
     if idle || !super::frame::active() {
         return;

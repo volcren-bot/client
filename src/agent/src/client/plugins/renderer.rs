@@ -37,8 +37,11 @@ const GROUPS: [(&str, &[(u64, &str)]); 3] = [
             (hide::WALLS, "Walls"),
             (hide::WALL_DECORATIONS, "Wall decorations"),
             (hide::GROUND_DECORATIONS, "Floor decorations"),
+            (hide::GROUND_DETAIL, "Ground detail"),
             (hide::OBJECTS, "Objects"),
             (hide::GROUND_ITEMS, "Ground items"),
+            (hide::GROUND, "Ground"),
+            (hide::LOWER_PLANES, "Lower floors"),
         ],
     ),
 ];
@@ -74,6 +77,11 @@ fn boxes(panel: &mut Panel, mask: u64) {
         }
     });
     panel.header(title);
+    let supported = hider::supported();
+    let world: Vec<_> = world
+        .iter()
+        .filter(|(bit, _)| supported & bit != 0)
+        .collect();
     let per_column = world.len().div_ceil(2);
     panel.columns(2, |panel, column| {
         for category in world

@@ -80,6 +80,9 @@ Its boxes set a category mask; the agent applies it through the client's own ren
 - Runs only from the draw step hook, since the category predicates are client functions.
 - Each frame it walks only the categories that are on or still have something hidden. It writes only to entities found in this frame's walk and restores only flags it set itself; a tracked address the walk no longer finds is dropped without a write, since its object may be freed.
 - A model read of something hidden clears that category's bit, so the next frame shows it and its box turns off. That read itself finds no model.
+- "Ground detail" is the floor decorations that can't be clicked, so useful ones stay. It and "Lower floors" stand in for a low-detail mode. The client's own low-memory flag is never set, because the login packet reports it to the server.
+- "Lower floors" (`client/lower_planes.rs`) raises the scene's lowest drawn plane to the player's each frame. It keeps the game's own value to put back, and takes a value it didn't write as the game's new one. Model reads only look on the player's plane, so scripts lose nothing to it. The box is missing when its rule doesn't match.
+- "Ground" (`client/ground.rs`) hands the client's two ground draws a tile without colours or texture. Skipping the draws would also lose the mouse check inside them, and with it "Walk here". Nothing in the scene is changed.
 - Unload asks the next frame to show everything again; if none comes within a second, the flags stay.
 - Identical static locs share one renderable, so hiding a loc kind hides every copy of a loc that also sits in another slot kind.
 

@@ -44,17 +44,18 @@ use super::offsets::{
     find_animation_height, find_appearance_decoder, find_camera, find_chat, find_client,
     find_collision_maps, find_component_fields, find_component_invalidate, find_component_sprite,
     find_decoration_layout, find_destination, find_follower_filter, find_frame,
-    find_game_object_layout, find_game_state, find_ground_item_ownership, find_ground_items,
-    find_hider, find_instance_flag, find_interfaces, find_item_containers, find_item_icon,
-    find_item_pile, find_item_setter, find_loc_animation, find_loc_configs, find_local_player,
-    find_local_projection, find_login_panel, find_login_provider, find_menu, find_menu_click,
-    find_menu_editor, find_menu_filters, find_menu_layout, find_menu_open, find_menu_order,
-    find_menu_settings, find_menu_swaps, find_minimap, find_model_faces, find_model_vertices,
-    find_npc_head_icons, find_npc_model, find_packet_layouts, find_packet_names, find_packets,
-    find_projectiles, find_projection, find_render, find_run_energy, find_scene,
-    find_script_lookup, find_script_runs, find_selection, find_skills, find_spot_anims,
-    find_sprite_lookup, find_tick_count, find_varc_setters, find_varcs, find_varps,
-    find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError, World,
+    find_game_object_layout, find_game_state, find_ground, find_ground_item_ownership,
+    find_ground_items, find_hider, find_instance_flag, find_interfaces, find_item_containers,
+    find_item_icon, find_item_pile, find_item_setter, find_loc_animation, find_loc_configs,
+    find_local_player, find_local_projection, find_login_panel, find_login_provider,
+    find_lowest_plane, find_menu, find_menu_click, find_menu_editor, find_menu_filters,
+    find_menu_layout, find_menu_open, find_menu_order, find_menu_settings, find_menu_swaps,
+    find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons, find_npc_model,
+    find_packet_layouts, find_packet_names, find_packets, find_projectiles, find_projection,
+    find_render, find_run_energy, find_scene, find_script_lookup, find_script_runs, find_selection,
+    find_skills, find_spot_anims, find_sprite_lookup, find_tick_count, find_varc_setters,
+    find_varcs, find_varps, find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError,
+    World,
 };
 use super::state::{LayoutMap, LAYOUT_MAP};
 use super::unload::HookCall;
@@ -400,6 +401,7 @@ pub unsafe fn unhook_all() {
     super::varc_log::unhook();
     super::item_log::unhook();
     super::drawn::unhook();
+    super::ground::unhook();
 }
 
 pub(super) unsafe fn client_image<'a>() -> Option<&'a [u8]> {
@@ -1026,6 +1028,17 @@ unsafe fn find_offsets() {
         {
             super::drawn::hook(module_base, render, slot);
         }
+    }
+    if let Some(rule) =
+        scene.and_then(|s| found("Lowest plane", guarded(|| find_lowest_plane(pe, &s))))
+    {
+        super::lower_planes::set_rule(rule);
+    }
+    if let (Some(rule), Some(local)) = (
+        found("Ground", guarded(|| find_ground(pe))),
+        local_projection,
+    ) {
+        super::ground::hook(module_base, rule, local.model_triangles);
     }
     if let Some(rule) = found("Hider", guarded(|| find_hider(pe))) {
         super::hider::set_rule(module_base, rule);
