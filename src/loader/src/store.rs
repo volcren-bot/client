@@ -40,8 +40,35 @@ pub enum Content {
     Failed(String),
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+pub enum Section {
+    #[default]
+    Scripts,
+    Quests,
+}
+
+impl Section {
+    pub const ALL: [Self; 2] = [Self::Scripts, Self::Quests];
+
+    pub fn of(script: &StoreScript) -> Self {
+        if script.categories.iter().any(|name| name == "quests") {
+            Self::Quests
+        } else {
+            Self::Scripts
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scripts => "scripts",
+            Self::Quests => "quests",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Store {
+    pub section: Section,
     pub scripts: Vec<StoreScript>,
     pub contents: std::collections::HashMap<String, Content>,
     pub loading: bool,
@@ -128,10 +155,24 @@ const INVALID_SHARE_CODE: &str =
     "A share code is 64 characters: the digits 0-9 and the letters a-f.";
 
 impl Store {
+    pub fn open(&mut self, section: Section) -> bool {
+        let changed = self.section != section;
+        if changed {
+            self.section = section;
+            self.search.clear();
+        }
+        changed
+    }
+
+    pub fn listed(&self, section: Section) -> impl Iterator<Item = &StoreScript> {
+        self.scripts
+            .iter()
+            .filter(move |script| Section::of(script) == section)
+    }
+
     pub fn categories(&self) -> Vec<String> {
         let mut all: Vec<String> = self
-            .scripts
-            .iter()
+            .listed(Section::Scripts)
             .flat_map(|s| s.categories.iter().cloned())
             .collect();
         all.sort();
@@ -139,10 +180,12 @@ impl Store {
         all
     }
 
-    pub fn visible(&self) -> impl Iterator<Item = &StoreScript> {
+    pub fn visible(&self, section: Section) -> impl Iterator<Item = &StoreScript> {
         let search = self.search.trim().to_lowercase();
-        self.scripts.iter().filter(move |s| {
-            (self.category.is_empty() || s.categories.contains(&self.category))
+        self.listed(section).filter(move |s| {
+            (section == Section::Quests
+                || self.category.is_empty()
+                || s.categories.contains(&self.category))
                 && (search.is_empty()
                     || s.title.to_lowercase().contains(&search)
                     || s.description.to_lowercase().contains(&search))
@@ -261,11 +304,11 @@ mod tests {
             ],
             ..Store::default()
         };
-        assert_eq!(store.visible().count(), 2);
+        assert_eq!(store.visible(Section::Scripts).count(), 2);
         store.search = "temp".into();
         assert_eq!(
             store
-                .visible()
+                .visible(Section::Scripts)
                 .map(|s| s.title.as_str())
                 .collect::<Vec<_>>(),
             ["Tempoross"]
@@ -274,11 +317,33 @@ mod tests {
         store.category = "mining".into();
         assert_eq!(
             store
-                .visible()
+                .visible(Section::Scripts)
                 .map(|s| s.title.as_str())
                 .collect::<Vec<_>>(),
             ["Miner"]
         );
         assert_eq!(store.categories(), ["fishing", "mining"]);
+    }
+
+    #[test]
+    fn a_quest_is_listed_only_under_quests() {
+        let mut store = Store {
+            scripts: vec![
+                script("Miner", 0, &["mining"]),
+                script("Cook's Assistant", 0, &["cooking", "quests"]),
+            ],
+            category: "mining".into(),
+            search: "e".into(),
+            ..Store::default()
+        };
+        let titles = |store: &Store, section| -> Vec<String> {
+            store.visible(section).map(|s| s.title.clone()).collect()
+        };
+        assert_eq!(store.categories(), ["mining"]);
+        assert_eq!(titles(&store, Section::Scripts), ["Miner"]);
+        assert!(titles(&store, Section::Quests).is_empty());
+        assert!(store.open(Section::Quests) && store.search.is_empty());
+        assert_eq!(titles(&store, Section::Quests), ["Cook's Assistant"]);
+        assert!(!store.open(Section::Quests));
     }
 }

@@ -18,7 +18,7 @@ use super::{
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-pub const SCRIPT_PAGE: usize = 20;
+pub const SCRIPT_PAGE: usize = 50;
 
 #[derive(Clone)]
 pub struct Api {

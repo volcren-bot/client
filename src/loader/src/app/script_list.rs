@@ -269,9 +269,9 @@ mod tests {
             let (search, _) = app.sidebar_search.as_ref().unwrap();
             (height, ElementId::from(("input", search.entity_id())))
         });
-        let room = (rows_height / row_height) as usize - 11;
+        let room = (rows_height / row_height) as usize - 12;
         assert!(room >= MIN_ROOM);
-        let (first, settings) = (10, 10 + room);
+        let (first, settings) = (11, 11 + room);
         let rows_top = cx
             .update_window(window, |_, window, _| {
                 let sidebar_bottom = window.find(search).bounds().top() - px(6.0);
@@ -296,10 +296,49 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn one_section_lists_its_scripts_and_a_search_lists_both(cx: &mut TestAppContext) {
+        let (_, app) = open_sidebar(cx, px(900.0));
+        app.update(cx, |app, _| {
+            for script in app.store.scripts.iter_mut().take(30) {
+                script.categories = vec!["quests".into()];
+            }
+            let listed = |app: &mut LoaderApp, query: &str| {
+                let mut nodes = app.left_sidebar_nodes(query);
+                app.fit_scripts(&mut nodes, (app.page, None), None);
+                Section::ALL.map(|section| {
+                    let pick = Some((Page::Store(section), None));
+                    nodes
+                        .iter()
+                        .find(|node| node.pick == pick)
+                        .map_or(0, |node| {
+                            let entries = node.children.iter();
+                            entries.filter(|entry| entry.script.is_some()).count()
+                        })
+                })
+            };
+            assert_eq!(listed(app, ""), [10, 0]);
+            app.go(Page::Store(Section::Quests), None);
+            let [scripts, quests] = listed(app, "");
+            assert!(scripts == 0 && quests >= MIN_SCRIPTS);
+            app.go(Page::History, None);
+            assert_eq!(listed(app, "")[0], 0);
+            app.open_script = Some("script-40".into());
+            app.go(Page::Script, None);
+            assert_eq!(listed(app, ""), [10, 0]);
+
+            assert_eq!(listed(app, "script 30"), [0, 1]);
+            assert_eq!(listed(app, "script 3"), [9, 1]);
+            app.chrome.script_list.position = 100.0;
+            let [scripts, quests] = listed(app, "script");
+            assert!(scripts == 10 && quests < 30);
+        });
+    }
+
+    #[gpui_kit::test]
     fn in_a_scrolling_sidebar_the_wheel_moves_the_list_to_its_end_before_the_sidebar(
         cx: &mut TestAppContext,
     ) {
-        let (window, app) = open_sidebar(cx, px(560.0));
+        let (window, app) = open_sidebar(cx, px(582.0));
         settle(cx, window);
         let row_height = crate::ui::theme::interact_height();
         let (sidebar, header, search) = app.read_with(cx, |app, _| {
@@ -316,7 +355,7 @@ mod tests {
                 window.find(search).bounds().top() - px(6.0) - sidebar + header + SIDEBAR_PADDING
             })
             .unwrap();
-        let script = point(px(60.0), rows_top + row_height * 11.5);
+        let script = point(px(60.0), rows_top + row_height * 12.5);
         let act = |cx: &mut TestAppContext, act: &dyn Fn(&mut Window, &mut App)| {
             cx.update_window(window, |_, window, cx| act(window, cx))
                 .unwrap();

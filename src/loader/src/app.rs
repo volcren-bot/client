@@ -33,7 +33,7 @@ use crate::pipe::Rows;
 use crate::script::{Launch, Script, ScriptEvent};
 use crate::session::{self, Kept, Prepared};
 use crate::storage::Storage;
-use crate::store::{Confirmed, Store};
+use crate::store::{Confirmed, Section, Store};
 use crate::update;
 use crate::wake::Wake;
 
@@ -631,6 +631,7 @@ const ICON_PAUSE: &str = "\u{f04c}";
 const ICON_QUEUE: &str = "\u{f03a}";
 const ICON_BACK: &str = "\u{f060}";
 const ICON_SCRIPTS: &str = "\u{f121}";
+const ICON_QUESTS: &str = "\u{f0bc2}";
 const ICON_DEVELOPMENT: &str = "\u{f126}";
 const ICON_TOOLS: &str = "\u{f0ad}";
 const ICON_INSPECTORS: &str = "\u{f002}";
@@ -741,7 +742,7 @@ struct StartPrompt {
 enum Page {
     Client(u32),
     NoClient,
-    Store,
+    Store(Section),
     Script,
     Queue(u32),
     Editor,
@@ -3814,9 +3815,10 @@ impl LoaderApp {
                 self.page = match (pid, configuring, source) {
                     (_, true, Some(Source::Store(script))) => {
                         self.open_script = Some(script.id.clone());
+                        self.open_section(Section::of(&script));
                         Page::Script
                     }
-                    (None, ..) => Page::Store,
+                    (None, ..) => Page::Store(self.store.section),
                     (Some(_), true, _) => Page::Editor,
                     (Some(_), false, _) => Page::History,
                 };

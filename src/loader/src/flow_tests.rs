@@ -628,7 +628,7 @@ fn the_list_carries_the_community_tag_and_the_filter_asks_for_it() {
     assert_eq!(page.scripts.len(), 1);
     assert!(!page.more, "a reply without more is the last page");
     assert_eq!(
-        fake.count("GET", "/launcher/scripts?offset=20&limit=20&community=true"),
+        fake.count("GET", "/launcher/scripts?offset=50&limit=50&community=true"),
         1
     );
 }

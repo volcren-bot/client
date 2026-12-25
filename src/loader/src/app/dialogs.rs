@@ -299,7 +299,7 @@ fn pending(script: StoreScript) -> PendingStart {
 
 #[cfg(test)]
 fn prompt(app: &mut LoaderApp, fee: i64, nth: i64, old_price: Option<i64>) {
-    app.page = Page::Store;
+    app.page = Page::Store(Section::Scripts);
     app.targets = vec![super::store_page::fake_target(4242)];
     app.store.loaded = true;
     app.start_prompt = Some(StartPrompt {
@@ -324,7 +324,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             prompt(app, 2_000_000, 3, Some(120_000))
         }),
         ("dialog-community-warning", |app| {
-            app.page = Page::Store;
+            app.page = Page::Store(Section::Scripts);
             app.targets = vec![super::store_page::fake_target(4242)];
             app.store.loaded = true;
             app.warning = Some(pending(StoreScript {

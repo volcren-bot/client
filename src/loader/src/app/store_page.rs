@@ -24,7 +24,7 @@ impl Ui {
     fn new(store: &Store, window: &mut Window, cx: &mut Context<LoaderApp>) -> Self {
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search scripts")
+                .placeholder("Search")
                 .default_value(store.search.clone())
         });
         let code = cx.new(|cx| {
@@ -144,6 +144,7 @@ impl LoaderApp {
 
     fn render_store_filters(
         &self,
+        section: Section,
         me: &Me,
         search: &Entity<InputState>,
         width: Pixels,
@@ -206,7 +207,9 @@ impl LoaderApp {
                     .small()
                     .w((width * 0.4).clamp(px(100.0), px(220.0))),
             )
-            .child(widgets::combo("store-category", current, choices))
+            .when(section == Section::Scripts, |this| {
+                this.child(widgets::combo("store-category", current, choices))
+            })
             .child(widgets::button(
                 "store-refresh",
                 "Refresh",
@@ -388,12 +391,7 @@ impl LoaderApp {
         let Some(me) = self.auth.me().cloned() else {
             return self.render_store_signed_out(cx);
         };
-        let script = self
-            .open_script
-            .as_ref()
-            .and_then(|id| self.store.scripts.iter().find(|script| &script.id == id))
-            .cloned();
-        let Some(script) = script else {
+        let Some(script) = self.shown_script().cloned() else {
             let message = if self.store.loading {
                 "Loading the script\u{2026}"
             } else {
@@ -401,6 +399,7 @@ impl LoaderApp {
             };
             return widgets::weak(message).into_any_element();
         };
+        let section = Section::of(&script);
         self.fetch_script_content(&script.id);
         let content = match self.store.contents.get(&script.id) {
             Some(crate::store::Content::Loaded(text)) if !text.trim().is_empty() => {
@@ -433,13 +432,13 @@ impl LoaderApp {
             "Back",
             width,
             true,
-            cx.listener(|app, _: &ClickEvent, _, cx| {
-                app.go(Page::Store, None);
+            cx.listener(move |app, _: &ClickEvent, _, cx| {
+                app.go(Page::Store(section), None);
                 cx.notify();
             }),
         );
         let website = (!self.api.config().site_url.is_empty()).then(|| {
-            let path = format!("/scripts/{}", script.url);
+            let path = format!("/{}/{}", section.name(), script.url);
             widgets::icon_button(
                 script_id("page-website", &script),
                 crate::store::ICON_WEBSITE,
@@ -548,6 +547,7 @@ impl LoaderApp {
 
     pub(super) fn render_store(
         &mut self,
+        section: Section,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -568,7 +568,7 @@ impl LoaderApp {
         };
         let cards: Vec<AnyElement> = self
             .store
-            .visible()
+            .visible(section)
             .map(|script| self.render_script_entry(script, cx).into_any_element())
             .collect();
         div()
@@ -579,15 +579,18 @@ impl LoaderApp {
             .min_h_0()
             .gap(theme::LINE_GAP)
             .child(widgets::measure(cell))
-            .child(self.render_store_filters(&me, &search, width, cx))
+            .child(self.render_store_filters(section, &me, &search, width, cx))
             .child(
                 self.render_store_redeem(&code, width, cx)
                     .mb(theme::LINE_GAP),
             )
             .children(self.store.error.clone().map(error_label))
             .when(
-                self.store.loaded && self.store.scripts.is_empty() && self.store.error.is_none(),
-                |this| this.child("No scripts available."),
+                self.store.loaded
+                    && !self.store.loading
+                    && self.store.error.is_none()
+                    && self.store.listed(section).next().is_none(),
+                |this| this.child(format!("No {} available.", section.name())),
             )
             .child(
                 div()
@@ -690,12 +693,18 @@ fn fake_scripts() -> Vec<StoreScript> {
         stage: "draft".into(),
         ..fake_script("Unreleased", 120_000)
     };
-    vec![free, paid, community, granted, expensive, unreleased]
+    let quest = StoreScript {
+        description: "Fetches the egg, milk and flour and finishes the quest.".into(),
+        categories: vec!["quests".into()],
+        online: 3,
+        ..fake_script("Cook's Assistant", 0)
+    };
+    vec![free, paid, community, granted, expensive, unreleased, quest]
 }
 
 #[cfg(test)]
 fn populated(app: &mut LoaderApp) {
-    app.page = Page::Store;
+    app.page = Page::Store(Section::Scripts);
     app.store.scripts = fake_scripts();
     app.store.loaded = true;
     app.targets = vec![fake_target(4242)];
@@ -705,6 +714,10 @@ fn populated(app: &mut LoaderApp) {
 pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("store", populated),
+        ("quests", |app| {
+            populated(app);
+            app.go(Page::Store(Section::Quests), None);
+        }),
         ("script", |app| {
             populated(app);
             app.page = Page::Script;
@@ -762,13 +775,13 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.store.category = "mining".into();
         }),
         ("store-error", |app| {
-            app.page = Page::Store;
+            app.page = Page::Store(Section::Scripts);
             app.targets = vec![fake_target(4242)];
             app.store.loaded = true;
             app.store.error = Some("Couldn't reach the server: connection refused".into());
         }),
         ("store-empty", |app| {
-            app.page = Page::Store;
+            app.page = Page::Store(Section::Scripts);
             app.targets = vec![fake_target(4242)];
             app.store.loaded = true;
         }),

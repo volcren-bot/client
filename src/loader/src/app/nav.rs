@@ -20,11 +20,30 @@ impl Page {
 impl LoaderApp {
     pub(super) fn go(&mut self, page: Page, run: Option<u64>) {
         self.page = page;
+        let section = match page {
+            Page::Store(section) => Some(section),
+            Page::Script => self.shown_script().map(Section::of),
+            _ => None,
+        };
+        if let Some(section) = section {
+            self.open_section(section);
+        }
         if run.is_some() {
             self.active_run = run;
         }
         self.sidebar_open = false;
         self.queue_sidebar_open = false;
+    }
+
+    pub(super) fn open_section(&mut self, section: Section) {
+        if self.store.open(section) {
+            self.chrome.script_list.reset();
+        }
+    }
+
+    pub(super) fn shown_script(&self) -> Option<&StoreScript> {
+        let id = self.open_script.as_ref()?;
+        self.store.scripts.iter().find(|script| &script.id == id)
     }
 
     pub(super) fn page_client(&self) -> Option<u32> {
@@ -135,7 +154,7 @@ impl LoaderApp {
             Page::Settings(SettingsTab::Admin) => self.auth.me().is_some_and(Me::is_admin),
             Page::History
             | Page::Running
-            | Page::Store
+            | Page::Store(_)
             | Page::Editor
             | Page::Terminal
             | Page::Accounts
@@ -403,12 +422,12 @@ mod tests {
         };
         assert!(!visit(&mut app, Page::Run(RunPage::Overview)));
         assert!(visit(&mut app, Page::Inbox));
-        assert!(!visit(&mut app, Page::Store));
+        assert!(!visit(&mut app, Page::Store(Section::Scripts)));
 
         app.collapse_log(true);
         assert!(visit(&mut app, Page::Run(RunPage::Overview)));
         assert!(visit(&mut app, Page::Inbox));
-        assert!(visit(&mut app, Page::Store));
+        assert!(visit(&mut app, Page::Store(Section::Scripts)));
 
         app.collapse_log(false);
         assert!(!visit(&mut app, Page::Run(RunPage::Overview)));

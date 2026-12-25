@@ -9,21 +9,20 @@ use gpui_kit::component::scroll::ScrollableElement;
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(200);
 const SIDEBAR_INSET: Pixels = px(8.0);
 pub(super) const SIDEBAR_PADDING: Pixels = px(6.0);
-const SCRIPTS_PICK: Pick = (Page::Store, None);
 const LOGO_SIZE: Pixels = px(32.0);
 
 pub(super) type Pick = (Page, Option<u64>);
 
 pub(super) struct Node {
-    pick: Option<Pick>,
+    pub(super) pick: Option<Pick>,
     label: String,
     color: Option<Rgba>,
     dim: bool,
     folds: bool,
-    script: Option<String>,
+    pub(super) script: Option<String>,
     list: Option<script_list::View>,
     pages: Option<f32>,
-    children: Vec<Node>,
+    pub(super) children: Vec<Node>,
 }
 
 impl Node {
@@ -377,7 +376,7 @@ impl LoaderApp {
         })
     }
 
-    fn left_sidebar_nodes(&self, query: &str) -> Vec<Node> {
+    pub(super) fn left_sidebar_nodes(&self, query: &str) -> Vec<Node> {
         let unsupported = !self.client_supported();
         let mut accounts = Node::new((Page::Accounts, None), "\u{f007} accounts/");
         accounts.folds = true;
@@ -414,30 +413,6 @@ impl LoaderApp {
                 node
             })
             .collect();
-        let mut scripts = Node::new(SCRIPTS_PICK, format!("{ICON_SCRIPTS} scripts/"));
-        scripts.dim = unsupported;
-        let mut titles: Vec<(String, String)> = self
-            .store
-            .scripts
-            .iter()
-            .map(|script| (script.title.to_lowercase(), script.id.clone()))
-            .filter(|(title, _)| title.contains(query))
-            .collect();
-        titles.sort();
-        scripts.children = titles
-            .into_iter()
-            .map(|(title, id)| {
-                let mut node = Node::inert(sidebar_name(&title));
-                node.dim = unsupported;
-                node.script = Some(id);
-                node
-            })
-            .collect();
-        if self.store.loading {
-            let mut loading = Node::inert("Loading…");
-            loading.dim = true;
-            scripts.children.push(loading);
-        }
         let mut feedback = Node::new(
             (Page::Feedback(FeedbackTab::Bugs), None),
             "\u{f075} feedback/",
@@ -472,9 +447,9 @@ impl LoaderApp {
             Node::new((Page::History, None), format!("{ICON_HISTORY} history/")),
             queue,
             self.running_node(),
-            scripts,
             settings,
         ];
+        nodes.extend(Section::ALL.map(|section| self.section_node(section, query)));
         nodes.sort_by(|a, b| a.name().cmp(b.name()));
         if query.is_empty() {
             nodes
@@ -483,38 +458,83 @@ impl LoaderApp {
         }
     }
 
-    fn fit_scripts(&mut self, nodes: &mut [Node], current: Pick, open: Option<&str>) {
-        let rows: usize = nodes.iter().map(|node| node.rows(current)).sum();
-        let Some(scripts) = nodes
-            .iter_mut()
-            .find(|node| node.pick == Some(SCRIPTS_PICK))
-        else {
-            return;
+    fn section_node(&self, section: Section, query: &str) -> Node {
+        let icon = match section {
+            Section::Scripts => ICON_SCRIPTS,
+            Section::Quests => ICON_QUESTS,
         };
-        let count = scripts.children.len();
+        let unsupported = !self.client_supported();
+        let mut node = Node::new(
+            (Page::Store(section), None),
+            format!("{icon} {}/", section.name()),
+        );
+        node.dim = unsupported;
+        if query.is_empty() && section != self.store.section {
+            return node;
+        }
+        let mut titles: Vec<(String, String)> = self
+            .store
+            .listed(section)
+            .map(|script| (script.title.to_lowercase(), script.id.clone()))
+            .filter(|(title, _)| title.contains(query))
+            .collect();
+        titles.sort();
+        node.children = titles
+            .into_iter()
+            .map(|(title, id)| {
+                let mut entry = Node::inert(sidebar_name(&title));
+                entry.dim = unsupported;
+                entry.script = Some(id);
+                entry
+            })
+            .collect();
+        if self.store.loading {
+            let mut loading = Node::inert("Loading…");
+            loading.dim = true;
+            node.children.push(loading);
+        }
+        node
+    }
+
+    pub(super) fn fit_scripts(&mut self, nodes: &mut [Node], current: Pick, open: Option<&str>) {
+        let rows: usize = nodes.iter().map(|node| node.rows(current)).sum();
+        let mut sections: Vec<&mut Node> = nodes
+            .iter_mut()
+            .filter(|node| matches!(node.pick, Some((Page::Store(_), _))))
+            .collect();
+        let entries = || sections.iter().flat_map(|section| &section.children);
+        let count = entries().count();
         let open = open.and_then(|id| {
-            let mut entries = scripts.children.iter();
-            Some((
-                id,
-                entries.position(|entry| entry.script.as_deref() == Some(id))?,
-            ))
+            let entry = entries().position(|entry| entry.script.as_deref() == Some(id))?;
+            Some((id, entry))
         });
         let view = self.chrome.script_list.view(rows - count, count, open);
         if view.limit() == 0 {
             return;
         }
-        let entries = scripts.children.drain(..).take(view.entries().end);
-        let mut shown: Vec<Node> = entries.skip(view.entries().start).collect();
-        if view.above() {
-            shown.insert(0, Node::arrow(ICON_EXPAND, -1.0));
+        let shown = view.entries();
+        let mut start = 0;
+        for section in &mut sections {
+            let end = start + section.children.len();
+            let mut kept = Vec::new();
+            if view.above() && (start..end).contains(&shown.start) {
+                kept.push(Node::arrow(ICON_EXPAND, -1.0));
+            }
+            kept.extend(
+                (start..)
+                    .zip(section.children.drain(..))
+                    .filter(|(entry, _)| shown.contains(entry))
+                    .map(|(_, node)| node),
+            );
+            if view.below() && (start + 1..=end).contains(&shown.end) {
+                kept.push(Node::arrow(ICON_COLLAPSE, 1.0));
+            }
+            for node in &mut kept {
+                node.list = Some(view);
+            }
+            section.children = kept;
+            start = end;
         }
-        if view.below() {
-            shown.push(Node::arrow(ICON_COLLAPSE, 1.0));
-        }
-        for node in &mut shown {
-            node.list = Some(view);
-        }
-        scripts.children = shown;
     }
 
     fn scroll_scripts(&mut self, rows: f32, view: script_list::View, cx: &mut Context<Self>) {
@@ -1231,7 +1251,7 @@ impl LoaderApp {
         match self.page {
             Page::Client(pid) => self.render_client(pid, window, cx),
             Page::NoClient => self.render_no_client(),
-            Page::Store => self.render_store(window, cx),
+            Page::Store(section) => self.render_store(section, window, cx),
             Page::Script => self.render_script_page(window, cx),
             Page::Queue(pid) => self.render_queue(pid, window, cx),
             Page::Editor => self.render_editor(window, cx),
@@ -1480,6 +1500,13 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.store.loading = true;
         }),
         ("explorer-scripts", many_scripts),
+        ("explorer-quests", |app| {
+            many_scripts(app);
+            for script in app.store.scripts.iter_mut().skip(5) {
+                script.categories = vec!["quests".into()];
+            }
+            app.go(Page::Store(Section::Quests), None);
+        }),
         ("explorer-scripts-open", |app| {
             many_scripts(app);
             app.page = Page::Script;
