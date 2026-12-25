@@ -112,3 +112,16 @@ pub fn find_script_runs(pe: &Pe) -> Result<ScriptRuns, ScanError> {
     }
     one(found)
 }
+
+pub fn find_script_lookup(pe: &Pe, runs: ScriptRuns) -> Result<u32, ScanError> {
+    let instrs = whole_function(pe, runs.function, 0x800);
+    let mut targets: Vec<u32> = instrs
+        .windows(2)
+        .filter(|pair| {
+            pair[0].op0_register() == Register::ECX && load_from(&pair[0], Register::RAX) == Some(0)
+        })
+        .filter_map(|pair| call_target(&pair[1]))
+        .collect();
+    targets.dedup();
+    one(targets)
+}

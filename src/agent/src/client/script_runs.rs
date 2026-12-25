@@ -129,9 +129,57 @@ unsafe extern "system" fn run(
         }
     };
     log_phase(phase::START);
+    if let Some(&(arg_kind::INT, id)) = read.as_ref().and_then(|event| event.args().first()) {
+        let _ = catch_unwind(|| super::plugins::on_script(id));
+    }
     detour.call(client, event, max_operations, flags);
     DEPTH.with(|d| d.set(depth));
     log_phase(phase::END);
+    if depth == 0 && !event.is_null() {
+        let cycle = event.byte_add(EVENT_CYCLE).cast::<i32>().read_unaligned();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            super::plugins::after_scripts(|id| {
+                let mut started = Started::new(rule, id, cycle);
+                detour.call(client, started.event(), max_operations, flags);
+            })
+        }));
+    }
+}
+
+const EVENT_CYCLE: usize = 0x88;
+const EVENT_TEXT_ROOM: usize = 0x87;
+const EMPTY_TEXT_ROOM: u8 = 0x17;
+const ORDINARY_SCRIPT: i32 = 76;
+
+struct Started {
+    event: [u64; 32],
+    args: [u64; ARG_SIZE as usize / 8],
+}
+
+impl Started {
+    fn new(rule: &ScriptRuns, id: i32, cycle: i32) -> Box<Self> {
+        let mut started = Box::new(Self {
+            event: [0; 32],
+            args: [0; ARG_SIZE as usize / 8],
+        });
+        started.args[0] = id as u32 as u64;
+        started.args[ARG_KIND as usize / 8] = KIND_INT as u64;
+        let args = started.args.as_ptr() as u64;
+        let mut put = |at: usize, bytes: &[u8]| unsafe {
+            let event = started.event.as_mut_ptr().cast::<u8>();
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), event.add(at), bytes.len());
+        };
+        put(rule.arg_count as usize, &1i32.to_le_bytes());
+        put(rule.args as usize, &args.to_le_bytes());
+        put(EVENT_TEXT_ROOM, &[EMPTY_TEXT_ROOM]);
+        put(EVENT_CYCLE, &cycle.to_le_bytes());
+        put(rule.event_type as usize, &ORDINARY_SCRIPT.to_le_bytes());
+        started
+    }
+
+    fn event(&mut self) -> *mut c_void {
+        self.event.as_mut_ptr().cast()
+    }
 }
 
 pub unsafe fn hook(module_base: u64, rule: ScriptRuns, tick: Option<(u32, u32)>) {

@@ -34,6 +34,7 @@ use windows::{
     },
 };
 
+use super::cursor::Style;
 use super::graphics::{
     draw_cursor, draw_overlay, load_opengl_extensions, read_frame, release_frame_buffers,
     restore_state,
@@ -50,9 +51,10 @@ use super::offsets::{
     find_menu_editor, find_menu_filters, find_menu_layout, find_menu_open, find_menu_order,
     find_menu_settings, find_menu_swaps, find_minimap, find_model_faces, find_model_vertices,
     find_npc_head_icons, find_npc_model, find_packet_layouts, find_packet_names, find_packets,
-    find_projectiles, find_projection, find_render, find_run_energy, find_scene, find_script_runs,
-    find_selection, find_skills, find_spot_anims, find_tick_count, find_varc_setters, find_varcs,
-    find_varps, find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError, World,
+    find_projectiles, find_projection, find_render, find_run_energy, find_scene,
+    find_script_lookup, find_script_runs, find_selection, find_skills, find_spot_anims,
+    find_sprite_lookup, find_tick_count, find_varc_setters, find_varcs, find_varps,
+    find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError, World,
 };
 use super::state::{LayoutMap, LAYOUT_MAP};
 use super::unload::HookCall;
@@ -67,7 +69,7 @@ use ipc::state::{
     LoginLayout, MinimapLayout, PathLayout, PlayerLayout, ProjectileLayout, ProjectionLayout,
     SceneLoaderLayout, SkillsLayout, SpotAnimLayout, WorldLayout, WorldSelectLayout,
 };
-use ipc::{cursor_style, image_fits, overlay_mode, IMAGE_DATA_SIZE};
+use ipc::{image_fits, overlay_mode, IMAGE_DATA_SIZE};
 
 const MODIFIER_KEYS: [u8; 3] = [0x10, 0x11, 0x12];
 static KEYBOARD_MODIFIERS: Mutex<[bool; 3]> = Mutex::new([false; 3]);
@@ -166,9 +168,11 @@ fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
 
 unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     super::input_watch::on_message(msg, wparam, lparam);
+    let synthetic = wparam.0 as u64 & ipc::input::SYNTHETIC != 0;
     let Some(wparam) = filter_mouse(msg, wparam) else {
         return LRESULT(0);
     };
+    super::plugins::on_mouse(msg, wparam.0, synthetic);
     match msg {
         MODIFIERS_MESSAGE => toggle_modifiers(hwnd, wparam),
         NAME_MESSAGE => super::name::on_request(),
@@ -286,7 +290,8 @@ unsafe fn draw_frame() {
     }
 
     let fits = image_fits(width, height);
-    let (mouse, dest, overlay, (cursor, cursor_color, cursor_size)) = {
+    let cursor = super::cursor::get();
+    let (mouse, dest, overlay) = {
         let mem_manager = memory_manager();
         mem_manager.set_viewport(offset_x, offset_y, width, height, window_height);
         let overlay = (mem_manager.overlay_mode() != overlay_mode::OFF
@@ -304,12 +309,7 @@ unsafe fn draw_frame() {
             image_fits(painted_width, painted_height)
         });
         let dest = (fits && mem_manager.capture_enabled()).then(|| mem_manager.image_ptr());
-        (
-            mem_manager.get_mouse_position(),
-            dest,
-            overlay,
-            mem_manager.cursor(),
-        )
+        (mem_manager.get_mouse_position(), dest, overlay)
     };
 
     if !load_opengl_extensions() {
@@ -336,21 +336,13 @@ unsafe fn draw_frame() {
             });
         }
 
-        if cursor != cursor_style::OFF
+        if cursor.style != Style::Off
             && mouse.0 != ipc::MOUSE_UNSEEN
             && mouse.1 != ipc::MOUSE_UNSEEN
         {
             let (mouse_x, mouse_y) = (mouse.0 - offset_x, mouse.1 - offset_y_top_down);
             if mouse_x > -1 && mouse_y > -1 && mouse_x < width && mouse_y < height {
-                draw_cursor(
-                    mouse_x,
-                    mouse_y,
-                    width,
-                    height,
-                    cursor,
-                    cursor_color,
-                    cursor_size,
-                );
+                draw_cursor(mouse_x, mouse_y, width, height, cursor);
             }
         }
     });
@@ -403,6 +395,7 @@ pub unsafe fn unhook_all() {
     super::name::unhook_decoder();
     super::total_xp::unhook();
     super::packets::unhook();
+    super::plugins::unhook();
     super::script_runs::unhook();
     super::varc_log::unhook();
     super::item_log::unhook();
@@ -970,6 +963,12 @@ unsafe fn find_offsets() {
     }
     if let Some(rule) = script_runs {
         super::script_runs::hook(module_base, rule, tick);
+        let scripts = found("Script lookup", guarded(|| find_script_lookup(pe, rule)));
+        let sprites = sprite
+            .and_then(|field| found("Sprite lookup", guarded(|| find_sprite_lookup(pe, field))));
+        if let (Some(scripts), Some(sprites)) = (scripts, sprites) {
+            super::plugins::hook(module_base + scripts as u64, module_base + sprites as u64);
+        }
     }
     if let Some(rule) = varc_setters {
         super::varc_log::hook(module_base, rule);
@@ -1051,8 +1050,10 @@ pub unsafe extern "system" fn start(lparam: *mut c_void) -> u32 {
     super::agent_log::log_panics();
     let result = catch_unwind(AssertUnwindSafe(|| {
         super::proxy::start(pid);
+        super::cursor::load();
         let _ = MEMORY_MANAGER.set(Mutex::new(MemoryManager::create_map(pid)));
         super::world_shapes::create(pid);
+        super::plugins::create_external(pid);
         match LayoutMap::create(pid) {
             Some(layout) => drop(LAYOUT_MAP.set(layout)),
             None => agent_log!("Cannot create the game state layout shared memory."),

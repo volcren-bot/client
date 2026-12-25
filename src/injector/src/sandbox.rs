@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf},
     rc::Rc,
 };
@@ -1439,13 +1439,160 @@ fn find_module(
     dir: &Path,
     path: &str,
     memory: &HashMap<PathBuf, String>,
+    kind: Kind,
 ) -> Result<PathBuf, String> {
     let candidates = module_candidates(dir, path);
     candidates
         .iter()
-        .find(|c| memory.contains_key(*c) || c.is_file())
+        .find(|c| memory.contains_key(*c) || (kind == Kind::Script && c.is_file()))
         .cloned()
         .ok_or_else(|| module_not_found(path, &candidates))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Script,
+    Plugin,
+}
+
+const PLUGIN_GLOBALS: &[&str] = &[
+    "require",
+    "print",
+    "murmur2a",
+    "biometrics_profile",
+    "time",
+    "clock",
+    "unix_time",
+    "game_state",
+    "connection",
+    "widget",
+    "widget_model",
+    "widget_children",
+    "item_container",
+    "sub_interfaces",
+    "menu_open",
+    "selected_widget",
+    "game_val_name",
+    "game_val_names",
+    "item_name",
+    "item_names",
+    "item_stackable",
+    "item_placeholder",
+    "item_two_handed",
+    "item_params",
+    "varc",
+    "varp",
+    "varps",
+    "varbit",
+    "enum_def",
+    "cache_files",
+    "cache_file",
+    "npcs",
+    "npc_actions",
+    "npc_sizes",
+    "npc_hitsplats",
+    "npc_overhead_text",
+    "players",
+    "player_hitsplats",
+    "player_overhead_text",
+    "client_cycle",
+    "locs",
+    "loc_shown",
+    "map_regions",
+    "in_instance",
+    "server_tile",
+    "movement",
+    "ground_items",
+    "projectiles",
+    "spot_anims",
+    "boat",
+    "chat_messages",
+    "world_select",
+];
+
+const PLUGIN_MEMORY: usize = 128 << 20;
+
+pub struct PluginSource<'a> {
+    pub dir: &'a Path,
+    pub main: &'a str,
+    pub modules: HashMap<String, String>,
+    pub sdk_dir: Option<&'a Path>,
+    pub settings: &'a [serde_json::Value],
+    pub data: PathBuf,
+}
+
+pub fn load_plugin(
+    source: PluginSource,
+    pid: Option<u32>,
+    print: impl FnMut(String) + 'static,
+    interrupt: impl Fn() -> Result<(), String> + 'static,
+) -> mlua::Result<(Lua, mlua::Value)> {
+    const NAME: &str = "main.luau";
+    let lua = new_lua()?;
+    lua.set_memory_limit(PLUGIN_MEMORY)?;
+    lua.set_interrupt(move |_| {
+        interrupt()
+            .map(|()| mlua::VmState::Continue)
+            .map_err(mlua::Error::RuntimeError)
+    });
+    let built_in = global_names(&lua)?;
+    install(
+        &lua,
+        Kind::Plugin,
+        NAME,
+        pid,
+        print,
+        Some(&source.dir.join(NAME)),
+        source.sdk_dir,
+        source.modules,
+    )?;
+    for name in global_names(&lua)? {
+        if built_in.contains(&name) || PLUGIN_GLOBALS.contains(&name.as_str()) {
+            continue;
+        }
+        let refusal = format!("plugins can't use '{name}'");
+        let refuse = lua.create_function(move |_, _: MultiValue| -> mlua::Result<()> {
+            Err(mlua::Error::RuntimeError(refusal.clone()))
+        })?;
+        lua.globals().set(name, refuse)?;
+    }
+    let runtime = mlua::Error::RuntimeError;
+    let globals = lua.globals();
+    globals.set("plugin_settings", to_lua(&lua, &source.settings)?)?;
+    let dir = source.data.clone();
+    let load = lua.create_function(move |lua, name: String| {
+        to_lua(
+            lua,
+            &crate::plugins::data::load(&dir, &name).map_err(runtime)?,
+        )
+    })?;
+    globals.set("plugin_load", load)?;
+    let dir = source.data;
+    let save = lua.create_function(move |lua, (name, value): (String, mlua::Value)| {
+        let value: serde_json::Value = lua.from_value(value)?;
+        crate::plugins::data::save(&dir, &name, &value).map_err(runtime)
+    })?;
+    globals.set("plugin_save", save)?;
+    lua.sandbox(true)?;
+    let value = lua
+        .load(source.main)
+        .set_name(format!("={NAME}"))
+        .eval::<mlua::Value>()?;
+    Ok((lua, value))
+}
+
+fn global_names(lua: &Lua) -> mlua::Result<HashSet<String>> {
+    lua.globals()
+        .pairs::<String, mlua::Value>()
+        .map(|pair| pair.map(|(name, _)| name))
+        .collect()
+}
+
+fn new_lua() -> mlua::Result<Lua> {
+    Lua::new_with(
+        StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT,
+        LuaOptions::default(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1458,20 +1605,46 @@ pub fn run_with_modules(
     sdk_dir: Option<&Path>,
     modules: HashMap<String, String>,
 ) -> mlua::Result<()> {
-    let lua = Lua::new_with(
-        StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT,
-        LuaOptions::default(),
-    )?;
+    let lua = new_lua()?;
     lua.set_interrupt(|_| {
         crate::form::hold_while_paused();
         Ok(mlua::VmState::Continue)
     });
+    let worker = install(
+        &lua,
+        Kind::Script,
+        name,
+        pid,
+        print,
+        script_path,
+        sdk_dir,
+        modules,
+    )?;
+    lua.sandbox(true)?;
+    let result = lua.load(source).set_name(format!("={name}")).exec();
+    if let Some(worker) = &worker {
+        worker.shutdown();
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install(
+    lua: &Lua,
+    kind: Kind,
+    name: &str,
+    pid: Option<u32>,
+    print: impl FnMut(String) + 'static,
+    script_path: Option<&Path>,
+    sdk_dir: Option<&Path>,
+    modules: HashMap<String, String>,
+) -> mlua::Result<InputWorker> {
     let print: Print = Rc::new(RefCell::new(print));
     let s = Sandbox {
-        lua: &lua,
+        lua,
         globals: lua.globals(),
         pid,
-        worker: pid.map(|pid| {
+        worker: pid.filter(|_| kind == Kind::Script).map(|pid| {
             Rc::new(input_jobs::worker(move |input: &Input, pace: &dyn Pace| {
                 send_input_with(pid, input, pace)
             }))
@@ -1520,7 +1693,7 @@ pub fn run_with_modules(
                         "cannot require '{path}': only a script file and its own files can require relative paths"
                     ))
                 })?;
-            let file = find_module(&dir, &path, &memory).map_err(runtime)?;
+            let file = find_module(&dir, &path, &memory, kind).map_err(runtime)?;
             let key = file.display().to_string();
             let cached: mlua::Value = loaded.get(key.as_str())?;
             if !cached.is_nil() {
@@ -2404,12 +2577,7 @@ pub fn run_with_modules(
         Ok(draw_batch(pid, &overlays))
     })?;
 
-    lua.sandbox(true)?;
-    let result = lua.load(source).set_name(format!("={name}")).exec();
-    if let Some(worker) = &s.worker {
-        worker.shutdown();
-    }
-    result
+    Ok(s.worker)
 }
 
 #[cfg(test)]
@@ -3175,6 +3343,23 @@ mod tests {
             .collect();
         let (_, result) = run_lines(&source);
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn every_sdk_module_loads_in_a_plugin() {
+        let main: String = SDK_MODULES
+            .iter()
+            .map(|(module, _)| format!("require('{SDK_ALIAS}{module}')\n"))
+            .collect();
+        let source = PluginSource {
+            dir: Path::new("/plugins/test"),
+            main: &main,
+            modules: HashMap::new(),
+            sdk_dir: None,
+            settings: &[],
+            data: PathBuf::new(),
+        };
+        load_plugin(source, None, |_| {}, || Ok(())).unwrap();
     }
 
     #[test]

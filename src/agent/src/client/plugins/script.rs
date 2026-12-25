@@ -1,0 +1,373 @@
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use ipc::read::Memory;
+
+use super::super::own::OwnMemory;
+
+const SCRIPT_WORDS: usize = 23;
+const OPS: usize = 5;
+const INTS: usize = 8;
+const STRINGS: usize = 11;
+const LONGS: usize = 14;
+const MAX_LENGTH: u64 = 4096;
+const HELD: i32 = 1 << 30;
+
+const INLINE_TEXT: usize = 23;
+const LONG_TEXT: u64 = 1 << 63;
+
+pub mod op {
+    pub const RECTANGLE: i32 = 3;
+    pub const TEXT: i32 = 4;
+    pub const GRAPHIC: i32 = 5;
+
+    pub const INT: i32 = 0;
+    pub const STRING: i32 = 3;
+    pub const JUMP: i32 = 6;
+    pub const RETURN: i32 = 21;
+    pub const LOAD_LOCAL: i32 = 33;
+    pub const STORE_LOCAL: i32 = 34;
+    pub const CALL: i32 = 40;
+    pub const CREATE: i32 = 100;
+    pub const DELETE: i32 = 101;
+    pub const DELETE_CHILDREN: i32 = 102;
+    pub const SET_POSITION: i32 = 1000;
+    pub const SET_SIZE: i32 = 1001;
+    pub const SET_BLOCKS_CLICKS: i32 = 1005;
+    pub const SET_COLOR: i32 = 1101;
+    pub const SET_FILLED: i32 = 1102;
+    pub const SET_TRANSPARENCY: i32 = 1103;
+    pub const SET_GRAPHIC: i32 = 1105;
+    pub const SET_TILED: i32 = 1107;
+    pub const SET_TEXT: i32 = 1112;
+    pub const SET_FONT: i32 = 1113;
+    pub const SET_TEXT_ALIGN: i32 = 1114;
+    pub const SET_TEXT_SHADOW: i32 = 1115;
+    pub const SET_OUTLINE: i32 = 1116;
+    pub const SET_SPRITE_SHADOW: i32 = 1117;
+    pub const SET_FLIPPED: i32 = 1119;
+    pub const SET_ITEM: i32 = 1200;
+    pub const SET_ACTION: i32 = 1300;
+    pub const SET_NAME: i32 = 1305;
+    pub const ON_MOUSE_ENTER: i32 = 1403;
+    pub const ON_MOUSE_LEAVE: i32 = 1404;
+    pub const ON_CLICK: i32 = 1409;
+    pub const ON_MOUSE_OVER: i32 = 1412;
+    pub const ADD: i32 = 4000;
+    pub const SUBTRACT: i32 = 4001;
+    pub const DIVIDE: i32 = 4003;
+    pub const TEXT_WIDTH: i32 = 4109;
+}
+
+type TextSlot = [u8; INLINE_TEXT + 1];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Value {
+    Int(i32),
+    Text(Box<str>),
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Code(Vec<(i32, Value)>);
+
+impl Code {
+    pub fn op(&mut self, code: i32, value: i32) -> &mut Self {
+        self.0.push((code, Value::Int(value)));
+        self
+    }
+
+    pub fn run(&mut self, code: i32) -> &mut Self {
+        self.op(code, 0)
+    }
+
+    pub fn int(&mut self, value: i32) -> &mut Self {
+        self.op(op::INT, value)
+    }
+
+    pub fn ints(&mut self, values: &[i32]) -> &mut Self {
+        for &value in values {
+            self.int(value);
+        }
+        self
+    }
+
+    pub fn string(&mut self, text: &str) -> &mut Self {
+        self.0.push((op::STRING, Value::Text(text.into())));
+        self
+    }
+
+    pub fn size(&mut self, size: [i32; 2], modes: [i32; 2]) -> &mut Self {
+        self.ints(&size).ints(&modes).run(op::SET_SIZE)
+    }
+
+    pub fn position(&mut self, at: [i32; 2], modes: [i32; 2]) -> &mut Self {
+        self.ints(&at).ints(&modes).run(op::SET_POSITION)
+    }
+
+    pub fn create(&mut self, component: i32, kind: i32, slot: i32) -> &mut Self {
+        self.ints(&[component, kind, slot, 0]).run(op::CREATE)
+    }
+
+    pub fn name(&mut self, name: &str) -> &mut Self {
+        self.string(&format!("<col=ff9040>{name}</col>"))
+            .run(op::SET_NAME)
+    }
+
+    pub fn action(&mut self, action: &str) -> &mut Self {
+        self.int(1).string(action).run(op::SET_ACTION)
+    }
+
+    pub fn on_click(&mut self, script: i32) -> &mut Self {
+        self.int(script).string("").run(op::ON_CLICK)
+    }
+}
+
+fn read_all<const SIZE: usize, T>(
+    address: u64,
+    count: usize,
+    convert: impl Fn([u8; SIZE]) -> T,
+) -> Option<Vec<T>> {
+    let mut bytes = vec![0; count * SIZE];
+    OwnMemory.read(address, &mut bytes).then(|| {
+        bytes
+            .as_chunks::<SIZE>()
+            .0
+            .iter()
+            .map(|&chunk| convert(chunk))
+            .collect()
+    })
+}
+
+fn inline_text(text: &str) -> TextSlot {
+    let mut slot = [0; INLINE_TEXT + 1];
+    slot[..text.len()].copy_from_slice(text.as_bytes());
+    slot[INLINE_TEXT] = (INLINE_TEXT - text.len()) as u8;
+    slot
+}
+
+fn text_slot(text: &str, long: &mut Vec<Box<[u8]>>) -> TextSlot {
+    if text.len() <= INLINE_TEXT {
+        return inline_text(text);
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    let bytes = bytes.into_boxed_slice();
+    let mut slot = [0; INLINE_TEXT + 1];
+    slot[..8].copy_from_slice(&(bytes.as_ptr() as u64).to_le_bytes());
+    slot[8..16].copy_from_slice(&(text.len() as u64).to_le_bytes());
+    slot[16..].copy_from_slice(&(bytes.len() as u64 | LONG_TEXT).to_le_bytes());
+    long.push(bytes);
+    slot
+}
+
+#[derive(Clone)]
+pub struct Script {
+    words: [u64; SCRIPT_WORDS],
+    ops: Vec<i32>,
+    ints: Vec<i32>,
+    strings: Vec<TextSlot>,
+    longs: Vec<i64>,
+}
+
+impl Script {
+    pub fn read(address: u64) -> Option<Self> {
+        let words: [u64; SCRIPT_WORDS] = read_all(address, SCRIPT_WORDS, u64::from_le_bytes)?
+            .try_into()
+            .ok()?;
+        let count = words[OPS];
+        let counted = [OPS, INTS, STRINGS, LONGS]
+            .iter()
+            .all(|&array| words[array] == count && words[array + 1] != 0);
+        if !counted || !(1..=MAX_LENGTH).contains(&count) {
+            return None;
+        }
+        let count = count as usize;
+        Some(Self {
+            ops: read_all(words[OPS + 1], count, i32::from_le_bytes)?,
+            ints: read_all(words[INTS + 1], count, i32::from_le_bytes)?,
+            strings: read_all(words[STRINGS + 1], count, |bytes: TextSlot| bytes)?,
+            longs: read_all(words[LONGS + 1], count, i64::from_le_bytes)?,
+            words,
+        })
+    }
+
+    pub fn fingerprint(&self) -> u64 {
+        self.ops
+            .iter()
+            .zip(&self.ints)
+            .flat_map(|(op, value)| [op.to_le_bytes(), value.to_le_bytes()])
+            .flatten()
+            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+                (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3)
+            })
+    }
+
+    pub fn ends_at(&self, at: usize) -> bool {
+        at + 1 == self.ops.len() && self.ops[at] == op::RETURN
+    }
+
+    pub fn set(&mut self, at: usize, code: i32, value: i32) {
+        self.ops[at] = code;
+        self.ints[at] = value;
+    }
+
+    pub fn share(&self) -> Shared<Built> {
+        self.with(&Code::default())
+    }
+
+    pub fn only(&self, code: &Code) -> Shared<Built> {
+        Self {
+            words: self.words,
+            ops: vec![op::RETURN],
+            ints: vec![0],
+            strings: vec![inline_text("")],
+            longs: vec![0],
+        }
+        .with(code)
+    }
+
+    pub fn with(&self, code: &Code) -> Shared<Built> {
+        let end = self.ops.len() - 1;
+        let mut script = self.clone();
+        let mut long = Vec::new();
+        let (codes, values): (Vec<i32>, Vec<(i32, TextSlot)>) = code
+            .0
+            .iter()
+            .map(|(code, value)| match value {
+                Value::Int(value) => (*code, (*value, inline_text(""))),
+                Value::Text(text) => (*code, (0, text_slot(text, &mut long))),
+            })
+            .unzip();
+        let count = codes.len();
+        script.ops.splice(end..end, codes);
+        script
+            .ints
+            .splice(end..end, values.iter().map(|&(int, _)| int));
+        script
+            .strings
+            .splice(end..end, values.iter().map(|&(_, text)| text));
+        script.longs.splice(end..end, std::iter::repeat_n(0, count));
+        let mut words = script.words;
+        for (array, address) in [
+            (OPS, script.ops.as_ptr() as u64),
+            (INTS, script.ints.as_ptr() as u64),
+            (STRINGS, script.strings.as_ptr() as u64),
+            (LONGS, script.longs.as_ptr() as u64),
+        ] {
+            words[array] = script.ops.len() as u64;
+            words[array + 1] = address;
+        }
+        Shared::new(Built {
+            words,
+            _arrays: script,
+            _long: long,
+        })
+    }
+}
+
+#[repr(C)]
+pub struct Built {
+    words: [u64; SCRIPT_WORDS],
+    _arrays: Script,
+    _long: Vec<Box<[u8]>>,
+}
+
+#[repr(C)]
+struct Counted<T> {
+    vtable: u64,
+    uses: AtomicI32,
+    weak: AtomicI32,
+    padding: [u64; 2],
+    object: T,
+}
+
+pub struct Shared<T> {
+    pair: Box<[u64; 2]>,
+    counted: Box<Counted<T>>,
+}
+
+impl<T> Shared<T> {
+    pub fn new(object: T) -> Self {
+        let counted = Box::new(Counted {
+            vtable: 0,
+            uses: AtomicI32::new(HELD),
+            weak: AtomicI32::new(HELD),
+            padding: [0; 2],
+            object,
+        });
+        Self {
+            pair: Box::new([
+                std::ptr::from_ref(&*counted) as u64,
+                std::ptr::from_ref(&counted.object) as u64,
+            ]),
+            counted,
+        }
+    }
+
+    pub fn pair(&self) -> *const [u64; 2] {
+        &*self.pair
+    }
+
+    pub fn unused(&self) -> bool {
+        self.counted.uses.load(Ordering::Acquire) == HELD
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> Script {
+        Script {
+            words: [0; SCRIPT_WORDS],
+            ops: vec![op::CALL, op::RETURN],
+            ints: vec![900, 0],
+            strings: vec![inline_text(""); 2],
+            longs: vec![0; 2],
+        }
+    }
+
+    fn words(script: &Shared<Built>) -> [u64; SCRIPT_WORDS] {
+        let [_, object] = unsafe { *script.pair() };
+        unsafe { *(object as *const [u64; SCRIPT_WORDS]) }
+    }
+
+    #[test]
+    fn added_code_runs_before_the_return() {
+        let mut code = Code::default();
+        code.int(7).string("hello");
+        let built = base().with(&code);
+        let read = Script::read(built.pair.as_ref()[1]).unwrap();
+        assert_eq!(read.ops, [op::CALL, op::INT, op::STRING, op::RETURN]);
+        assert_eq!(read.ints, [900, 7, 0, 0]);
+        assert_eq!(read.strings[2], inline_text("hello"));
+        assert_eq!(words(&built)[LONGS], 4);
+        let alone = base().only(&code);
+        assert_eq!(
+            Script::read(alone.pair.as_ref()[1]).unwrap().ops,
+            [op::INT, op::STRING, op::RETURN]
+        );
+    }
+
+    #[test]
+    fn text_past_the_inline_room_is_pointed_at() {
+        let text = "Not supported on this game version.";
+        let mut long = Vec::new();
+        assert_eq!(text_slot(&text[..23], &mut long)[23], 0);
+        assert!(long.is_empty());
+        let slot = text_slot(text, &mut long);
+        assert_eq!(slot[23] & 0x80, 0x80);
+        assert_eq!(slot[..8], (long[0].as_ptr() as u64).to_le_bytes());
+        assert_eq!(slot[8..16], (text.len() as u64).to_le_bytes());
+        assert_eq!(&long[0][..text.len()], text.as_bytes());
+    }
+
+    #[test]
+    fn a_script_the_game_still_holds_is_in_use() {
+        let built = base().share();
+        assert!(built.unused());
+        built.counted.uses.fetch_add(1, Ordering::SeqCst);
+        assert!(!built.unused());
+        built.counted.uses.fetch_sub(1, Ordering::SeqCst);
+        assert!(built.unused());
+    }
+}

@@ -5,7 +5,7 @@ use std::{
     time::SystemTime,
 };
 
-use injector::{Connection, Cursor, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage};
+use injector::{Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Scan, Settings, Target};
@@ -86,12 +86,9 @@ fn helper_call<T: DeserializeOwned>(settings: &Settings, args: &[&str]) -> Resul
     })?
 }
 
-pub fn load(target: &Target, settings: &Settings, cursor: &Cursor) -> Result<LoadReport, String> {
-    let cursor = cursor.args(target.client.pid);
+pub fn load(target: &Target, settings: &Settings) -> Result<LoadReport, String> {
     let pid = target.client.pid.to_string();
-    let mut args = vec!["load", pid.as_str()];
-    args.extend(cursor[2..].iter().map(String::as_str));
-    helper_call(settings, &args)
+    helper_call(settings, &["load", &pid])
 }
 
 pub fn unload(target: &Target, _settings: &Settings) -> Result<(), String> {
@@ -110,10 +107,6 @@ pub fn draw(target: &Target, _settings: &Settings, overlay: &Overlay) -> Result<
     injector::draw(target.client.pid, overlay)
 }
 
-pub fn set_cursor(target: &Target, _settings: &Settings, cursor: &Cursor) -> Result<(), String> {
-    injector::set_cursor(target.client.pid, cursor)
-}
-
 pub fn agent_status(target: &Target, settings: &Settings) -> Result<Option<Connection>, String> {
     helper_call(settings, &["status", &target.client.pid.to_string()])
 }
@@ -128,14 +121,6 @@ pub fn set_display_name(
     name: &str,
 ) -> Result<DisplayName, String> {
     injector::set_display_name(target.client.pid, name)
-}
-
-pub fn hider(target: &Target, _settings: &Settings) -> Result<u64, String> {
-    injector::hider(target.client.pid)
-}
-
-pub fn set_hider(target: &Target, _settings: &Settings, mask: u64) -> Result<u64, String> {
-    injector::set_hider(target.client.pid, mask)
 }
 
 pub fn proxy(target: &Target, _settings: &Settings) -> Result<injector::ProxyStatus, String> {
@@ -330,6 +315,10 @@ pub fn varbits_of(
     varp: u16,
 ) -> Result<Vec<(i32, decode::definitions::VarbitDef, Option<String>)>, String> {
     injector::varbits_of(target.client.pid, varp)
+}
+
+pub fn dev_options(target: &Target, _settings: &Settings) -> Result<u32, String> {
+    injector::dev_options(target.client.pid)
 }
 
 pub fn scene_tiles_next_frame(

@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-use injector::Cursor;
 use loader::backend::{self, Settings, Target};
 use serde_json::{Map, Value, json};
 
@@ -51,7 +50,6 @@ Scripts:
 
 struct Saved {
     settings: Settings,
-    cursor: Cursor,
     whitelist: Vec<String>,
 }
 
@@ -63,9 +61,6 @@ fn saved() -> Saved {
     settings.fill_missing();
     Saved {
         settings,
-        cursor: storage
-            .get(crate::app::CURSOR_KEY)
-            .unwrap_or(crate::app::DEFAULT_CURSOR),
         whitelist: storage
             .get(crate::app::HTTP_WHITELIST_KEY)
             .unwrap_or_default(),
@@ -258,7 +253,7 @@ fn tools() -> Vec<Value> {
                 "source": source,
                 "path": path,
                 "settings": { "type": "object", "description": "Values for the settings in a manifest.json beside `path`. Missing ones take the manifest's defaults." },
-                "debug": { "type": "boolean", "description": "Turn script debugging on or off for this run: SDK debug logging and debug drawings. Defaults to the loader's setting." },
+                "debug": { "type": "boolean", "description": "Turn script debugging on for this run: SDK debug logging and debug drawings. Without it, a run follows the Script debugging box in the client's VOLCREN panel." },
                 "history": { "type": "boolean", "default": true, "description": "false: the loader window shows the run only while it runs and leaves it out of the client's history. Pass it only when the user asks." },
                 "wait_seconds": wait(RUN_WAIT),
             }),
@@ -528,7 +523,7 @@ fn load_agent(context: &Context, args: &Value) -> Result<String, String> {
     if !target.client.is_64bit {
         return Err("This client is 32-bit, which isn't supported.".into());
     }
-    let report = backend::load(&target, &saved.settings, &saved.cursor)?;
+    let report = backend::load(&target, &saved.settings)?;
     if let Some(problem) = report.connection.as_ref().and_then(|c| c.problem()) {
         return Err(format!("The agent loaded but {problem}."));
     }

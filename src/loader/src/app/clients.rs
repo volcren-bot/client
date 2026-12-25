@@ -1,49 +1,19 @@
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
+use gpui_kit::component::Sizable;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{Disableable, Sizable};
-use gpui_kit::{Entity, Focusable, Hsla, Subscription};
+use gpui_kit::{Entity, Focusable, Subscription};
 
 use super::*;
 use crate::ui::{theme, widgets};
 
 const COLUMN_GAP: Pixels = px(16.0);
-const SWATCH: Pixels = px(20.0);
 const DISPLAY_NAME_WIDTH: Pixels = px(140.0);
-const CURSOR_SIZE_WIDTH: Pixels = px(100.0);
-const HIDER_COLUMN: Pixels = px(170.0);
-const CURSOR_SIZES: std::ops::RangeInclusive<u8> = 4..=64;
 const DISPLAY_NAME_HINT: &str = "Shown instead of your display name, in this client only, and kept across logins until reset. Empty puts the real name back.";
 
 pub(super) struct Ui {
     pid: u32,
     display_name: Entity<InputState>,
-    cursor_color: Entity<ColorPickerState>,
-    cursor_size: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
-}
-
-fn cursor_hsla(color: [u8; 3]) -> Hsla {
-    Rgba {
-        r: f32::from(color[0]) / 255.0,
-        g: f32::from(color[1]) / 255.0,
-        b: f32::from(color[2]) / 255.0,
-        a: 1.0,
-    }
-    .into()
-}
-
-fn cursor_rgb(color: Hsla) -> [u8; 3] {
-    let rgb = color.to_rgb();
-    [rgb.r, rgb.g, rgb.b].map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
-}
-
-fn parse_cursor_size(text: &str) -> Option<u8> {
-    text.trim()
-        .parse()
-        .ok()
-        .filter(|size| CURSOR_SIZES.contains(size))
 }
 
 impl Ui {
@@ -54,67 +24,24 @@ impl Ui {
                 .default_value(app.display_name.clone())
                 .validate(|text, _| text.chars().count() <= injector::state::MAX_NAME_BYTES)
         });
-        let cursor_color = cx.new(|cx| {
-            ColorPickerState::new(window, cx).default_value(cursor_hsla(app.cursor.color))
-        });
-        let cursor_size = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(app.cursor.size.to_string())
-                .step(1.0)
-                .min(f64::from(*CURSOR_SIZES.start()))
-                .max(f64::from(*CURSOR_SIZES.end()))
-        });
-        let subscriptions = vec![
-            cx.subscribe_in(
-                &display_name,
-                window,
-                move |app, input, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        app.display_name = input.read(cx).value().to_string();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        window.focus(&app.chrome.focus, cx);
-                        app.submit_display_name(pid);
-                        cx.notify();
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &cursor_color,
-                window,
-                move |app, _, event: &ColorPickerEvent, _, cx| {
-                    let ColorPickerEvent::Change(Some(color)) = event else {
-                        return;
-                    };
-                    let color = cursor_rgb(*color);
-                    if color != app.cursor.color {
-                        app.cursor.color = color;
-                        app.cursor_changed(pid);
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &cursor_size,
-                window,
-                move |app, input, event: &InputEvent, _, cx| {
-                    if let InputEvent::Change = event
-                        && let Some(size) = parse_cursor_size(&input.read(cx).value())
-                        && size != app.cursor.size
-                    {
-                        app.cursor.size = size;
-                        app.cursor_changed(pid);
-                        cx.notify();
-                    }
-                },
-            ),
-        ];
+        let subscriptions = vec![cx.subscribe_in(
+            &display_name,
+            window,
+            move |app, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    app.display_name = input.read(cx).value().to_string();
+                }
+                InputEvent::PressEnter { .. } => {
+                    window.focus(&app.chrome.focus, cx);
+                    app.submit_display_name(pid);
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )];
         Self {
             pid,
             display_name,
-            cursor_color,
-            cursor_size,
             _subscriptions: subscriptions,
         }
     }
@@ -125,19 +52,6 @@ impl Ui {
         {
             let text = app.display_name.clone();
             self.display_name
-                .update(cx, |input, cx| input.set_value(text, window, cx));
-        }
-        let shown = self.cursor_color.read(cx).value().map(cursor_rgb);
-        if shown != Some(app.cursor.color) {
-            let color = cursor_hsla(app.cursor.color);
-            self.cursor_color
-                .update(cx, |picker, cx| picker.set_value(color, window, cx));
-        }
-        if !self.cursor_size.focus_handle(cx).is_focused(window)
-            && parse_cursor_size(&self.cursor_size.read(cx).value()) != Some(app.cursor.size)
-        {
-            let text = app.cursor.size.to_string();
-            self.cursor_size
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
     }
@@ -170,12 +84,6 @@ fn status_of(client: &injector::Client, agent_version: Option<&str>) -> (String,
 }
 
 impl LoaderApp {
-    fn cursor_changed(&mut self, pid: u32) {
-        if let Some(target) = self.target_of(pid).cloned() {
-            self.set_cursor(target);
-        }
-    }
-
     fn can_set_display_name(&self, pid: u32) -> bool {
         !self.busy
             && self
@@ -269,7 +177,7 @@ impl LoaderApp {
 
     fn render_client_options(&self, ui: &Ui, window: &Window, cx: &mut Context<Self>) -> Div {
         let pid = ui.pid;
-        let labels = ["Mouse cursor", "Display name", "Proxy"];
+        let labels = ["Display name", "Proxy"];
         let label_width = widgets::widest(window, &labels, theme::body()).ceil();
         let option = |label: &'static str, control: Div| {
             div()
@@ -279,60 +187,6 @@ impl LoaderApp {
                 .child(div().flex_none().w(label_width).child(label))
                 .child(control)
         };
-        let app = cx.entity().downgrade();
-        let styles = CURSOR_STYLES
-            .into_iter()
-            .map(|style| {
-                let app = app.clone();
-                widgets::Choice::new(
-                    cursor_style_label(style),
-                    style == self.cursor.style,
-                    move |_, cx| {
-                        app.update(cx, |app, cx| {
-                            if app.cursor.style != style {
-                                app.cursor.style = style;
-                                app.cursor_changed(pid);
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    },
-                )
-            })
-            .collect();
-        let cursor_on = self.cursor.style != CursorStyle::Off;
-        let color = if cursor_on {
-            ColorPicker::new(&ui.cursor_color)
-                .small()
-                .into_any_element()
-        } else {
-            div()
-                .flex_none()
-                .size(SWATCH)
-                .border_1()
-                .border_color(theme::BORDER)
-                .bg(cursor_hsla(self.cursor.color))
-                .opacity(0.5)
-                .into_any_element()
-        };
-        let cursor = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(theme::ITEM_GAP)
-            .child(widgets::combo(
-                "cursor-style",
-                cursor_style_label(self.cursor.style),
-                styles,
-            ))
-            .child(color)
-            .child(
-                NumberInput::new(&ui.cursor_size)
-                    .small()
-                    .w(CURSOR_SIZE_WIDTH)
-                    .suffix("px")
-                    .disabled(!cursor_on),
-            );
         let can_set = self.can_set_display_name(pid);
         let label = if self.display_name.trim().is_empty() {
             "Reset"
@@ -366,9 +220,8 @@ impl LoaderApp {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(option(labels[0], cursor))
-            .child(option(labels[1], name))
-            .child(option(labels[2], self.render_client_proxy(pid, cx)))
+            .child(option(labels[0], name))
+            .child(option(labels[1], self.render_client_proxy(pid, cx)))
     }
 
     fn render_client_proxy(&self, pid: u32, cx: &mut Context<Self>) -> Div {
@@ -436,35 +289,6 @@ impl LoaderApp {
                     .tooltip(widgets::tooltip(crate::proxies::HINT)),
             )
             .child(status)
-    }
-
-    pub(super) fn render_client_hider(&self, pid: u32, cx: &mut Context<Self>) -> Div {
-        let mask = self.hiders.mask(pid);
-        let columns = crate::hider::GROUPS.iter().map(|(title, categories)| {
-            let boxes = categories.iter().map(|category| {
-                let bit = category.bit;
-                Checkbox::new(("hide", bit))
-                    .label(category.label)
-                    .small()
-                    .checked(mask.is_some_and(|mask| mask & bit != 0))
-                    .disabled(mask.is_none())
-                    .on_click(cx.listener(move |app, on: &bool, _, cx| {
-                        if let Some(mask) = app.hiders.mask(pid) {
-                            let mask = if *on { mask | bit } else { mask & !bit };
-                            app.set_hider(pid, mask);
-                        }
-                        cx.notify();
-                    }))
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme::LINE_GAP)
-                .min_w(HIDER_COLUMN)
-                .child(widgets::strong(*title))
-                .children(boxes)
-        });
-        div().flex().flex_wrap().gap(COLUMN_GAP).children(columns)
     }
 
     fn render_client_run(&self, pid: u32, cx: &mut Context<Self>) -> Option<Div> {
@@ -654,18 +478,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.page = Page::Client(4120);
             app.display_name = "Alt name".into();
         }),
-        ("development-hider", |app| {
-            populated(app);
-            app.page = Page::Development(4120, DevTab::EntityHider);
-            let asked_at = app.hiders.change();
-            app.hiders.answered(
-                4120,
-                asked_at,
-                false,
-                Some(injector::hide::OTHERS | injector::hide::WALLS | injector::hide::PROJECTILES),
-            );
-            app.hiders.poll(Instant::now());
-        }),
         ("client-proxy", |app| {
             populated(app);
             app.page = Page::Client(4120);
@@ -687,7 +499,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("client-unloaded", |app| {
             populated(app);
             app.page = Page::Client(5388);
-            app.cursor.style = CursorStyle::Off;
         }),
         ("client-running", |app| {
             super::sessions::populated(app);

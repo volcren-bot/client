@@ -12,8 +12,9 @@ use decode::{
     shapes::{self, Shape},
 };
 use ipc::{
+    block::Fetch,
     state::{model_target, ModelRequest},
-    world_shapes::{self, Channel, Fetch, World, CHANNELS},
+    world_shapes::{self, Channel, World, CHANNELS},
     Mapped,
 };
 use windows::{

@@ -196,10 +196,7 @@ impl LoaderApp {
             .parked_dev
             .remove(&pid)
             .unwrap_or_else(|| Inspectors::new(Some(pid)));
-        let mut parked = std::mem::replace(&mut self.dev, next);
-        if let Some(tiles) = parked.tiles.take() {
-            tiles.finish();
-        }
+        let parked = std::mem::replace(&mut self.dev, next);
         if let Some(old) = parked.pid {
             self.parked_dev.insert(old, parked);
         }
@@ -209,9 +206,6 @@ impl LoaderApp {
         let listed = self.listed_clients();
         self.parked_dev.retain(|pid, _| listed.contains(pid));
         if self.dev.pid.is_some_and(|pid| !listed.contains(&pid)) {
-            if let Some(tiles) = self.dev.tiles.take() {
-                tiles.finish();
-            }
             self.dev = Inspectors::new(None);
         }
         if self.focus_client.is_some_and(|pid| !listed.contains(&pid)) {

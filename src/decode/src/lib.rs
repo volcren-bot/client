@@ -18,6 +18,7 @@ pub mod menu_swaps;
 pub mod model;
 pub mod model_data;
 pub mod npc_types;
+pub mod plugins;
 pub mod projection;
 pub mod shapes;
 pub mod state;

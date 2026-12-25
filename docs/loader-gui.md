@@ -19,13 +19,14 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `backend/` | `Settings` and the platform facade: `native.rs` (Windows, the `injector` lib), `wine.rs` (Linux helper) |
 | `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs`, `approval.rs` | `loader mcp` ([mcp.md](mcp.md)), the run records the window reads and the window that approves spending credits |
 | `earnings.rs`, `app/loot_page.rs` | The loot tracker on a run's `running/` page: pricing a run's `LOOT` report ([injector-and-sandbox.md](injector-and-sandbox.md)) |
+| `app/overlays.rs` | One thread per loaded client that draws the development overlays ticked in the client's Development tab, plus the widget inspector's highlight |
 | `log_view.rs`, `vars.rs`, `script_log.rs`, `inventory.rs`, `widgets.rs`, `packets.rs` | Development inspectors |
 | `fake_api.rs`, `flow_tests.rs` | Test API and flow tests |
 
 ## Threads and frame independence
 
 - The window draws no frames while minimised or on a hidden workspace, so nothing billing-critical runs in `tick`, and nothing a run depends on waits for a frame.
-- `LoaderApp::work` (events, script events and their notifications, queues, xp, the inbox, the 30 s autosave) runs on every wake of the wake loop, drawn or not, and again at the start of every render, so a click acts on the next frame. `LoaderApp::tick` adds the inspector polls and loot-tracker prices, which only matter on screen, so they run only when the window draws. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every pass asks again for what it still needs.
+- `LoaderApp::work` (events, script events and their notifications, queues, xp, the overlay threads, the inbox, the 30 s autosave) runs on every wake of the wake loop, drawn or not, and again at the start of every render, so a click acts on the next frame. `LoaderApp::tick` adds the inspector polls and loot-tracker prices, which only matter on screen, so they run only when the window draws. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every pass asks again for what it still needs.
 - Anything that redraws the window also redraws the trackers, hovering included, so their rates divide by the run's clock in whole seconds and hold still between seconds.
 - Each store run has its own thread (`session::keep`): heartbeat every `heartbeat_seconds` (clamped 10 to 120), stats from `report_stats`, stop when the server ends the session or after `GIVE_UP_AFTER` (4 min) without a successful beat, before the server's 5 min timeout.
 - PIN, lamp and `http_request` are answered on the script's output thread, since a script blocks until answered. Nothing a script asks for waits for the window.
@@ -102,7 +103,6 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Each script runs as its own `injector run` process, so a crash can't take the app down. On Windows any console program the loader starts must use `backend::no_window`, or each opens a terminal.
 - The lines the loader writes before and after the script are the injector's `run` protocol ([injector-and-sandbox.md](injector-and-sandbox.md)). `ACCOUNTS` is pushed again whenever the saved accounts change; `PAUSE` goes only to a run that printed `PAUSABLE`.
 - Settings come from the script's `manifest.json`: the store's live revision through `GET /launcher/scripts/:id/manifest`, cached by script and revision, or the file beside an editor script. A script with settings opens a **configuring** run (no process, no session) whose Start quotes, starts the session and launches it, so nothing is billed while the form is open. Values are remembered per script title; layouts resolve to their contents when Start is pressed.
-- The cursor preference is passed to `injector load`, which leaves it in an `AGENT_CURSOR_<pid>` mapping the agent reads.
 - Every load runs `injector.exe load`, on Windows too, and the outdated check compares clients against `injector.exe agent-version`. Under Wine the long-lived `serve` processes are restarted when `injector.exe` changes on disk, or a rebuilt injector would keep loading the old agent.
 - `injector load` returns after 5 seconds even if the agent is still scanning, so the loader then follows the scan in the background until it can log how it ended. An agent that was unloaded or replaced meanwhile, as a store start does, ends that wait without a message.
 
@@ -148,11 +148,6 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Only items read from a client go into a layout. Item families from `injector item-families` give dose settings and `variants`, so degradable items still match after their id changes.
 - A form's `required` items and `locked` prayers are fitted into every layout and the value sent. An inventory layout with no room is unusable and sends null.
 - The secondary ammo slot is always shown, since a layout can't know about a bolt pouch or quiver; the SDK ignores it without one.
-
-## Entity hider
-
-- The tab shows the agent's applied mask, not what was asked, polled every `hider::POLL_EVERY` while open, so a box the agent turned off turns off here too. A read asked before the latest change is dropped, so a poll can't undo a click.
-- Nothing is saved. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
 
 ## Inbox
 

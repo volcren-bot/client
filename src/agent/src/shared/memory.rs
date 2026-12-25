@@ -1,11 +1,12 @@
 use ipc::{
-    build_id, cursor_style, frame_event_name, initial_cursor_name, offsets_state, overlay_mode,
-    shared_memory_name, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE, OVERLAY_SLOTS,
-    PROTOCOL_VERSION, VERSION_LEN,
+    build_id, frame_event_name, offsets_state, overlay_mode, shared_memory_name, Header,
+    IMAGE_DATA_SIZE, OVERLAY_SLOTS, PROTOCOL_VERSION, VERSION_LEN,
 };
 use std::{
     ffi::CString,
-    ptr::{addr_of, addr_of_mut, null_mut, read_unaligned, read_volatile, write_bytes},
+    ptr::{
+        addr_of, addr_of_mut, null_mut, read_unaligned, read_volatile, write_bytes, write_unaligned,
+    },
     sync::{Mutex, MutexGuard, OnceLock},
 };
 use windows::{
@@ -14,8 +15,8 @@ use windows::{
         Foundation::{CloseHandle, HANDLE},
         System::LibraryLoader::GetModuleFileNameW,
         System::Memory::{
-            CreateFileMappingA, MapViewOfFile, OpenFileMappingA, UnmapViewOfFile,
-            FILE_MAP_ALL_ACCESS, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
+            CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
+            MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
         },
         System::Threading::{CreateEventW, SetEvent},
     },
@@ -63,27 +64,6 @@ fn map_view(hmap: HANDLE) -> *mut SharedMemory {
     view.Value.cast()
 }
 
-fn read_mapping<T>(name: String, size: usize, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
-    let name = CString::new(name).unwrap();
-    let hmap =
-        unsafe { OpenFileMappingA(FILE_MAP_READ.0, false, PCSTR(name.as_ptr().cast())) }.ok()?;
-    let view = unsafe { MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, size) };
-    let value = (!view.Value.is_null()).then(|| {
-        let value = read(unsafe { std::slice::from_raw_parts(view.Value.cast(), size) });
-        let _ = unsafe { UnmapViewOfFile(view) };
-        value
-    });
-    let _ = unsafe { CloseHandle(hmap) };
-    value
-}
-
-fn initial_cursor(pid: u32) -> (u8, [u8; 3], u8) {
-    read_mapping(initial_cursor_name(pid), INITIAL_CURSOR_SIZE, |bytes| {
-        (bytes[0], [bytes[1], bytes[2], bytes[3]], bytes[4])
-    })
-    .unwrap_or((cursor_style::CROSS, [255, 0, 0], 20))
-}
-
 impl MemoryManager {
     pub fn create_map(pid: u32) -> Self {
         let version = version();
@@ -101,7 +81,6 @@ impl MemoryManager {
         .expect("Cannot initialize mappings.");
         let ptr = map_view(hmap);
 
-        let (cursor_style, cursor_color, cursor_size) = initial_cursor(pid);
         let header = Header {
             flag: 1,
             version,
@@ -118,12 +97,10 @@ impl MemoryManager {
             capture_enabled: 0,
             overlay_serial: 0,
             overlay_hash: 0,
-            cursor_style,
-            cursor_color,
-            cursor_size,
             frame_serial: 0,
             overlay_sizes: [[0; 2]; OVERLAY_SLOTS],
             overlay_writer: 0,
+            dev_options: 0,
         };
         unsafe { (*ptr).header = header };
 
@@ -222,15 +199,13 @@ impl MemoryManager {
         unsafe { read_unaligned(addr_of!((*self.ptr).header.overlay_writer)) }
     }
 
-    pub fn cursor(&self) -> (u8, [u8; 3], u8) {
-        unsafe {
-            let header = addr_of!((*self.ptr).header);
-            (
-                read_volatile(addr_of!((*header).cursor_style)),
-                read_volatile(addr_of!((*header).cursor_color)),
-                read_volatile(addr_of!((*header).cursor_size)),
-            )
-        }
+    pub fn dev_options(&self) -> u32 {
+        unsafe { read_unaligned(addr_of!((*self.ptr).header.dev_options)) }
+    }
+
+    pub fn toggle_dev_option(&self, option: u32) {
+        let options = self.dev_options() ^ option;
+        unsafe { write_unaligned(addr_of_mut!((*self.ptr).header.dev_options), options) };
     }
 
     pub fn capture_enabled(&self) -> bool {

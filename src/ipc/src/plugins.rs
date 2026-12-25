@@ -1,0 +1,229 @@
+use alloc::{format, string::String};
+use core::{
+    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
+};
+
+use crate::{block::Block, ring, Mapped, PROTOCOL_VERSION};
+
+pub fn mapping_name(pid: u32) -> String {
+    format!("AGENT_PLUGINS_{pid}_{PROTOCOL_VERSION}")
+}
+
+pub fn wake_event_name(pid: u32) -> String {
+    format!("AGENT_PLUGINS_WAKE_{pid}_{PROTOCOL_VERSION}")
+}
+
+pub const MAX_PLUGINS: usize = 8;
+const PRESS_SLOTS: usize = 128;
+const BLOCK_BYTES: usize = 1 << 17;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub generation: u32,
+    pub plugin: u32,
+}
+
+impl Shown {
+    fn pack(shown: Option<Self>) -> u64 {
+        shown.map_or(0, |shown| {
+            u64::from(shown.generation) << 32 | u64::from(shown.plugin + 1)
+        })
+    }
+
+    fn unpack(packed: u64) -> Option<Self> {
+        Some(Self {
+            generation: (packed >> 32) as u32,
+            plugin: (packed as u32).checked_sub(1)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Press {
+    pub shown: Shown,
+    pub drawing: u32,
+    pub item: u32,
+    pub value: i32,
+}
+
+#[repr(C)]
+struct Slot {
+    commit: AtomicU64,
+    shown: u64,
+    drawing: u32,
+    item: u32,
+    value: i32,
+}
+
+impl ring::Slot for Slot {
+    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
+        &*addr_of!((*slot).commit)
+    }
+}
+
+pub type Bytes = Block<BLOCK_BYTES>;
+
+#[repr(C)]
+pub struct Plugins {
+    agent: AtomicU32,
+    host: AtomicU32,
+    reloads: AtomicU32,
+    shown: AtomicU64,
+    presses: ring::Header,
+    slots: [Slot; PRESS_SLOTS],
+    listing: Bytes,
+    drawing: Bytes,
+}
+
+pub const SIZE: usize = size_of::<Plugins>();
+
+impl<'a> Mapped<'a, Plugins> {
+    fn agent(self) -> &'a AtomicU32 {
+        unsafe { &*addr_of!((*self.as_ptr()).agent) }
+    }
+
+    fn host_field(self) -> &'a AtomicU32 {
+        unsafe { &*addr_of!((*self.as_ptr()).host) }
+    }
+
+    fn reloads_field(self) -> &'a AtomicU32 {
+        unsafe { &*addr_of!((*self.as_ptr()).reloads) }
+    }
+
+    fn shown_field(self) -> &'a AtomicU64 {
+        unsafe { &*addr_of!((*self.as_ptr()).shown) }
+    }
+
+    pub fn start(self) {
+        self.host_field().store(0, Ordering::Release);
+        self.show(None);
+        unsafe {
+            ring::Header::init::<Slot, PRESS_SLOTS>(addr_of_mut!((*self.as_ptr()).presses));
+        }
+        self.agent().store(1, Ordering::Release);
+    }
+
+    pub fn stop(self) {
+        self.agent().store(0, Ordering::Release);
+    }
+
+    pub fn agent_loaded(self) -> bool {
+        self.agent().load(Ordering::Acquire) != 0
+    }
+
+    pub fn host(self) -> u32 {
+        self.host_field().load(Ordering::Acquire)
+    }
+
+    pub fn claim(self, host: u32) {
+        self.host_field().store(host, Ordering::Release);
+    }
+
+    pub fn reload(self) {
+        self.reloads_field().fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn reloads(self) -> u32 {
+        self.reloads_field().load(Ordering::Acquire)
+    }
+
+    pub fn show(self, shown: Option<Shown>) {
+        self.shown_field()
+            .store(Shown::pack(shown), Ordering::Release);
+    }
+
+    pub fn shown(self) -> Option<Shown> {
+        Shown::unpack(self.shown_field().load(Ordering::Acquire))
+    }
+
+    pub fn press(self, press: Press) {
+        let this = self.as_ptr();
+        unsafe {
+            ring::push(&(*this).presses, addr_of!((*this).slots), |slot| {
+                write_volatile(addr_of_mut!((*slot).shown), Shown::pack(Some(press.shown)));
+                write_volatile(addr_of_mut!((*slot).drawing), press.drawing);
+                write_volatile(addr_of_mut!((*slot).item), press.item);
+                write_volatile(addr_of_mut!((*slot).value), press.value);
+            });
+        }
+    }
+
+    pub fn pressed(self) -> u64 {
+        unsafe { (*addr_of!((*self.as_ptr()).presses)).written() }
+    }
+
+    pub fn presses(self, since: u64) -> ring::Page<Option<Press>> {
+        let this = self.as_ptr();
+        unsafe {
+            ring::read_since(
+                &(*this).presses,
+                addr_of!((*this).slots),
+                since,
+                PRESS_SLOTS,
+                |_, slot| {
+                    Some(Press {
+                        shown: Shown::unpack(read_volatile(addr_of!((*slot).shown)))?,
+                        drawing: read_volatile(addr_of!((*slot).drawing)),
+                        item: read_volatile(addr_of!((*slot).item)),
+                        value: read_volatile(addr_of!((*slot).value)),
+                    })
+                },
+            )
+        }
+    }
+
+    pub fn listing(self) -> Mapped<'a, Bytes> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).listing)) }
+    }
+
+    pub fn drawing(self) -> Mapped<'a, Bytes> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).drawing)) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ring::Zeroed;
+
+    #[test]
+    fn presses_arrive_in_order_with_what_was_shown() {
+        let memory = Zeroed::<Plugins>::new();
+        let plugins = memory.mapped();
+        plugins.start();
+        let press = |value| Press {
+            shown: Shown {
+                generation: 9,
+                plugin: 0,
+            },
+            drawing: 4,
+            item: 2,
+            value,
+        };
+        let since = plugins.pressed();
+        plugins.press(press(-1));
+        plugins.press(press(7));
+        let page = plugins.presses(since);
+        assert_eq!(page.entries, [Some(press(-1)), Some(press(7))]);
+        assert!(plugins.presses(page.next).entries.is_empty());
+    }
+
+    #[test]
+    fn a_new_agent_starts_without_a_host_or_an_open_plugin() {
+        let memory = Zeroed::<Plugins>::new();
+        let plugins = memory.mapped();
+        let shown = Shown {
+            generation: u32::MAX,
+            plugin: 7,
+        };
+        plugins.claim(12);
+        plugins.show(Some(shown));
+        assert_eq!((plugins.host(), plugins.shown()), (12, Some(shown)));
+        plugins.start();
+        assert!(plugins.agent_loaded());
+        assert_eq!((plugins.host(), plugins.shown()), (0, None));
+        plugins.stop();
+        assert!(!plugins.agent_loaded());
+    }
+}

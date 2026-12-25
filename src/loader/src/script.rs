@@ -419,10 +419,6 @@ impl Script {
         self.reply(line, "accounts update")
     }
 
-    pub fn push_debugging(&self, on: bool) -> Result<(), String> {
-        self.reply(&injector::form::debug_line(on), "script debugging")
-    }
-
     pub fn skip_next(&self, kind: &str, index: u32) -> Result<(), String> {
         self.reply(&injector::antiban::skip_line(kind, index), "skip")
     }

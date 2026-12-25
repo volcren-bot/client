@@ -1,0 +1,51 @@
+use super::{
+    controls::{Face, Font, Image, Label, Tabs},
+    developer, overview,
+    panel::Panel,
+    renderer, Icon, Plugin,
+};
+
+type Page = (&'static str, Icon<'static>, fn(&mut Panel));
+
+const PAGES: [Page; 3] = [
+    (
+        "Overview",
+        include_bytes!("../../../assets/overview.bin"),
+        overview::draw,
+    ),
+    (
+        "Renderer",
+        include_bytes!("../../../assets/renderer.bin"),
+        renderer::draw,
+    ),
+    (
+        "Development",
+        include_bytes!("../../../assets/developer.bin"),
+        developer::draw,
+    ),
+];
+
+static OPEN: Tabs = Tabs::new();
+
+pub struct Volcren;
+
+impl Plugin for Volcren {
+    fn name(&self) -> &str {
+        "VOLCREN"
+    }
+
+    fn icon(&self) -> Icon<'_> {
+        include_bytes!("../../../assets/volcren.bin")
+    }
+
+    fn draw(&self, panel: &mut Panel) {
+        let tabs = PAGES.map(|(name, icon, _)| {
+            (
+                name,
+                Face::both(Image::own(icon), Label::new(name).font(Font::Small)),
+            )
+        });
+        let (_, _, draw) = PAGES[panel.tabs(&OPEN, &tabs, |_| {})];
+        draw(panel);
+    }
+}

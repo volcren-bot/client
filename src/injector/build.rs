@@ -48,6 +48,10 @@ fn main() {
         .expect("the profile folder sits in a target dir")
         .join("embedded-agent");
 
+    let features: &[&str] = match env::var_os("CARGO_FEATURE_CONTROL_GALLERY") {
+        Some(_) => &["--features", "control-gallery"],
+        None => &[],
+    };
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
@@ -61,6 +65,7 @@ fn main() {
             "--profile",
             profile,
         ])
+        .args(features)
         .arg("--target-dir")
         .arg(&target_dir)
         .env_remove("CARGO_ENCODED_RUSTFLAGS")

@@ -84,6 +84,7 @@ pub struct Settings {
     pub include_system_info: bool,
     pub log_lines: usize,
     pub log_timestamps: bool,
+    #[serde(skip)]
     pub script_debugging: bool,
 }
 

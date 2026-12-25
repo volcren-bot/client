@@ -391,7 +391,7 @@ Definition:
 ```luau
 Host.script_debugging: () -> boolean
 ```
-True while Script debugging is on in a client's development page in the loader; it can change during a run. Debug drawing in the SDK and scripts happens only then, since it clears and repaints the overlay. The MCP reads the loader's saved setting when a run starts.
+True while Script debugging is ticked on the Development tab of the VOLCREN panel in the client; it can change during a run. Debug drawing in the SDK and scripts happens only then, since it clears and repaints the overlay. The MCP reads the loader's saved setting when a run starts.
 
 Example:
 ```luau

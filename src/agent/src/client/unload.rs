@@ -42,6 +42,7 @@ pub unsafe fn unload(events: &[HANDLE]) {
     }
 
     agent_log!("Unloading.");
+    super::cursor::save();
     super::proxy::stop();
     super::hider::stop();
     super::drawn::stop();
@@ -58,6 +59,7 @@ pub unsafe fn unload(events: &[HANDLE]) {
     super::definitions::stop();
     super::interface_mask::stop();
     super::world_shapes::close();
+    super::plugins::close_external();
     super::packets::close();
     super::script_runs::close();
     super::varc_log::close();

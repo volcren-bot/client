@@ -1,6 +1,6 @@
 # DebugDraw
 
-Debug drawing that shows only while Script debugging is on in a client's development page in the loader (`Host.script_debugging`). Callers register named layers; every change repaints all layers, so the SDK's drawings (such as `Walker.show_route`) and a script's own stay on screen together.
+Debug drawing that shows only while Script debugging is ticked on the Development tab of the VOLCREN panel in the client (`Host.script_debugging`). Callers register named layers; every change repaints all layers, so the SDK's drawings (such as `Walker.show_route`) and a script's own stay on screen together.
 
 Inside a layer's `paint`, `DebugDraw.outline`, `DebugDraw.line`, `DebugDraw.label` and `DebugDraw.loc` take tiles or locs, not pixels. They become world drawings that the agent projects every frame (`Host.debug_shapes`), so they stay on their tiles while the camera turns, zooms or pans, whatever the script is doing, hide under game interfaces, and vanish when Script debugging is turned off or the run ends. `DebugDraw.screen_label` is the one world drawing placed by screen pixel instead: game-font text that stays at a spot on the screen and shows over interfaces. `Draw` calls inside `paint` still draw screen pixels: use them only for marks that belong to the screen, such as inventory slots on a `"ui"` layer. Painting clears the screen overlay first, so don't mix DebugDraw with a script's own `Draw` calls.
 

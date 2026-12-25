@@ -11,7 +11,6 @@ pub use decode::{
     world_select::WorldSelect,
 };
 pub use ipc::proxy::{VERSION as PROXY_VERSION, error as proxy_error, state as proxy_state};
-pub use ipc::state::hide;
 use ipc::{Header, Incompatible};
 pub use ipc::{PROTOCOL_VERSION, state::varp};
 use serde::{Deserialize, Serialize};
@@ -46,6 +45,7 @@ pub mod loot_tracker;
 pub mod manifest;
 pub mod nav;
 pub mod pathfinding;
+pub mod plugins;
 pub mod prices;
 pub mod sandbox;
 pub mod scene_collision;
@@ -379,8 +379,8 @@ pub(crate) use win::paint_overlay;
 pub use win::{
     ItemWatcher, PacketWatcher, ScriptWatcher, agent_log, boat, cache_archive_files,
     cache_archives, cache_files, cache_locs, chat_messages, check_cache, client_cycle,
-    collision_area, connection, draw, draw_batch, draw_lines, entry_swaps, enum_def,
-    every_item_def, find_path, game_state, game_val_names, ground_items, hider, house, in_instance,
+    collision_area, connection, dev_options, draw, draw_batch, draw_lines, entry_swaps, enum_def,
+    every_item_def, find_path, game_state, game_val_names, ground_items, house, in_instance,
     item_changes_wait, item_container, item_containers, item_families, item_icons, item_ids,
     item_names, item_params, item_placeholder, item_stackable, item_two_handed, last_script_run,
     list_clients, load, loc_model, loc_shown, locs, map_regions, memory_words, menu, menu_click,
@@ -389,58 +389,12 @@ pub use win::{
     player_hitsplats, player_model, player_overhead_text, player_plane, player_words, players,
     project, project_from, projectiles, proxy, raw_packet_layouts, reach_route, reach_tiles,
     scene_collision, scene_route, scene_tiles, scene_tiles_next_frame, screenshot, script_runs,
-    sea_room, sea_route, selected_widget, server_tile, set_cursor, set_display_name, set_hider,
-    set_proxy, set_total_xp, spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc,
-    varc_changes, varp_value, varps, wait_watchers, watch_client, widget, widget_children,
-    widget_dump, widget_model, widget_tree, widget_words, world_debug, world_entities, world_reach,
-    world_route, world_select,
+    sea_room, sea_route, selected_widget, server_tile, set_display_name, set_proxy, set_total_xp,
+    spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc, varc_changes,
+    varp_value, varps, wait_watchers, watch_client, widget, widget_children, widget_dump,
+    widget_model, widget_tree, widget_words, world_debug, world_entities, world_reach, world_route,
+    world_select,
 };
-
-pub const HIDER_NAMES: [(&str, u64); 22] = [
-    ("others", hide::OTHERS),
-    ("others-2d", hide::OTHERS_2D),
-    ("friends", hide::FRIENDS),
-    ("friends-chat", hide::FRIENDS_CHAT),
-    ("clan", hide::CLAN),
-    ("ignored", hide::IGNORED),
-    ("local", hide::LOCAL),
-    ("local-2d", hide::LOCAL_2D),
-    ("npcs", hide::NPCS),
-    ("npcs-2d", hide::NPCS_2D),
-    ("pets", hide::PETS),
-    ("thralls", hide::THRALLS),
-    ("dead-npcs", hide::DEAD_NPCS),
-    ("random-events", hide::RANDOM_EVENTS),
-    ("attackers", hide::ATTACKERS),
-    ("projectiles", hide::PROJECTILES),
-    ("spot-anims", hide::SPOT_ANIMS),
-    ("walls", hide::WALLS),
-    ("wall-decorations", hide::WALL_DECORATIONS),
-    ("ground-decorations", hide::GROUND_DECORATIONS),
-    ("objects", hide::OBJECTS),
-    ("ground-items", hide::GROUND_ITEMS),
-];
-
-pub fn hider_mask(names: &str) -> Result<u64, String> {
-    if names == "off" {
-        return Ok(0);
-    }
-    names.split(',').try_fold(0, |mask, name| {
-        HIDER_NAMES
-            .iter()
-            .find(|(known, _)| *known == name)
-            .map(|(_, bit)| mask | bit)
-            .ok_or_else(|| format!("Unknown hider category: {name}"))
-    })
-}
-
-pub fn hider_names(mask: u64) -> Vec<&'static str> {
-    HIDER_NAMES
-        .iter()
-        .filter(|(_, bit)| mask & bit != 0)
-        .map(|(name, _)| *name)
-        .collect()
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proxy {
@@ -902,79 +856,6 @@ impl Overlay {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CursorStyle {
-    Off,
-    Cross,
-    Dot,
-    X,
-}
-
-impl CursorStyle {
-    const ALL: [Self; 4] = [Self::Off, Self::Cross, Self::Dot, Self::X];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Cross => "cross",
-            Self::Dot => "dot",
-            Self::X => "x",
-        }
-    }
-
-    pub fn value(self) -> u8 {
-        match self {
-            Self::Off => ipc::cursor_style::OFF,
-            Self::Cross => ipc::cursor_style::CROSS,
-            Self::Dot => ipc::cursor_style::DOT,
-            Self::X => ipc::cursor_style::X,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Cursor {
-    pub style: CursorStyle,
-    pub color: [u8; 3],
-    pub size: u8,
-}
-
-impl Cursor {
-    pub fn args(&self, pid: u32) -> Vec<String> {
-        let [r, g, b] = self.color;
-        vec![
-            "cursor".into(),
-            pid.to_string(),
-            self.style.name().into(),
-            r.to_string(),
-            g.to_string(),
-            b.to_string(),
-            self.size.to_string(),
-        ]
-    }
-
-    pub fn from_args(args: &[&str]) -> Option<Result<(u32, Self), String>> {
-        let ["cursor", pid, style, r, g, b, size] = args else {
-            return None;
-        };
-        let Some(style) = CursorStyle::ALL.into_iter().find(|s| s.name() == *style) else {
-            return Some(Err(format!(
-                "Invalid cursor style: {style} (off, cross, dot or x)"
-            )));
-        };
-        Some(parse_pid(pid).and_then(|pid| {
-            Ok((
-                pid,
-                Self {
-                    style,
-                    color: [byte(r)?, byte(g)?, byte(b)?],
-                    size: byte(size)?,
-                },
-            ))
-        }))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DisplayName {
     Kept { real: Option<String> },
@@ -1116,26 +997,6 @@ mod tests {
             Input::from_args(&["button", "1", "left", "held"]),
             Some(Err(_))
         ));
-    }
-
-    #[test]
-    fn cursor_round_trips_through_args() {
-        for style in CursorStyle::ALL {
-            let cursor = Cursor {
-                style,
-                color: [1, 2, 3],
-                size: 9,
-            };
-            let args = cursor.args(7);
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            assert_eq!(Cursor::from_args(&args), Some(Ok((7, cursor))));
-        }
-        assert_eq!(
-            Cursor::from_args(&["cursor", "7", "ring", "1", "2", "3", "9"]),
-            Some(Err(
-                "Invalid cursor style: ring (off, cross, dot or x)".into()
-            ))
-        );
     }
 
     #[test]

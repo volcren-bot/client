@@ -20,7 +20,7 @@ use windows_sys::{
     Win32::{
         Foundation::{
             CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BAD_LENGTH, GetLastError, HANDLE, HWND,
-            INVALID_HANDLE_VALUE, LPARAM, POINT, WAIT_ABANDONED, WAIT_OBJECT_0,
+            INVALID_HANDLE_VALUE, LPARAM, POINT, SYSTEMTIME, WAIT_ABANDONED, WAIT_OBJECT_0,
         },
         Graphics::Gdi::ClientToScreen,
         System::{
@@ -37,6 +37,7 @@ use windows_sys::{
                 MEM_RELEASE, MEM_RESERVE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
                 OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile, VirtualAllocEx, VirtualFreeEx,
             },
+            SystemInformation::GetLocalTime,
             Threading::{
                 CreateEventW, CreateMutexW, CreateRemoteThread, EVENT_MODIFY_STATE, IsWow64Process,
                 OpenEventW, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_NAME_WIN32,
@@ -57,13 +58,14 @@ use windows_sys::{
 use decode::shapes::Shape;
 use ipc::world_shapes::{self, World};
 use ipc::{
-    AGENT_DATA_SIZE, AgentData, Canvas, HEADER_SIZE, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE,
-    Incompatible, Mapped, OverlayPaint,
+    AGENT_DATA_SIZE, AgentData, Canvas, HEADER_SIZE, Header, IMAGE_DATA_SIZE, Incompatible, Mapped,
+    OverlayPaint,
     agent_log::{self, agent_log_memory_name},
-    frame_event_name, image_fits, initial_cursor_name,
+    frame_event_name, image_fits,
     item_log::{self, item_log_memory_name, item_wake_event_name},
     overlay_mode,
     packets::{self as packet_log, Log, direction, packets_memory_name},
+    plugins::{self, Plugins},
     proxy::{self as proxy_memory, Request as ProxyRequest},
     read::short_string_text,
     request_mutex_name,
@@ -74,11 +76,10 @@ use ipc::{
     shared_memory_name,
     state::{
         ActRequest, ActState, CACHE_BATCH, CACHE_FILE_MISSING, CACHE_FILE_NO_ROOM, CacheReply,
-        CacheRequest, HiderRequest, HiderStatus, ITEM_ICON_HEIGHT, ITEM_ICON_SHOW_COUNT,
-        ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout, ModelRequest, ReadError, Shared, TotalXpRequest,
-        WorkerRequest, WorldLayout, cache_status, game_state::LOGGED_IN, hider_status,
-        model_target, name_status, part, state_memory_name, total_xp_status, worker_kind,
-        worker_status,
+        CacheRequest, ITEM_ICON_HEIGHT, ITEM_ICON_SHOW_COUNT, ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout,
+        ModelRequest, ReadError, Shared, TotalXpRequest, WorkerRequest, WorldLayout, cache_status,
+        game_state::LOGGED_IN, model_target, name_status, part, state_memory_name, total_xp_status,
+        worker_kind, worker_status,
     },
     unload_event_name,
     varc_log::{self, varc_log_memory_name},
@@ -350,18 +351,20 @@ fn remote_load_library(
     Ok(unsafe { transmute::<usize, unsafe extern "system" fn(*mut c_void) -> u32>(address) })
 }
 
-fn versioned_copy(bytes: &[u8], version: &str) -> Result<PathBuf, String> {
+fn versioned_copy(
+    bytes: &[u8],
+    name: &str,
+    version: &str,
+    extension: &str,
+) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("agent");
     fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    let copy = dir.join(format!("{MODULE_PREFIX}-{version}.dll"));
+    let copy = dir.join(format!("{name}-{version}.{extension}"));
     if copy.is_file() {
         return Ok(copy);
     }
 
-    let partial = dir.join(format!(
-        "{MODULE_PREFIX}-{version}.{}.tmp",
-        std::process::id()
-    ));
+    let partial = dir.join(format!("{name}-{version}.{}.tmp", std::process::id()));
     fs::write(&partial, bytes).map_err(|e| format!("Cannot write {}: {e}", partial.display()))?;
     if let Err(error) = fs::rename(&partial, &copy) {
         let _ = fs::remove_file(&partial);
@@ -372,8 +375,21 @@ fn versioned_copy(bytes: &[u8], version: &str) -> Result<PathBuf, String> {
     Ok(copy)
 }
 
-fn remove_old_copies(dll: &Path) {
-    let (Some(dir), Some(name)) = (dll.parent(), dll.file_name()) else {
+pub(crate) fn own_copy(name: &str) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe()
+        .and_then(fs::read)
+        .map_err(|e| format!("Cannot read the injector: {e}"))?;
+    let mut hasher = DefaultHasher::new();
+    exe.hash(&mut hasher);
+    let copy = versioned_copy(&exe, name, &format!("{:016x}", hasher.finish()), "exe")?;
+    remove_old_copies(&copy);
+    Ok(copy)
+}
+
+fn remove_old_copies(copy: &Path) {
+    let (Some(dir), Some(name), Some(extension)) =
+        (copy.parent(), copy.file_name(), copy.extension())
+    else {
         return;
     };
     let Some(stem) = name
@@ -384,41 +400,22 @@ fn remove_old_copies(dll: &Path) {
         return;
     };
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry.path();
         let file = entry.file_name().to_string_lossy().into_owned();
-        if file.starts_with(&stem) && file.ends_with(".dll") && entry.file_name() != name {
-            let _ = fs::remove_file(entry.path());
+        if file.starts_with(&stem)
+            && old.extension() == Some(extension)
+            && entry.file_name() != name
+        {
+            let _ = fs::remove_file(old);
         }
     }
 }
 
-fn seed_cursor(pid: u32, cursor: &crate::Cursor) -> Option<View> {
-    let name = wide(initial_cursor_name(pid));
-    let mapping = Handle::new(unsafe {
-        CreateFileMappingW(
-            INVALID_HANDLE_VALUE,
-            null(),
-            PAGE_READWRITE,
-            0,
-            INITIAL_CURSOR_SIZE as u32,
-            name.as_ptr(),
-        )
-    })?;
-    let view = View::new(mapping, FILE_MAP_WRITE, INITIAL_CURSOR_SIZE).ok()?;
-    let [r, g, b] = cursor.color;
-    let bytes = [cursor.style.value(), r, g, b, cursor.size];
-    unsafe {
-        view.ptr::<u8>()
-            .as_ptr()
-            .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len())
-    };
-    Some(view)
-}
-
-pub fn load(pid: u32, agent: &[u8], cursor: Option<&crate::Cursor>) -> Result<LoadReport, String> {
+pub fn load(pid: u32, agent: &[u8]) -> Result<LoadReport, String> {
     forget(pid);
     let _proxy = open_mapping(proxy_memory::memory_name(pid), FILE_MAP_READ);
     let version = dll_version(agent);
-    let dll = versioned_copy(agent, &version)?;
+    let dll = versioned_copy(agent, MODULE_PREFIX, &version, "dll")?;
     let dll_name = dll
         .file_name()
         .unwrap_or_default()
@@ -463,9 +460,6 @@ pub fn load(pid: u32, agent: &[u8], cursor: Option<&crate::Cursor>) -> Result<Lo
     if agent_module(&before).is_some() {
         let current = fresh_connection(pid);
         if is_loaded(&before) || current.as_ref().is_some_and(|c| c.version == version) {
-            if let Some(cursor) = cursor {
-                let _ = set_cursor(pid, cursor);
-            }
             return Ok(LoadReport {
                 already_loaded: true,
                 replaced: None,
@@ -479,8 +473,6 @@ pub fn load(pid: u32, agent: &[u8], cursor: Option<&crate::Cursor>) -> Result<Lo
         replaced = Some(old);
         before = modules(pid)?;
     }
-
-    let _cursor = cursor.and_then(|c| seed_cursor(pid, c));
 
     let kernel32 = before
         .iter()
@@ -883,36 +875,6 @@ pub fn set_total_xp(pid: u32, offset: Option<i64>) -> Result<TotalXp, String> {
             Err(format!("{OTHER_THREAD}, so the total XP isn't faked"))
         }
         other => Err(format!("unknown total XP status {other}")),
-    }
-}
-
-fn hider_mask(status: Option<HiderStatus>) -> Result<u64, String> {
-    match status {
-        Some(status) if status.status == hider_status::NOT_FOUND => {
-            Err("agent didn't find the client's render switches, so it can't hide entities".into())
-        }
-        Some(status) => Ok(status.mask),
-        None => Err("cannot read the entity hider's state".into()),
-    }
-}
-
-pub fn hider(pid: u32) -> Result<u64, String> {
-    hider_mask(session(pid)?.view.shared().read_hider_status(100))
-}
-
-pub fn set_hider(pid: u32, mask: u64) -> Result<u64, String> {
-    let session = session(pid)?;
-    let shared = session.view.shared();
-    let sequence = shared.write_hider_request(&HiderRequest { mask });
-    let start = Instant::now();
-    loop {
-        match shared.read_hider_status(100) {
-            Some(status) if status.sequence == sequence => return hider_mask(Some(status)),
-            _ if start.elapsed() >= REQUEST_TIMEOUT => {
-                return Err("agent didn't apply the entity hider: the client drew no frame".into());
-            }
-            _ => sleep(REQUEST_POLL),
-        }
     }
 }
 
@@ -4369,15 +4331,15 @@ pub fn screenshot(pid: u32, path: &Path) -> Result<(i32, i32), String> {
     Ok((width, height))
 }
 
-pub fn set_cursor(pid: u32, cursor: &crate::Cursor) -> Result<(), String> {
-    current_connection(pid)?;
-    AgentView::open(pid, |_| {
+pub fn dev_options(pid: u32) -> Result<u32, String> {
+    let view = AgentView::open(pid, |_| {
         format!("Cannot map the shared memory of client {pid}")
-    })?
-    .data()
-    .header()
-    .set_cursor(cursor.style.value(), cursor.color, cursor.size);
-    Ok(())
+    })?;
+    let header = view.data().header();
+    header
+        .read()
+        .map(|header| header.dev_options)
+        .map_err(|_| format!("The agent in client {pid} is another version"))
 }
 
 pub fn publish_world(pid: u32, channel: usize, shapes: &[Shape]) -> Result<(), String> {
@@ -4526,32 +4488,6 @@ const UP_TEXT_HEIGHT: f32 = 20.0;
 const TEXT_MARGIN: i32 = 10;
 const TEXT_PADDING: i32 = 4;
 const TEXT_BACKGROUND: Rgba = rgba(64, 64, 64, 150);
-const LAYERS: [&str; 24] = [
-    "players",
-    "world-entities",
-    "interacting",
-    "npcs",
-    "projectiles",
-    "spot-anims",
-    "objects",
-    "grid",
-    "ground-items",
-    "ground-objects",
-    "walls",
-    "decorations",
-    "tile-flags",
-    "zone-borders",
-    "map-squares",
-    "loading-lines",
-    "line-of-sight",
-    "valid-movement",
-    "collision-edges",
-    "player-path",
-    "location",
-    "camera",
-    "movement-flags",
-    "tile-location",
-];
 
 const PLAYER_TILE_COLOR: Rgba = rgba(41, 98, 255, 255);
 const LOCAL_PLAYER_TILE_COLOR: Rgba = rgba(0, 184, 212, 255);
@@ -4976,10 +4912,9 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
         publish_world(pid, world_shapes::VIEW, &[])?;
         return draw(pid, &Overlay::Clear);
     }
-    if let Some(unknown) = layers
-        .iter()
-        .find(|layer| !LAYERS.contains(layer) && widget_layer(layer).is_none())
-    {
+    if let Some(unknown) = layers.iter().find(|layer| {
+        ipc::dev_options::overlay_bit(layer).is_none() && widget_layer(layer).is_none()
+    }) {
         return Err(format!("unknown tile layer {unknown:?}"));
     }
     let on = |name: &str| layers.contains(&name);
@@ -5712,6 +5647,50 @@ pub fn script_runs(pid: u32, since: u64, limit: usize) -> Result<crate::ScriptPa
             })
             .collect(),
     })
+}
+
+pub(crate) fn log_to_agent(pid: u32, tag: &str, text: &str) {
+    let mut now = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut now) };
+    let line = format!(
+        "[{:02}:{:02}:{:02}:{:03}][{tag}]: {text}",
+        now.wHour, now.wMinute, now.wSecond, now.wMilliseconds
+    );
+    if let Ok(view) = AGENT_LOG.open(pid, FILE_MAP_READ | FILE_MAP_WRITE, "") {
+        view.log().push(line.as_bytes());
+    }
+}
+
+pub(crate) fn process_lives(pid: u32) -> bool {
+    pid != 0
+        && Handle::new(unsafe { OpenProcess(SYNCHRONIZATION_SYNCHRONIZE, 0, pid) })
+            .is_some_and(|process| unsafe { WaitForSingleObject(process.0, 0) } != WAIT_OBJECT_0)
+}
+
+pub(crate) struct PluginsLink {
+    view: View,
+    wake: Handle,
+}
+
+impl PluginsLink {
+    pub fn open(pid: u32) -> Result<Self, String> {
+        let missing = || format!("agent in client {pid} takes no plugins; reload it");
+        let access = FILE_MAP_READ | FILE_MAP_WRITE;
+        let mapping = open_mapping(plugins::mapping_name(pid), access).ok_or_else(missing)?;
+        let wake = open_event(plugins::wake_event_name(pid), SYNCHRONIZATION_SYNCHRONIZE)
+            .ok_or_else(missing)?;
+        let view = View::new(mapping, access, plugins::SIZE)
+            .map_err(|e| format!("Cannot map client {pid}'s plugins: {e}"))?;
+        Ok(Self { view, wake })
+    }
+
+    pub fn shared(&self) -> Mapped<'_, Plugins> {
+        unsafe { Mapped::attach(self.view.ptr()) }
+    }
+
+    pub fn wait(&self, timeout_ms: u32) {
+        unsafe { WaitForSingleObject(self.wake.0, timeout_ms) };
+    }
 }
 
 pub fn agent_log(pid: u32, since: u64, limit: usize) -> Result<crate::AgentLogPage, String> {

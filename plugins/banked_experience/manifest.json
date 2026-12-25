@@ -1,0 +1,18 @@
+{
+	"name": "Banked Experience",
+	"version": "1.0.0",
+	"settings": {
+		"fields": [
+			{ "kind": "label", "label": "Counted" },
+			{ "id": "outputs", "kind": "check", "label": "Items your activities make", "default": true },
+			{ "id": "seed_vault", "kind": "check", "label": "Seed vault", "default": true },
+			{ "id": "inventory", "kind": "check", "label": "Inventory", "default": false },
+			{ "id": "looting_bag", "kind": "check", "label": "Looting bag", "default": false },
+			{ "kind": "label", "label": "Calculation" },
+			{ "id": "respect_level", "kind": "check", "label": "Only what your level allows", "default": true },
+			{ "id": "secondaries", "kind": "check", "label": "Show required secondaries", "default": false },
+			{ "id": "boost", "kind": "number", "label": "Temporary boost", "min": 0, "max": 20, "default": 0, "integer": true },
+			{ "id": "xp_rate", "kind": "number", "label": "Experience multiplier", "min": 1, "max": 25, "default": 1, "integer": true }
+		]
+	}
+}

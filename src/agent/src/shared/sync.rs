@@ -1,15 +1,19 @@
+use std::time::Duration;
+
 use windows::{
     core::PCWSTR,
     Win32::{
-        Foundation::{HANDLE, WAIT_OBJECT_0},
-        System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE},
+        Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{CreateEventW, WaitForMultipleObjects},
     },
 };
 
 use ipc::{unload_event_name, work_event_name, worker_reply_event_name};
 
 use super::windows::wide;
-use crate::client::unload::unload;
+use crate::client::{cursor, unload::unload};
+
+const SAVE_CHECK: Duration = Duration::from_millis(500);
 
 pub struct Events {
     unload: HANDLE,
@@ -33,15 +37,17 @@ impl Events {
     pub fn listen(self) {
         let events = [self.unload, self.work];
         loop {
-            let signaled = unsafe { WaitForMultipleObjects(&events, false, INFINITE) };
+            let signaled =
+                unsafe { WaitForMultipleObjects(&events, false, SAVE_CHECK.as_millis() as u32) };
             if signaled == WAIT_OBJECT_0 {
                 unsafe { unload(&[self.unload, self.work, self.reply]) };
             } else if signaled.0 == WAIT_OBJECT_0.0 + 1 {
                 let _ = std::panic::catch_unwind(|| crate::client::worker::on_work(self.reply));
-            } else {
+            } else if signaled != WAIT_TIMEOUT {
                 agent_log!("Waiting for events failed, stopping the listener.");
                 return;
             }
+            cursor::save_when_settled();
         }
     }
 }

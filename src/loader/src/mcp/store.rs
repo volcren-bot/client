@@ -279,8 +279,8 @@ pub fn run(context: &Context, args: &Value) -> Result<String, String> {
     let target = free(context, settings, pid)?;
 
     let swap_back = {
-        let (target, settings, cursor) = (target.clone(), settings.clone(), saved.cursor);
-        move || backend::load(&target, &settings, &cursor).map(drop)
+        let (target, settings) = (target.clone(), settings.clone());
+        move || backend::load(&target, &settings).map(drop)
     };
     let started = session::prepare(
         api,
@@ -289,7 +289,7 @@ pub fn run(context: &Context, args: &Value) -> Result<String, String> {
         &session::Start {
             injector: &pinned,
             bundled,
-            swap_agent: &|pinned| crate::app::swap_agent(&target, settings, &saved.cursor, pinned),
+            swap_agent: &|pinned| crate::app::swap_agent(&target, settings, pinned),
         },
     )
     .and_then(|prepared| {

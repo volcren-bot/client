@@ -11,8 +11,10 @@ use core::{
 };
 
 pub mod agent_log;
+pub mod block;
 pub mod item_log;
 pub mod packets;
+pub mod plugins;
 pub mod proxy;
 pub mod read;
 pub mod ring;
@@ -21,7 +23,7 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 83;
+pub const PROTOCOL_VERSION: u8 = 84;
 
 pub const MOUSE_UNSEEN: i32 = i32::MIN;
 
@@ -98,12 +100,6 @@ pub fn build_id(dll: &[u8]) -> [u8; VERSION_LEN] {
     id
 }
 
-pub const INITIAL_CURSOR_SIZE: usize = 5;
-
-pub fn initial_cursor_name(pid: u32) -> String {
-    format!("AGENT_CURSOR_{pid}")
-}
-
 pub fn unload_event_name(pid: u32) -> String {
     format!("AGENT_UNLOAD_{pid}")
 }
@@ -154,11 +150,42 @@ pub mod overlay_mode {
     pub const ON_SERIAL: u8 = 2;
 }
 
-pub mod cursor_style {
-    pub const OFF: u8 = 0;
-    pub const CROSS: u8 = 1;
-    pub const DOT: u8 = 2;
-    pub const X: u8 = 3;
+pub mod dev_options {
+    pub const SCRIPT_DEBUGGING: u32 = 1 << 31;
+
+    pub const OVERLAYS: [(&str, &str); 24] = [
+        ("players", "Players"),
+        ("npcs", "NPCs"),
+        ("ground-items", "Ground items"),
+        ("ground-objects", "Ground objects"),
+        ("objects", "Game objects"),
+        ("grid", "Grid"),
+        ("spot-anims", "Spot animations"),
+        ("walls", "Walls"),
+        ("decorations", "Decorations"),
+        ("projectiles", "Projectiles"),
+        ("location", "Location"),
+        ("tile-location", "Tile location"),
+        ("camera", "Camera position"),
+        ("zone-borders", "Zone borders"),
+        ("map-squares", "Map squares"),
+        ("loading-lines", "Loading lines"),
+        ("line-of-sight", "Line of sight"),
+        ("valid-movement", "Valid movement"),
+        ("collision-edges", "Collision edges"),
+        ("player-path", "Player path"),
+        ("movement-flags", "Movement flags"),
+        ("interacting", "Interacting"),
+        ("tile-flags", "Tile flags"),
+        ("world-entities", "World entities"),
+    ];
+
+    pub fn overlay_bit(layer: &str) -> Option<u32> {
+        OVERLAYS
+            .iter()
+            .position(|&(name, _)| name == layer)
+            .map(|index| 1 << index)
+    }
 }
 
 const PREAMBLE_SIZE: usize = 9;
@@ -181,12 +208,10 @@ pub struct Header {
     pub capture_enabled: u8,
     pub overlay_serial: u32,
     pub overlay_hash: u64,
-    pub cursor_style: u8,
-    pub cursor_color: [u8; 3],
-    pub cursor_size: u8,
     pub frame_serial: u32,
     pub overlay_sizes: [[i32; 2]; OVERLAY_SLOTS],
     pub overlay_writer: u32,
+    pub dev_options: u32,
 }
 
 pub const HEADER_SIZE: usize = size_of::<Header>();
@@ -247,15 +272,6 @@ pub const AGENT_DATA_SIZE: usize = size_of::<AgentData>();
 impl Mapped<'_, Header> {
     pub fn read(self) -> Result<Header, Incompatible> {
         Header::from_bytes(&unsafe { self.as_ptr().cast::<[u8; HEADER_SIZE]>().read() })
-    }
-
-    pub fn set_cursor(self, style: u8, color: [u8; 3], size: u8) {
-        let this = self.as_ptr();
-        unsafe {
-            addr_of_mut!((*this).cursor_color).write_volatile(color);
-            addr_of_mut!((*this).cursor_size).write_volatile(size);
-            addr_of_mut!((*this).cursor_style).write_volatile(style);
-        }
     }
 }
 
@@ -418,15 +434,11 @@ mod tests {
         assert_eq!(core::mem::offset_of!(Header, capture_enabled), 39);
         assert_eq!(core::mem::offset_of!(Header, overlay_serial), 40);
         assert_eq!(core::mem::offset_of!(Header, overlay_hash), 44);
-        assert_eq!(core::mem::offset_of!(Header, cursor_style), 52);
-        assert_eq!(core::mem::offset_of!(Header, cursor_size), 56);
-        assert_eq!(core::mem::offset_of!(Header, frame_serial), 57);
-        assert_eq!(core::mem::offset_of!(Header, overlay_sizes), 61);
-        assert_eq!(core::mem::offset_of!(Header, overlay_writer), 77);
-        assert_eq!(
-            HEADER_SIZE,
-            PREAMBLE_SIZE + 28 + 3 + 4 + 8 + 4 + 1 + 4 + 16 + 4
-        );
+        assert_eq!(core::mem::offset_of!(Header, frame_serial), 52);
+        assert_eq!(core::mem::offset_of!(Header, overlay_sizes), 56);
+        assert_eq!(core::mem::offset_of!(Header, overlay_writer), 72);
+        assert_eq!(core::mem::offset_of!(Header, dev_options), 76);
+        assert_eq!(HEADER_SIZE, PREAMBLE_SIZE + 28 + 3 + 4 + 8 + 4 + 16 + 4 + 4);
     }
 
     #[test]

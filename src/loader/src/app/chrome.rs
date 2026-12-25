@@ -524,7 +524,7 @@ impl LoaderApp {
         }
     }
 
-    pub(super) fn development_items(&self) -> [(&'static str, &'static str, Option<Pick>); 5] {
+    pub(super) fn development_items(&self) -> [(&'static str, &'static str, Option<Pick>); 4] {
         let pid = self
             .selected_client()
             .filter(|&pid| self.client_loaded(pid));
@@ -532,7 +532,6 @@ impl LoaderApp {
         let global = |page: Page| pid.map(|_| (page, None));
         [
             (ICON_EDITOR, "Editor", global(Page::Editor)),
-            (ICON_ENTITY_HIDER, "Entity hider", tab(DevTab::EntityHider)),
             (ICON_INSPECTORS, "Inspectors", tab(DevTab::Inspectors)),
             (ICON_TERMINAL, "Terminal", global(Page::Terminal)),
             (ICON_TOOLS, "Tools", tab(DevTab::Tools)),

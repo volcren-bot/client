@@ -71,9 +71,12 @@ pub use scene::{
     find_scene, loc_kind, GameObjectLayout, LocConfigs, Scene,
 };
 pub use scene_loader::find_instance_flag;
-pub use script_runs::{find_script_runs, ScriptRuns, ARG_KIND, ARG_SIZE, KIND_INT};
+pub use script_runs::{
+    find_script_lookup, find_script_runs, ScriptRuns, ARG_KIND, ARG_SIZE, KIND_INT,
+};
 pub use scripts::{
-    find_component_fields, find_component_invalidate, find_component_sprite, ComponentInvalidate,
+    find_component_fields, find_component_invalidate, find_component_sprite, find_sprite_lookup,
+    ComponentInvalidate,
 };
 pub use spot_anims::find_spot_anims;
 pub use values::{
@@ -2273,6 +2276,34 @@ mod tests {
                     args: 0x10,
                     arg_count: 8
                 },
+                "{}",
+                build.display()
+            );
+        });
+    }
+
+    #[test]
+    fn finds_the_script_lookup_in_archived_builds() {
+        for_each_archived_build(|build, pe| {
+            let runs = found("script runs", build, find_script_runs(pe));
+            let lookup = found("script lookup", build, find_script_lookup(pe, runs));
+            assert_eq!(
+                pe.function_containing(lookup).map(|(begin, _)| begin),
+                Some(lookup),
+                "{}",
+                build.display()
+            );
+        });
+    }
+
+    #[test]
+    fn finds_the_sprite_lookup_in_archived_builds() {
+        for_each_archived_build(|build, pe| {
+            let sprite = found("component sprite", build, find_component_sprite(pe));
+            let lookup = found("sprite lookup", build, find_sprite_lookup(pe, sprite));
+            assert_eq!(
+                pe.function_containing(lookup).map(|(begin, _)| begin),
+                Some(lookup),
                 "{}",
                 build.display()
             );

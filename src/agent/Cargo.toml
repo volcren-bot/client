@@ -9,6 +9,9 @@ description = "agent"
 name = "agent"
 crate-type = ["cdylib"]
 
+[features]
+control-gallery = []
+
 [dependencies]
 retour = { version = "=0.4.0-alpha.4", features = ["28-args"] }
 gl = "0.14"

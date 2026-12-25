@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, OnceLock,
     },
     thread::sleep,
@@ -11,14 +11,39 @@ use std::{
 use decode::world::{self, ActorObject};
 use ipc::{
     read::{self, Memory},
-    state::{game_state, hide, hider_status, part, HiderStatus, Layout},
+    state::{game_state, part, Layout},
 };
 
 use super::{
     offsets::{loc_kind, Hider},
     own::{OwnMemory, LAYOUT},
-    state::mapping,
 };
+
+pub mod hide {
+    pub const OTHERS: u64 = 1 << 0;
+    pub const OTHERS_2D: u64 = 1 << 1;
+    pub const FRIENDS: u64 = 1 << 2;
+    pub const FRIENDS_CHAT: u64 = 1 << 3;
+    pub const CLAN: u64 = 1 << 4;
+    pub const IGNORED: u64 = 1 << 5;
+    pub const LOCAL: u64 = 1 << 6;
+    pub const LOCAL_2D: u64 = 1 << 7;
+    pub const NPCS: u64 = 1 << 8;
+    pub const NPCS_2D: u64 = 1 << 9;
+    pub const PETS: u64 = 1 << 10;
+    pub const THRALLS: u64 = 1 << 11;
+    pub const DEAD_NPCS: u64 = 1 << 12;
+    pub const RANDOM_EVENTS: u64 = 1 << 13;
+    pub const ATTACKERS: u64 = 1 << 14;
+    pub const PROJECTILES: u64 = 1 << 15;
+    pub const SPOT_ANIMS: u64 = 1 << 16;
+    pub const WALLS: u64 = 1 << 17;
+    pub const WALL_DECORATIONS: u64 = 1 << 18;
+    pub const GROUND_DECORATIONS: u64 = 1 << 19;
+    pub const OBJECTS: u64 = 1 << 20;
+    pub const GROUND_ITEMS: u64 = 1 << 21;
+    pub const ALL: u64 = (1 << 22) - 1;
+}
 
 const THRALLS: [i32; 18] = [
     10878, 10879, 10880, 10881, 10882, 10883, 10884, 10885, 10886, 15701, 15702, 15703, 15704,
@@ -74,8 +99,6 @@ struct Tracked {
 
 static RULE: OnceLock<Rule> = OnceLock::new();
 static MASK: AtomicU64 = AtomicU64::new(0);
-static ADOPTED: AtomicU32 = AtomicU32::new(0);
-static PUBLISHED: Mutex<Option<HiderStatus>> = Mutex::new(None);
 static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
@@ -291,56 +314,24 @@ fn apply(
     }
 }
 
-fn adopt_request() {
-    let Some(mapping) = mapping() else {
-        return;
-    };
-    let Some((sequence, request)) = mapping.shared().read_hider_request() else {
-        return;
-    };
-    if sequence != 0 && sequence != ADOPTED.swap(sequence, Ordering::AcqRel) {
-        MASK.store(request.mask & hide::ALL, Ordering::Release);
-    }
+pub fn available() -> bool {
+    RULE.get().is_some()
 }
 
-fn publish(status: i32, mask: u64) {
-    let Some(mapping) = mapping() else {
-        return;
-    };
-    let status = HiderStatus {
-        sequence: ADOPTED.load(Ordering::Acquire),
-        status,
-        mask,
-    };
-    let Ok(mut published) = PUBLISHED.lock() else {
-        return;
-    };
-    if *published != Some(status) {
-        mapping.shared().write_hider_status(&status);
-        *published = Some(status);
-    }
+pub fn mask() -> u64 {
+    MASK.load(Ordering::Acquire)
+}
+
+pub fn toggle(bit: u64) {
+    MASK.fetch_xor(bit & hide::ALL, Ordering::AcqRel);
 }
 
 pub fn on_frame() {
-    adopt_request();
     let stopping = STOPPING.load(Ordering::Acquire);
-    let mask = if stopping {
-        0
-    } else {
-        MASK.load(Ordering::Acquire)
-    };
+    let mask = if stopping { 0 } else { self::mask() };
     let Some(rule) = RULE.get() else {
-        publish(hider_status::NOT_FOUND, 0);
         return;
     };
-    publish(
-        if mask == 0 {
-            hider_status::OFF
-        } else {
-            hider_status::ON
-        },
-        mask,
-    );
     let Ok(mut tracked) = TRACKED.lock() else {
         return;
     };
@@ -393,8 +384,12 @@ pub fn reveal(addresses: &[u64]) {
         .iter()
         .filter_map(|address| tracked.hidden.get(address))
         .fold(0, |all, &reason| all | reason);
-    if reasons != 0 {
-        MASK.fetch_and(!reasons, Ordering::AcqRel);
+    let shown = reasons & MASK.fetch_and(!reasons, Ordering::AcqRel);
+    if shown != 0 {
+        agent_log!(
+            "Renderer shows {} again, because a script reached for something hidden.",
+            super::plugins::hidden_names(shown)
+        );
     }
 }
 

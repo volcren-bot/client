@@ -43,13 +43,43 @@ Clicking a moving thing from outside the client is always a frame or more late, 
 - The agent only presses; the injector moves the mouse and releases the button.
 - `GONE` means no model for `GONE_FRAMES`; a covered model keeps tracking until the timeout.
 
-## Entity hider (`client/hider.rs`)
+## Plugins (`client/plugins/`)
 
-The loader's Hide boxes set a category mask; the agent applies it through the client's own render switches, so hidden things are neither drawn nor clickable.
+Our own entries in the game's popout strip, below XP Tracker, Loot Tools and Hiscores. The game draws and lays them out itself, from patched copies of its scripts; how those scripts work is in [reverse-engineering.md](reverse-engineering.md#popout-strip).
+
+The VOLCREN plugin (`plugins/volcren.rs`) holds all our tools as tabs. **To add a tab:** write its `draw` in `plugins/<name>.rs`, draw `assets/<name>.svg` in a 14x14 view box, run `tools/plugin_icon.py 16` on it and add it to `PAGES`.
+
+**To add a separate entry to the strip:** draw a 28x28 `assets/<name>.svg`, run `tools/plugin_icon.py 30` on it, implement `Plugin` in `plugins/<name>.rs` and add it to `built_in`, whose order is the order in the strip. Plugins from disk follow them ([plugins.md](plugins.md)); `plugins/external.rs` draws those.
+
+- `draw` describes the whole panel each time. While a panel is open the framework calls it every `REFRESH_INTERVAL_MS` and runs the panel's script only when the result changed, so a plugin just draws its current state and never asks for a redraw. Keep it cheap: it runs on the game thread.
+- Each control takes the closure to run when it is used, so it needs no id. A closure runs on the game thread and gets the new value; the plugin stores it, and the next `draw` shows it, on the control and on any label that reads it.
+- Only the framework's own state lives outside the plugin: which dropdown is open, the slider being dragged, and the page in a `Tabs`.
+- A panel longer than its place scrolls by itself, with the wheel, the bar or its arrows. The scroll is ours: every position is shifted and whatever falls outside isn't created, so a long grid costs only what shows. The wheel comes from our window hook, since the script hook sees only which script ran, not which way the wheel turned. An open dropdown doesn't scroll. The fixed layout is the smallest place (`CONTENT_SIZE`).
+- The controls copy the game's own settings screens (scripts 3850 and 3856 for the dropdown and its box, 1274 for tabs, the camera zoom slider in interface 116 for the slider). `gallery.rs` shows every one of them: build with `cargo fast-win --features control-gallery` and check it there after a game update or a change to a control.
+- Sliders and the color picker follow the mouse from the agent's own mouse position, because redrawing the panel replaces the component the game would drag.
+- The color picker is ours, since the game has none. Its square is one opaque sprite per hue step, not translucent layers, because of the white fringe below. `ColorPicker` remembers the hue, which black and grey lose.
+- **No packet.** Slots start at `FIRST_SLOT`, far outside the range the server enables, and every click runs a script id that only our lookup answers. Never use a slot or script id the game could own.
+- **Switching.** The server owns which game entry is open, so opening a plugin over one first clicks that entry closed and waits for the server; a game entry that opens closes the plugin.
+- **Lifetimes.** The game counts references to the scripts we hand out. A script is freed only when its count is back at `HELD` and no script is running; the patched originals stay referenced for good.
+- **Fingerprints.** `prepare` compares the three scripts it builds on with exact fingerprints and adds nothing when one differs, so a game update can remove the plugins but not run a wrong patch. After checking the new scripts, update the fingerprints and patch positions in `strip.rs`.
+- Icons have hard edges because the game draws half-transparent pixels with a white fringe.
+- Unload redraws the strip without our entries before the lookups are unhooked.
+
+### Overview tab (`plugins/overview.rs`)
+
+`client/cursor.rs` owns the cursor; neither the injector nor the loader knows about it. It is saved in `%LOCALAPPDATA%\agent\cursor.txt` (in the Wine prefix on Linux) and read before the first frame. All clients of a user share the file: the last change wins, and the others pick it up when their agent next loads. The event thread writes it half a second after the last change, never the game thread, and unload writes a pending one at once.
+
+### Development tab (`plugins/developer.rs`)
+
+Its boxes only set `dev_options` in the shared header. The overlays need the injector's readers and pathfinding, so the loader draws them (`app/overlays.rs`) and they show only while a loader of the same protocol is open. The loader has no controls of its own for them. A script run reads the debugging bit itself, so that box works for every run, with or without the loader. A new agent starts with all of them off.
+
+### Renderer tab (`plugins/renderer.rs`, `client/hider.rs`)
+
+Its boxes set a category mask; the agent applies it through the client's own render switches, so hidden things are neither drawn nor clickable. Nothing is saved: a new agent starts with everything shown.
 
 - Runs only from the draw step hook, since the category predicates are client functions.
 - Each frame it walks only the categories that are on or still have something hidden. It writes only to entities found in this frame's walk and restores only flags it set itself; a tracked address the walk no longer finds is dropped without a write, since its object may be freed.
-- A model read of something hidden clears that category's bit, so the next frame shows it and the loader's box turns off. That read itself finds no model.
+- A model read of something hidden clears that category's bit, so the next frame shows it and its box turns off. That read itself finds no model.
 - Unload asks the next frame to show everything again; if none comes within a second, the flags stay.
 - Identical static locs share one renderable, so hiding a loc kind hides every copy of a loc that also sits in another slot kind.
 

@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 config=tools/stylua.toml
 
+plugins=../../plugins
 dirs=(.)
+if [[ -d $plugins ]]; then dirs+=("$plugins"); fi
 fix=0
 for arg in "$@"; do
 	case "$arg" in
@@ -19,7 +21,7 @@ else
 	stylua --config-path "$config" --check "${dirs[@]}"
 fi
 
-diagnostics=$(luau-analyze "${dirs[@]}" 2>&1 | sed "s#^$PWD/#./#" | grep -E '^\S+\([0-9]+,[0-9]+\): ' | sort -u || true)
+diagnostics=$(luau-analyze "${dirs[@]}" 2>&1 | sed "s#^$PWD/#./#; s#^$(realpath -m "$plugins")/#$plugins/#" | grep -E '^\S+\([0-9]+,[0-9]+\): ' | sort -u || true)
 if [[ -n "$diagnostics" ]]; then
 	echo "$diagnostics"
 	exit 1

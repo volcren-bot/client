@@ -5,6 +5,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+use super::cursor::{Cursor, Style};
 use decode::interface_mask::Rect;
 
 use gl::{
@@ -453,7 +454,7 @@ const POINT_FS: &CStr = c"
         FragColor = vec4(colorRG, colorBStyle.x, 1.0);
     }";
 
-pub fn draw_cursor(x: i32, y: i32, w: i32, h: i32, style: u8, color: [u8; 3], size: u8) {
+pub fn draw_cursor(x: i32, y: i32, w: i32, h: i32, cursor: Cursor) {
     let program = *POINT_SHADER.get_or_init(|| link_program(POINT_VS, POINT_FS));
     let vao = vao();
     let gl = gl();
@@ -461,15 +462,22 @@ pub fn draw_cursor(x: i32, y: i32, w: i32, h: i32, style: u8, color: [u8; 3], si
     let x_ndc = (x as f32 / w as f32) * 2.0 - 1.0;
     let y_ndc = 1.0 - (y as f32 / h as f32) * 2.0;
     let pos = [x_ndc, y_ndc];
-    let [r, g, b] = color.map(|c| c as f32 / 255.0);
+    let [_, r, g, b] = cursor.color.to_be_bytes().map(|c| c as f32 / 255.0);
     let color_rg = [r, g];
-    let point_size = [size as f32, 0.0];
-    let color_b_style = [b, style as f32];
+    let size = f32::from(cursor.size);
+    let point_size = [size, 0.0];
+    let shape = match cursor.style {
+        Style::Off => return,
+        Style::Cross => 1.0,
+        Style::Dot => 2.0,
+        Style::X => 3.0,
+    };
+    let color_b_style = [b, shape];
 
     unsafe {
         (gl.use_program)(program);
         (gl.bind_vertex_array)(vao);
-        glPointSize(size as f32);
+        glPointSize(size);
         (gl.uniform_2fv)(0, 1, pos.as_ptr());
         (gl.uniform_2fv)(1, 1, color_rg.as_ptr());
         (gl.uniform_2fv)(2, 1, color_b_style.as_ptr());

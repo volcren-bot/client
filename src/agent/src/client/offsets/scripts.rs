@@ -174,6 +174,28 @@ pub fn find_component_sprite(pe: &Pe) -> Result<u32, ScanError> {
         .ok_or(ScanError::NotFound)
 }
 
+pub fn find_sprite_lookup(pe: &Pe, sprite: u32) -> Result<u32, ScanError> {
+    let loads = |i: &Instruction, field: u32| {
+        i.op0_kind() == OpKind::Register
+            && i.op0_register() == Register::EDX
+            && load_from(i, i.memory_base()) == Some(field)
+    };
+    let mut targets = Vec::new();
+    for (begin, end) in functions_with_dword(pe, sprite + 4) {
+        let instrs = whole_function(pe, begin, end - begin);
+        for (at, choice) in instrs.windows(3).enumerate() {
+            let picks = loads(&choice[0], sprite + 4)
+                && choice[1].mnemonic() == Mnemonic::Jmp
+                && loads(&choice[2], sprite)
+                && choice[0].memory_base() == choice[2].memory_base();
+            if picks {
+                targets.extend(instrs[at + 3..].iter().find_map(call_target));
+            }
+        }
+    }
+    one(targets)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComponentFields {
     pub hidden: u32,

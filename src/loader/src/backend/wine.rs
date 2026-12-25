@@ -9,9 +9,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use injector::{
-    Client, Connection, Cursor, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage,
-};
+use injector::{Client, Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Scan, Settings, Target};
@@ -228,13 +226,10 @@ pub fn scan(settings: &Settings) -> Scan {
     scan
 }
 
-pub fn load(target: &Target, settings: &Settings, cursor: &Cursor) -> Result<LoadReport, String> {
+pub fn load(target: &Target, settings: &Settings) -> Result<LoadReport, String> {
     let helper = helper(settings)?;
     let pid = target.client.pid.to_string();
-    let cursor = cursor.args(target.client.pid);
-    let mut args = vec!["load", pid.as_str()];
-    args.extend(cursor[2..].iter().map(String::as_str));
-    run_on(Lane::Main, &target.location, &helper, &args)
+    run_on(Lane::Main, &target.location, &helper, &["load", &pid])
 }
 
 pub fn agent_version(target: &Target, settings: &Settings) -> Result<String, String> {
@@ -262,10 +257,6 @@ pub fn draw(target: &Target, settings: &Settings, overlay: &Overlay) -> Result<(
     run_args(target, settings, &overlay.args(target.client.pid))
 }
 
-pub fn set_cursor(target: &Target, settings: &Settings, cursor: &Cursor) -> Result<(), String> {
-    run_args(target, settings, &cursor.args(target.client.pid))
-}
-
 pub fn connection(target: &Target, settings: &Settings) -> Result<Option<Connection>, String> {
     call(target, settings, "status", &[])
 }
@@ -284,27 +275,6 @@ pub fn set_display_name(
     name: &str,
 ) -> Result<DisplayName, String> {
     call(target, settings, "name", &[name])
-}
-
-fn hider_mask(names: Vec<String>) -> Result<u64, String> {
-    if names.is_empty() {
-        return Ok(0);
-    }
-    injector::hider_mask(&names.join(","))
-}
-
-pub fn hider(target: &Target, settings: &Settings) -> Result<u64, String> {
-    call(target, settings, "hider", &[]).and_then(hider_mask)
-}
-
-pub fn set_hider(target: &Target, settings: &Settings, mask: u64) -> Result<u64, String> {
-    let names = injector::hider_names(mask);
-    let names = if names.is_empty() {
-        "off".to_owned()
-    } else {
-        names.join(",")
-    };
-    call(target, settings, "hider", &[&names]).and_then(hider_mask)
 }
 
 pub fn proxy(target: &Target, settings: &Settings) -> Result<injector::ProxyStatus, String> {
@@ -529,6 +499,10 @@ pub fn loc_shown(
     ids: &[i32],
 ) -> Result<Vec<injector::LocView>, String> {
     call_ids(target, settings, "loc-shown", &[], ids)
+}
+
+pub fn dev_options(target: &Target, settings: &Settings) -> Result<u32, String> {
+    call_on(Lane::Frames, target, settings, "dev-options", &[])
 }
 
 pub fn scene_tiles_next_frame(

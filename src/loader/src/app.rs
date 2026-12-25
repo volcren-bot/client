@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -18,7 +18,7 @@ use gpui_kit::{
     Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div,
     img, point, prelude::FluentBuilder, px, relative, size,
 };
-use injector::{Connection, Cursor, CursorStyle, DisplayName, GameState, LoadReport, varp};
+use injector::{Connection, DisplayName, GameState, LoadReport, varp};
 use serde::{Deserialize, Serialize};
 
 use loader::backend::{self, Scan, Settings, Target};
@@ -50,6 +50,7 @@ mod inbox_page;
 mod loot_page;
 mod nav;
 mod output;
+mod overlays;
 mod queue_page;
 mod run_page;
 mod script_list;
@@ -79,11 +80,6 @@ enum Event {
         pid: u32,
         result: Result<(), String>,
     },
-    Done {
-        pid: u32,
-        what: &'static str,
-        result: Result<(), String>,
-    },
     State {
         pid: u32,
         read: Read,
@@ -110,20 +106,14 @@ enum Event {
         name: String,
         result: Result<DisplayName, String>,
     },
-    Hider {
-        pid: u32,
-        asked_at: u64,
-        polled: bool,
-        result: Result<u64, String>,
-    },
     Proxy {
         pid: u32,
         set: bool,
         result: Result<injector::ProxyStatus, String>,
     },
-    Tiles {
+    OverlaysFailed {
         pid: u32,
-        result: Result<usize, String>,
+        error: String,
     },
     Packets {
         pid: u32,
@@ -647,7 +637,6 @@ const ICON_SETTINGS: &str = "\u{f013}";
 const ICON_ANTIBAN: &str = "\u{f132}";
 const ICON_EDITOR: &str = "\u{f044}";
 const ICON_TERMINAL: &str = "\u{f120}";
-const ICON_ENTITY_HIDER: &str = "\u{f070}";
 const ICON_CLIENT: &str = "\u{f108}";
 const ICON_HISTORY: &str = "\u{f1da}";
 const ICON_RUNNING: &str = "\u{f144}";
@@ -693,13 +682,12 @@ fn run_pause_label(paused: bool) -> (&'static str, &'static str) {
 pub(crate) fn swap_agent(
     target: &Target,
     settings: &Settings,
-    cursor: &injector::Cursor,
     pinned: &crate::injectors::Pinned,
 ) -> Result<(), String> {
     let pinned_settings = settings.with_helper(&pinned.path);
     let wanted = backend::agent_version(target, &pinned_settings)?;
     if target.client.version.as_deref() != Some(wanted.as_str()) {
-        backend::load(target, &pinned_settings, cursor).map_err(|e| {
+        backend::load(target, &pinned_settings).map_err(|e| {
             format!(
                 "Couldn't load the agent of injector {}: {e}",
                 pinned.version
@@ -817,9 +805,7 @@ struct Inspectors {
     pid: Option<u32>,
     varp: usize,
     varps: Option<Vec<i32>>,
-    toggles: [bool; DEV_TOGGLES.len()],
     inspector_tab: InspectorTab,
-    tiles: Option<TilesWorker>,
     packets: crate::packets::Monitor,
     vars: crate::vars::Inspector,
     script_inspector: crate::script_log::Inspector,
@@ -834,9 +820,7 @@ impl Inspectors {
             pid,
             varp: varp::RUN,
             varps: None,
-            toggles: [false; DEV_TOGGLES.len()],
             inspector_tab: InspectorTab::Widget,
-            tiles: None,
             packets: crate::packets::Monitor::default(),
             vars: crate::vars::Inspector::default(),
             script_inspector: crate::script_log::Inspector::default(),
@@ -849,7 +833,6 @@ impl Inspectors {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum DevTab {
-    EntityHider,
     Inspectors,
     Tools,
 }
@@ -902,167 +885,9 @@ enum ClientAction {
     Unload,
 }
 
-const DEV_TOGGLES: [&str; 25] = [
-    "Players",
-    "NPCs",
-    "Ground Items",
-    "Ground Objects",
-    "Game Objects",
-    "Grid",
-    "Spot Animations",
-    "Walls",
-    "Decorations",
-    "Projectiles",
-    "Location",
-    "Tile Location",
-    "Camera Position",
-    "Zone Borders",
-    "Map Squares",
-    "Loading Lines",
-    "Line Of Sight",
-    "Valid Movement",
-    "Collision Edges",
-    "Player Path",
-    "Movement Flags",
-    "Interacting",
-    "Sound Effects",
-    "Tile flags",
-    "World Entities",
-];
-
-const DEV_COLUMNS: usize = 4;
-
-const CURSOR_STYLES: [CursorStyle; 4] = [
-    CursorStyle::Off,
-    CursorStyle::Cross,
-    CursorStyle::X,
-    CursorStyle::Dot,
-];
-
-pub(crate) const DEFAULT_CURSOR: Cursor = Cursor {
-    style: CursorStyle::Cross,
-    color: [255, 0, 0],
-    size: 20,
-};
-
-fn cursor_style_label(style: CursorStyle) -> &'static str {
-    match style {
-        CursorStyle::Off => "Off",
-        CursorStyle::Cross => "Cross",
-        CursorStyle::Dot => "Dot",
-        CursorStyle::X => "X",
-    }
-}
-
-const DEV_LAYERS: [Option<&str>; DEV_TOGGLES.len()] = [
-    Some("players"),
-    Some("npcs"),
-    Some("ground-items"),
-    Some("ground-objects"),
-    Some("objects"),
-    Some("grid"),
-    Some("spot-anims"),
-    Some("walls"),
-    Some("decorations"),
-    Some("projectiles"),
-    Some("location"),
-    Some("tile-location"),
-    Some("camera"),
-    Some("zone-borders"),
-    Some("map-squares"),
-    Some("loading-lines"),
-    Some("line-of-sight"),
-    Some("valid-movement"),
-    Some("collision-edges"),
-    Some("player-path"),
-    Some("movement-flags"),
-    Some("interacting"),
-    None,
-    Some("tile-flags"),
-    Some("world-entities"),
-];
-const TILES_GIVE_UP: Duration = Duration::from_secs(10);
-const TILES_RETRY: Duration = Duration::from_millis(50);
-
-struct TilesWorker {
-    pid: u32,
-    layers: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-    thread: Option<thread::JoinHandle<()>>,
-}
-
-impl TilesWorker {
-    fn start(
-        wake: Wake,
-        tx: Sender<Event>,
-        target: Target,
-        settings: Settings,
-        layers: Vec<String>,
-    ) -> Self {
-        let pid = target.client.pid;
-        let mut worker = Self {
-            pid,
-            layers: Arc::new(Mutex::new(layers)),
-            stop: Arc::new(AtomicBool::new(false)),
-            thread: None,
-        };
-        let (layers, stop) = (worker.layers.clone(), worker.stop.clone());
-        worker.thread = Some(thread::spawn(move || {
-            let mut frame = 0;
-            let mut failing: Option<Instant> = None;
-            while !stop.load(Ordering::Relaxed) {
-                let current = layers.lock().map(|l| l.clone()).unwrap_or_default();
-                match backend::scene_tiles_next_frame(
-                    &target,
-                    &settings,
-                    &current.iter().map(String::as_str).collect::<Vec<_>>(),
-                    frame,
-                ) {
-                    Ok(Some(painted)) => {
-                        frame = painted;
-                        failing = None;
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        let since = *failing.get_or_insert_with(|| {
-                            let _ = backend::scene_tiles_next_frame(&target, &settings, &[], 0);
-                            Instant::now()
-                        });
-                        if since.elapsed() > TILES_GIVE_UP {
-                            let _ = tx.send(Event::Tiles {
-                                pid,
-                                result: Err(error),
-                            });
-                            wake.wake();
-                            break;
-                        }
-                        thread::sleep(TILES_RETRY);
-                    }
-                }
-            }
-            let _ = backend::scene_tiles_next_frame(&target, &settings, &[], 0);
-        }));
-        worker
-    }
-
-    fn finish(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-impl Drop for TilesWorker {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
 const SCRIPT_KEY: &str = "script";
 const LAST_SCRIPT_KEY: &str = "last_script";
 const FORMS_KEY: &str = "forms";
-pub(crate) const CURSOR_KEY: &str = "cursor";
 pub(crate) const UI_FONT_KEY: &str = "ui_font";
 const CONFIRMED_KEY: &str = "community_confirmed";
 pub(crate) const HTTP_WHITELIST_KEY: &str = "http_whitelist";
@@ -1477,16 +1302,15 @@ pub struct LoaderApp {
     queue_runners: Vec<crate::queue::Runner>,
     queue_page: queue_page::Page,
     clients_ui: Option<clients::Ui>,
-    hiders: crate::hider::Hiders,
     proxies: crate::proxies::Proxies,
     assigned_proxies: crate::proxies::Assigned,
     accounts_ui: Option<crate::accounts::Ui>,
     account_page: accounts_page::AccountPage,
     run_ui: run_page::Ui,
-    cursor: Cursor,
     ui_font: crate::ui::theme::UiFont,
     dev: Inspectors,
     parked_dev: HashMap<u32, Inspectors>,
+    overlays: HashMap<u32, overlays::Overlays>,
     api: Api,
     auth: Auth,
     store: Store,
@@ -1615,16 +1439,15 @@ impl LoaderApp {
             queue_runners: Vec::new(),
             queue_page: queue_page::Page::default(),
             clients_ui: None,
-            hiders: crate::hider::Hiders::default(),
             proxies: crate::proxies::Proxies::load(),
             assigned_proxies: crate::proxies::Assigned::default(),
             accounts_ui: None,
             account_page: accounts_page::AccountPage::default(),
             run_ui: run_page::Ui::default(),
-            cursor: storage.get(CURSOR_KEY).unwrap_or(DEFAULT_CURSOR),
             ui_font: storage.get(UI_FONT_KEY).unwrap_or_default(),
             dev: Inspectors::new(None),
             parked_dev: HashMap::new(),
+            overlays: HashMap::new(),
             api: Api::new(config.clone()),
             auth: Auth::Restoring,
             store: Store::default(),
@@ -2175,11 +1998,10 @@ impl LoaderApp {
             run.info("Loading…");
         }
         let warned = script.community.then_some(script.revision).flatten();
-        let (settings, cursor) = (self.settings.clone(), self.cursor);
+        let settings = self.settings.clone();
         self.api_job(move |api| {
             let bundled = std::path::PathBuf::from(&settings.helper);
-            let swap =
-                |pinned: &crate::injectors::Pinned| swap_agent(&target, &settings, &cursor, pinned);
+            let swap = |pinned: &crate::injectors::Pinned| swap_agent(&target, &settings, pinned);
             let result = session::prepare(
                 &api,
                 &script,
@@ -2784,51 +2606,6 @@ impl LoaderApp {
         });
     }
 
-    fn tiles_ui(&mut self) {
-        let mut layers: Vec<String> = DEV_LAYERS
-            .iter()
-            .zip(&self.dev.toggles)
-            .filter(|(_, on)| **on)
-            .filter_map(|(layer, _)| layer.map(str::to_owned))
-            .collect();
-        if self.widget_inspector_showing() {
-            layers.extend(self.dev.widgets.highlight_layers());
-        }
-        let Some(target) = (!layers.is_empty())
-            .then(|| loaded_in(&self.targets, self.dev.pid))
-            .flatten()
-        else {
-            self.dev.tiles = None;
-            return;
-        };
-        if self
-            .dev
-            .tiles
-            .as_ref()
-            .is_some_and(|worker| worker.pid != target.client.pid)
-        {
-            self.dev.tiles = None;
-        }
-        match &self.dev.tiles {
-            Some(worker) => {
-                if let Ok(mut current) = worker.layers.lock()
-                    && *current != layers
-                {
-                    *current = layers;
-                }
-            }
-            None => {
-                self.dev.tiles = Some(TilesWorker::start(
-                    self.wake.clone(),
-                    self.tx.clone(),
-                    target.clone(),
-                    self.settings.clone(),
-                    layers,
-                ))
-            }
-        }
-    }
-
     fn poll_packets(&mut self) {
         if !self.dev.packets.capture {
             return;
@@ -3178,20 +2955,9 @@ impl LoaderApp {
         });
     }
 
-    fn set_cursor(&mut self, target: Target) {
-        let pid = target.client.pid;
-        let cursor = self.cursor;
-        self.background(move |settings| Event::Done {
-            pid,
-            what: "Setting the cursor",
-            result: backend::set_cursor(&target, &settings, &cursor),
-        });
-    }
-
     fn load(&mut self, target: Target) {
         let pid = target.client.pid;
         self.info(format!("Loading into {pid}…"));
-        let cursor = self.cursor;
         let proxy = self.client_proxy(pid);
         self.spawn(move |settings| Event::Loaded {
             pid,
@@ -3199,7 +2965,7 @@ impl LoaderApp {
                 .map_or(Ok(()), |proxy| {
                     backend::set_proxy(&target, &settings, Some(&proxy)).map(drop)
                 })
-                .and_then(|()| backend::load(&target, &settings, &cursor)),
+                .and_then(|()| backend::load(&target, &settings)),
         });
     }
 
@@ -3233,50 +2999,6 @@ impl LoaderApp {
             pid,
             read,
             result: backend::state(&target, &settings),
-        });
-    }
-
-    fn poll_hider(&mut self) {
-        let Page::Development(pid, DevTab::EntityHider) = self.page else {
-            return;
-        };
-        let Some(target) = self
-            .target_of(pid)
-            .filter(|t| t.client.loaded.is_some() && t.client.version == self.agent_version)
-            .cloned()
-        else {
-            self.hiders.forget(pid);
-            return;
-        };
-        let now = Instant::now();
-        match self.hiders.due(now) {
-            Some(wait) if wait.is_zero() => {}
-            Some(wait) => {
-                self.wake.wake_after(wait);
-                return;
-            }
-            None => return,
-        }
-        let asked_at = self.hiders.poll(now);
-        self.wake.wake_after(crate::hider::POLL_EVERY);
-        self.background(move |settings| Event::Hider {
-            pid,
-            asked_at,
-            polled: true,
-            result: backend::hider(&target, &settings),
-        });
-    }
-
-    fn set_hider(&mut self, pid: u32, mask: u64) {
-        let Some(target) = self.target_of(pid).cloned() else {
-            return;
-        };
-        let asked_at = self.hiders.change();
-        self.background(move |settings| Event::Hider {
-            pid,
-            asked_at,
-            polled: false,
-            result: backend::set_hider(&target, &settings, mask),
         });
     }
 
@@ -3351,7 +3073,7 @@ impl LoaderApp {
         while let Ok(event) = self.rx.try_recv() {
             if !matches!(
                 event,
-                Event::Tiles { .. }
+                Event::OverlaysFailed { .. }
                     | Event::XpState { .. }
                     | Event::AccountName(_)
                     | Event::HouseRead { .. }
@@ -3367,7 +3089,6 @@ impl LoaderApp {
                     | Event::WidgetMouse { .. }
                     | Event::Scanned(_)
                     | Event::AgentReady { .. }
-                    | Event::Hider { .. }
                     | Event::Proxy { .. }
             ) {
                 self.busy = false;
@@ -3410,16 +3131,8 @@ impl LoaderApp {
                     }
                     self.scan();
                 }
-                Event::Tiles { pid, result } => {
-                    if let (Err(error), Some(dev)) = (result, self.dev_of(pid)) {
-                        dev.tiles = None;
-                        for (on, layer) in dev.toggles.iter_mut().zip(DEV_LAYERS) {
-                            if layer.is_some() {
-                                *on = false;
-                            }
-                        }
-                        self.error(format!("Scene tiles in {pid} failed: {error}"));
-                    }
+                Event::OverlaysFailed { pid, error } => {
+                    self.error(format!("Overlays in {pid} failed: {error}"));
                 }
                 Event::Restored(result) => match result {
                     Ok(Some(me)) => self.signed_in(me),
@@ -3592,33 +3305,6 @@ impl LoaderApp {
                     }
                     if self.assigned_proxies.name(pid).is_some() && (set || result.is_ok()) {
                         self.assigned_proxies.answered(pid, result);
-                    }
-                }
-                Event::Hider {
-                    pid,
-                    asked_at,
-                    polled,
-                    result,
-                } => match result {
-                    Ok(mask) => {
-                        let shown = self.hiders.answered(pid, asked_at, polled, Some(mask));
-                        if polled && shown != 0 {
-                            self.info(format!(
-                                "{pid}: showing {} again, because a script reached for something hidden.",
-                                crate::hider::labels(shown).join(", ")
-                            ));
-                        }
-                    }
-                    Err(error) => {
-                        self.hiders.answered(pid, asked_at, polled, None);
-                        if !polled {
-                            self.error(format!("Hiding entities in {pid} failed: {error}"));
-                        }
-                    }
-                },
-                Event::Done { pid, what, result } => {
-                    if let Err(error) = result {
-                        self.error(format!("{what} of {pid} failed: {error}"));
                     }
                 }
                 Event::Name { pid, name, result } => match result {
@@ -4786,7 +4472,6 @@ impl LoaderApp {
         ) {
             return;
         }
-        self.tiles_ui();
         self.poll_packets();
         self.poll_vars();
         self.poll_agent_log();
@@ -4795,7 +4480,6 @@ impl LoaderApp {
         self.poll_icons();
         self.poll_prices();
         self.poll_widget_mouse();
-        self.poll_hider();
         self.poll_proxy();
     }
 
@@ -4806,6 +4490,7 @@ impl LoaderApp {
         self.drive_xp();
         self.rescan_when_due();
         self.watch_agent_runs();
+        self.paint_overlays();
         self.receive_layouts();
         self.poll_inbox();
         for failure in self.notifier.poll() {
@@ -4831,7 +4516,6 @@ impl LoaderApp {
         if !self.layouts_unreadable {
             storage.set(crate::layouts::STORAGE_KEY, &self.layouts);
         }
-        storage.set(CURSOR_KEY, &self.cursor);
         storage.set(UI_FONT_KEY, &self.ui_font);
         storage.set(CONFIRMED_KEY, &self.confirmed);
         storage.set(
@@ -4843,14 +4527,7 @@ impl LoaderApp {
     }
 
     pub fn on_exit(&mut self) {
-        if let Some(tiles) = self.dev.tiles.take() {
-            tiles.finish();
-        }
-        for dev in self.parked_dev.values_mut() {
-            if let Some(tiles) = dev.tiles.take() {
-                tiles.finish();
-            }
-        }
+        self.stop_overlays();
         if let Some(terminal) = &mut self.terminal {
             terminal.close();
         }

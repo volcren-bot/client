@@ -1,6 +1,7 @@
 pub mod act;
 pub mod agent_log;
 pub mod cache;
+pub mod cursor;
 pub mod definitions;
 pub mod detour;
 pub mod drawn;
@@ -20,6 +21,7 @@ pub mod name;
 pub mod offsets;
 pub mod own;
 pub mod packets;
+pub mod plugins;
 pub mod proxy;
 pub mod scene;
 pub mod script_runs;

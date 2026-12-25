@@ -247,6 +247,7 @@ pub fn parse_settings(payload: &str) -> Option<Value> {
 
 static FINISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DEBUGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CLIENT_DEBUGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn debug_line(on: bool) -> String {
     format!("{DEBUG_PREFIX}{}", u8::from(on))
@@ -264,8 +265,13 @@ pub fn set_debugging(on: bool) {
     DEBUGGING.store(on, std::sync::atomic::Ordering::SeqCst);
 }
 
+pub fn set_client_debugging(on: bool) -> bool {
+    CLIENT_DEBUGGING.swap(on, std::sync::atomic::Ordering::SeqCst) != on
+}
+
 pub fn script_debugging() -> bool {
-    DEBUGGING.load(std::sync::atomic::Ordering::SeqCst)
+    let on = std::sync::atomic::Ordering::SeqCst;
+    DEBUGGING.load(on) || CLIENT_DEBUGGING.load(on)
 }
 
 pub fn request_finish() {

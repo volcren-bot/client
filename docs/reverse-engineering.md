@@ -326,6 +326,17 @@ Facts about the client's internals that the code does not state, and the steps f
 - The type holds the config id at `+0x20` (the cache's config index 2, archive 72) and the hull at `+0xd0`: x and y offsets, then width and length (opcodes 6 to 9), in fine units before turning by the heading. The y offset is the stern's distance behind the position (negative), so a sloop (config 3: 0, -256, 384, 1280) reaches 7 tiles ahead of its position and 3 behind; verified by the bow stopping against rocks 7 tiles ahead.
 - These offsets are constants from 243.1, not rules; check them first when boat projection or `Host.boat` breaks on a new build.
 
+## Popout strip
+
+Interface 728, mounted in every layout's root. Its scripts are the game's own bytecode, read from the cache at runtime.
+
+- Entries are children of `728:6`, slots 0 to 2, from enum 4067: XP Tracker (interface 729), Loot Tools (650), Hiscores (894). Clicking one sends a button packet; the server answers with varbit 13090 (0 closed, else entry + 1) and mounts or closes the interface under `728:9`. The server enables only those three slots.
+- Script 5354 redraws everything. It runs 5355, which sizes the strip (wide when something is mounted under `728:9`) and calls 5356, which creates the entries 36 apart and leaves the next free top in local 2.
+- A lookup takes an id and returns a pointer to a `{control, object}` pair, with the reference count at `control+0x8` (`offsets/script_runs.rs` for scripts, used by the event runner and script calls alike; `offsets/scripts.rs` for sprites). An empty object draws nothing.
+- A script holds four arrays of the same length (opcodes, ints, 24-byte strings, longs), each as a count and a pointer. A sprite is a count, an owner, a pointer to ARGB pixels, then width and height, offset, and full size.
+- Component opcodes used by our panels, as read from the settings scripts: 1005 stops clicks reaching what is underneath, 1107 tiles a sprite, 1119 flips it, 1403 and 1404 run when the mouse enters and leaves, and 4109 returns a text's width in a font.
+- `find_sprite_lookup` finds where a component picks between its two sprite fields and takes the next call; it holds on every archived build.
+
 ## Render switches (`offsets/hider.rs`)
 
 - The client's Lua plugin API (`osrs.Entity`) has `render3D(bool)`, `render2D(bool)` and `renderProjectiles(bool)`. Every renderable has a hidden byte (`+0x1c` in 243.1): `render3D` stores the negated value into the actor's, `renderProjectiles` into each projectile's. The scene's per-renderable helper (called from the tile drawer for every slot) returns before drawing and mouse picking when it is set, so a hidden thing can't be clicked. Actors also have a 2D byte (`+0x3a0` in 243.1), nonzero to draw overhead text, hitsplats, health bars and head icons; the 2D pass skips an actor whose byte is 0. Overhead text is the actor's string at `+0x2d8` (243.1), for NPCs and players alike; a countdown at `+0x2f4`, set to 100 when an NPC says something, empties the string when it reaches 0, so a non-empty string is text on screen now.

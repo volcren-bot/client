@@ -18,10 +18,10 @@ Shared-memory contract between the agent (writer, in the client) and the injecto
 - `InterfaceLayout::ui_scale` 0 means the client has no UI scale (builds before 2026-09); readers use 1.
 - `Movement` is seqlocked with one writer (the receive hook). `layouts` are written once at hook time, then `layouts_ready` is set; read nothing before it.
 - A packet layout slot may carry a `packets::Name` and an `order`: entry `i` is the field index of the name's role `i`. The agent publishes a name only when its role count matches.
-- Hider: the injector writes `hider_request`; the agent adopts the newest at its next frame and answers `hider_status`. The status mask is what is applied, since the agent clears a category when a script reaches for something it hides, so readers show the status, not the request.
 - Overlay is double-buffered: the injector paints the slot the agent isn't showing, then bumps `overlay_serial`. Each slot's row stride is the viewport size it was painted at (`overlay_sizes[slot]`, stored before the bump); the viewport can change between paints, so readers use that size, never the current one.
 - Overlay owner: each paint writes the painter's pid to `overlay_writer`, and the agent shows the overlay only while that process lives, so a killed run leaves nothing on screen. A painter keeps the shown pixels only when it is the current writer. The one-shot `injector overlay` command therefore draws nothing that lasts; draw through `serve` or a run.
 - Overlay layers: every non-transparent overlay pixel carries its layer in alpha's lowest bit (`ipc::tag_alpha`): 1 UI, 0 world. Every painter must tag every pixel, or its pixels land on a random layer.
+- `dev_options` in the header has one writer, the agent. A bit below 24 is an entry of `dev_options::OVERLAYS`, whose order is therefore part of the protocol.
 - `frame_serial` is unaligned in the packed `Header`. Waiters on `AGENT_FRAME_<pid>` re-read it in slices because another waiter may consume the auto-reset wake.
 
 ## World shapes (`world_shapes.rs`)
@@ -32,6 +32,10 @@ Shared-memory contract between the agent (writer, in the client) and the injecto
 - Two seqlocked channels, one writer each at a time: `VIEW` (the loader's development layers) and `SCRIPT` (the running script's `debug_shapes`). Each publish replaces the channel and records the writer's pid; the agent drops a channel once that process exits, so its writer must stay alive while its shapes should show.
 - Label fonts are published once into the font block by the first writer that sends a label, since only the injector reads the disk cache. Labels draw nothing until then.
 - A `Loc` shape draws the model the client drew for that loc this frame, so it animates with it and shows nothing while the loc isn't drawn.
+
+## Plugins (`plugins.rs`)
+
+The agent and the plugin process share a mapping of their own; see [plugins.md](plugins.md).
 
 ## Proxy setting (`proxy.rs`)
 

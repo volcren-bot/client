@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use gpui_kit::component::Sizable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{
@@ -7,7 +8,6 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{
     DragMoveEvent, Empty, Entity, ListHorizontalSizingBehavior, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, WeakEntity, uniform_list,
@@ -21,8 +21,6 @@ const INDENT: Pixels = px(18.0);
 const MIN_COLUMN: Pixels = px(24.0);
 const CELL_PAD: Pixels = px(4.0);
 const DETAIL_HEIGHT: Pixels = px(150.0);
-const TOGGLE_GAP: Pixels = px(24.0);
-const CHECK_INDICATOR: Pixels = px(22.0);
 const SLOT_GAP_X: Pixels = px(8.0);
 const SLOT_GAP_Y: Pixels = px(6.0);
 const ADDED: u32 = 0x5ac85a;
@@ -608,17 +606,10 @@ impl LoaderApp {
         let inputs = self.dev_inputs(window, cx);
         self.sync_dev_inputs(&inputs, window, cx);
         match tab {
-            DevTab::EntityHider => div()
-                .id("dev-hider")
-                .flex()
-                .flex_col()
-                .child(self.render_client_hider(pid, cx))
-                .overflow_y_scrollbar()
-                .into_any_element(),
             DevTab::Tools => div()
                 .flex()
                 .flex_col()
-                .child(self.render_dev_tools(window, cx))
+                .child(self.render_dev_tools(cx))
                 .overflow_y_scrollbar()
                 .id("dev-tools")
                 .into_any_element(),
@@ -679,78 +670,14 @@ impl LoaderApp {
             )
     }
 
-    fn render_dev_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_dev_tools(&mut self, cx: &mut Context<Self>) -> Div {
         let state = self.render_state(cx);
-        let widest = widgets::widest(window, &DEV_TOGGLES, theme::body()) + CHECK_INDICATOR;
-        let per_group = DEV_TOGGLES.len().div_ceil(DEV_COLUMNS);
-        let groups = (0..DEV_TOGGLES.len())
-            .step_by(per_group)
-            .map(|start| {
-                let group = start..(start + per_group).min(DEV_TOGGLES.len());
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(widest)
-                    .gap(theme::LINE_GAP)
-                    .children(group.map(|index| {
-                        let enabled = DEV_LAYERS[index].is_some();
-                        check(
-                            ("dev-toggle", index),
-                            DEV_TOGGLES[index],
-                            self.dev.toggles[index],
-                            cx,
-                            move |app, on| app.dev.toggles[index] = on,
-                        )
-                        .disabled(!enabled)
-                        .when(!enabled, |this| this.tooltip("Not ported yet."))
-                    }))
-            })
-            .collect::<Vec<_>>();
-        let debugging = check(
-            "script-debugging",
-            "Script debugging",
-            self.settings.script_debugging,
-            cx,
-            |app, on| {
-                app.settings.script_debugging = on;
-                for run in app.runs.iter_mut().filter(|r| r.is_running()) {
-                    if let Err(error) = run.send(|s| s.push_debugging(on)) {
-                        run.error(error);
-                    }
-                }
-            },
-        )
-        .tooltip("Scripts and the lib draw what they plan, such as the route of each walk click.");
-        let section_gap = || {
-            div()
-                .flex()
-                .flex_col()
-                .py(px(12.0))
-                .child(widgets::separator().flex_none())
-        };
         div()
             .flex()
             .flex_col()
             .child(widgets::heading("Game state"))
             .child(div().h(px(4.0)))
             .child(state)
-            .child(section_gap())
-            .child(widgets::heading("Overlays"))
-            .child(div().h(px(4.0)))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_x(TOGGLE_GAP)
-                    .gap_y(px(8.0))
-                    .children(groups),
-            )
-            .child(section_gap())
-            .child(widgets::heading("Scripts"))
-            .child(div().h(px(4.0)))
-            .child(div().flex().child(debugging))
     }
 
     fn render_loaded_target(&self) -> (Div, Option<Target>) {
@@ -2025,9 +1952,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("development-tools-client", |app| {
             fake_client(app);
-            app.dev.toggles[0] = true;
-            app.dev.toggles[5] = true;
-            app.settings.script_debugging = true;
         }),
         ("development-tools-busy", |app| {
             fake_client(app);

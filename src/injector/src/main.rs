@@ -70,6 +70,30 @@ fn checked<T: Serialize>(
 }
 
 #[cfg(windows)]
+fn load(pid: u32) -> Result<injector::LoadReport, String> {
+    let report = injector::load(pid, AGENT)?;
+    if let Err(error) = injector::plugins::ensure(pid) {
+        eprintln!("Plugins aren't running: {error}");
+    }
+    Ok(report)
+}
+
+#[cfg(windows)]
+fn host_plugins(pid: &str) -> ExitCode {
+    let Ok(pid) = pid.parse() else {
+        eprintln!("Invalid pid: {pid}");
+        return ExitCode::from(2);
+    };
+    match injector::plugins::host(pid) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(windows)]
 fn with_pid<T: Serialize>(pid: &str, run: impl FnOnce(u32) -> Result<T, String>) -> String {
     reply(num(pid).map(run), || format!("Invalid pid: {pid}"))
 }
@@ -106,9 +130,6 @@ fn dispatch(args: &[&str]) -> String {
     if let Some(overlay) = injector::Overlay::from_args(args) {
         return json(overlay.and_then(|(pid, overlay)| injector::draw(pid, &overlay)));
     }
-    if let Some(cursor) = injector::Cursor::from_args(args) {
-        return json(cursor.and_then(|(pid, cursor)| injector::set_cursor(pid, &cursor)));
-    }
     match args {
         ["list"] => json(Ok(injector::list_clients())),
         ["agent-version"] => json(Ok(injector::dll_version(AGENT))),
@@ -118,29 +139,11 @@ fn dispatch(args: &[&str]) -> String {
             injector::Proxy::from_args(rest)
                 .and_then(|proxy| injector::set_proxy(pid, proxy.as_ref()))
         }),
-        ["load", pid, cursor @ ..] => with_pid(pid, |pid| {
-            let cursor = match cursor {
-                [] => Ok(None),
-                rest => {
-                    let mut args = vec!["cursor", "0"];
-                    args.extend(rest);
-                    injector::Cursor::from_args(&args)
-                        .transpose()
-                        .map(|c| c.map(|(_, cursor)| cursor))
-                }
-            };
-            cursor.and_then(|cursor| injector::load(pid, AGENT, cursor.as_ref()))
-        }),
+        ["load", pid] => with_pid(pid, load),
         ["unload", pid] => with_pid(pid, injector::unload),
         ["status", pid] => with_pid(pid, |pid| Ok(injector::connection(pid))),
         ["state", pid] => with_pid(pid, injector::game_state),
         ["name", pid, name] => with_pid(pid, |pid| injector::set_display_name(pid, name)),
-        ["hider", pid] => with_pid(pid, |pid| injector::hider(pid).map(injector::hider_names)),
-        ["hider", pid, names] => with_pid(pid, |pid| {
-            injector::hider_mask(names)
-                .and_then(|mask| injector::set_hider(pid, mask))
-                .map(injector::hider_names)
-        }),
         ["total-xp", pid, offset] => with_pid(pid, |pid| match *offset {
             "off" => injector::set_total_xp(pid, None),
             "random" => injector::game_state(pid).and_then(|state| {
@@ -413,6 +416,7 @@ fn dispatch(args: &[&str]) -> String {
                 num(after)?,
             ))
         }),
+        ["dev-options", pid] => with_pid(pid, injector::dev_options),
         ["tiles", pid, layers @ ..] => with_pid(pid, |pid| injector::scene_tiles(pid, layers)),
         ["npcs", pid] => with_pid(pid, injector::npcs),
         ["projectiles", pid] => with_pid(pid, injector::projectiles),
@@ -490,6 +494,9 @@ fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if let ["plugins", pid] = args.as_slice() {
+        return host_plugins(pid);
+    }
     if let ["run", rest @ ..] = args.as_slice() {
         return run_script(rest);
     }
@@ -499,7 +506,7 @@ fn run() -> ExitCode {
 
     if args.is_empty() {
         eprintln!(
-            "Usage: injector list | agent-version | load <pid> [<style> <r> <g> <b> <size>] | unload <pid> | status <pid> | state <pid> | agent-log <pid> <since>"
+            "Usage: injector list | agent-version | load <pid> | unload <pid> | status <pid> | state <pid> | agent-log <pid> <since> | plugins <pid>"
         );
         eprintln!(
             "       injector widget <pid> <group> <child> | children <pid> <group> <child> | interfaces <pid> | screenshot <pid> <file.bmp>"
@@ -509,10 +516,6 @@ fn run() -> ExitCode {
         );
         eprintln!(
             "       injector proxy <pid> [off | <host> <port> [username [password]]] | proxy-version"
-        );
-        eprintln!(
-            "       injector hider <pid> [off | <category>,...] (categories: {})",
-            injector::HIDER_NAMES.map(|(name, _)| name).join(" ")
         );
         eprintln!(
             "       injector container <pid> <id> | containers <pid> | widget-tree <pid> | widget-words <pid> <group> <child> <index|-1> <count> | widget-dump <pid> <count> | item-names <pid> <id>... | item-ids <pid> <name>... | npc-actions <pid> <id>... | loc-shown <pid> <id>... | item-icons <pid> <id[:quantity[:1]]>... | sprites <pid> <id>... | item-stackable <pid> <id>... | item-families <pid> <id>... | varc <pid> <id> | npcs <pid> | tiles <pid> [layer]... | npc-model <pid> <index> | spot-anims <pid> | packets <pid> <since> | scripts <pid> <since> | varc-changes <pid> <since> | item-changes <pid> <since> [wait ms] (u64 max: only the position) | locs <pid> | house <pid> | loc-model <pid> <kind> <scene x> <scene y> <id> | ground-items <pid> | chat <pid> | players <pid> | world-select <pid> | selected <pid>"
@@ -637,6 +640,22 @@ fn ask(replies: &Mutex<mpsc::Receiver<String>>, request: String) -> Result<Strin
         .map_err(|_| "the loader closed the script's input".to_owned())
 }
 
+#[cfg(windows)]
+fn follow_client_debugging(pid: u32) {
+    const READ_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+    std::thread::spawn(move || {
+        loop {
+            if let Ok(options) = injector::dev_options(pid) {
+                let on = options & ipc::dev_options::SCRIPT_DEBUGGING != 0;
+                if form::set_client_debugging(on) {
+                    let _ = injector::debug_shapes::debugging_changed();
+                }
+            }
+            std::thread::sleep(READ_EVERY);
+        }
+    });
+}
+
 fn run_script(args: &[&str]) -> ExitCode {
     let (script_path, args) = match args {
         ["--script", path, rest @ ..] => (Some(PathBuf::from(path)), rest),
@@ -676,6 +695,7 @@ fn run_script(args: &[&str]) -> ExitCode {
                 }
             }
         }
+        follow_client_debugging(pid);
     }
 
     let mut input = BufReader::new(std::io::stdin());
