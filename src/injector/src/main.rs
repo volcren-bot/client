@@ -139,6 +139,10 @@ fn dispatch(args: &[&str]) -> String {
             injector::Proxy::from_args(rest)
                 .and_then(|proxy| injector::set_proxy(pid, proxy.as_ref()))
         }),
+        ["bundled-plugins"] => json(injector::plugins::bundled()),
+        ["install-plugin", id] => json(injector::plugins::install(id)),
+        ["uninstall-plugin", id] => json(injector::plugins::uninstall(id)),
+        ["plugins-folder"] => json(injector::plugins::folder()),
         ["load", pid] => with_pid(pid, load),
         ["unload", pid] => with_pid(pid, injector::unload),
         ["status", pid] => with_pid(pid, |pid| Ok(injector::connection(pid))),
@@ -506,7 +510,10 @@ fn run() -> ExitCode {
 
     if args.is_empty() {
         eprintln!(
-            "Usage: injector list | agent-version | load <pid> | unload <pid> | status <pid> | state <pid> | agent-log <pid> <since> | plugins <pid>"
+            "Usage: injector list | agent-version | load <pid> | unload <pid> | status <pid> | state <pid> | agent-log <pid> <since>"
+        );
+        eprintln!(
+            "       injector plugins <pid> | bundled-plugins | install-plugin <id> | uninstall-plugin <id> | plugins-folder"
         );
         eprintln!(
             "       injector widget <pid> <group> <child> | children <pid> <group> <child> | interfaces <pid> | screenshot <pid> <file.bmp>"

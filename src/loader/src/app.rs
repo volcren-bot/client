@@ -51,6 +51,7 @@ mod loot_page;
 mod nav;
 mod output;
 mod overlays;
+mod plugins;
 mod queue_page;
 mod run_page;
 mod script_list;
@@ -75,6 +76,11 @@ enum Event {
     AgentReady {
         pid: u32,
         result: Result<Option<bool>, String>,
+    },
+    Plugins {
+        pid: u32,
+        action: plugins::Action,
+        result: Result<Vec<injector::plugins::Plugin>, String>,
     },
     Unloaded {
         pid: u32,
@@ -1302,6 +1308,7 @@ pub struct LoaderApp {
     queue_runners: Vec<crate::queue::Runner>,
     queue_page: queue_page::Page,
     clients_ui: Option<clients::Ui>,
+    plugins: Option<plugins::Plugins>,
     proxies: crate::proxies::Proxies,
     assigned_proxies: crate::proxies::Assigned,
     accounts_ui: Option<crate::accounts::Ui>,
@@ -1439,6 +1446,7 @@ impl LoaderApp {
             queue_runners: Vec::new(),
             queue_page: queue_page::Page::default(),
             clients_ui: None,
+            plugins: None,
             proxies: crate::proxies::Proxies::load(),
             assigned_proxies: crate::proxies::Assigned::default(),
             accounts_ui: None,
@@ -3090,6 +3098,7 @@ impl LoaderApp {
                     | Event::Scanned(_)
                     | Event::AgentReady { .. }
                     | Event::Proxy { .. }
+                    | Event::Plugins { .. }
             ) {
                 self.busy = false;
             }
@@ -3124,6 +3133,11 @@ impl LoaderApp {
                     Ok(None) => {}
                     Err(error) => self.error(error),
                 },
+                Event::Plugins {
+                    pid,
+                    action,
+                    result,
+                } => self.plugins_answered(pid, action, result),
                 Event::Unloaded { pid, result } => {
                     match result {
                         Ok(()) => self.info(format!("Unloaded agent from {pid}.")),
@@ -4481,6 +4495,7 @@ impl LoaderApp {
         self.poll_prices();
         self.poll_widget_mouse();
         self.poll_proxy();
+        self.read_plugins();
     }
 
     pub fn work(&mut self) {

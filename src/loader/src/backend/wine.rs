@@ -9,7 +9,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use injector::{Client, Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage};
+use injector::{
+    Client, Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage,
+    plugins::Plugin,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Scan, Settings, Target};
@@ -230,6 +233,40 @@ pub fn load(target: &Target, settings: &Settings) -> Result<LoadReport, String> 
     let helper = helper(settings)?;
     let pid = target.client.pid.to_string();
     run_on(Lane::Main, &target.location, &helper, &["load", &pid])
+}
+
+fn global<T: DeserializeOwned>(
+    target: &Target,
+    settings: &Settings,
+    args: &[&str],
+) -> Result<T, String> {
+    run_on(Lane::Main, &target.location, &helper(settings)?, args)
+}
+
+pub fn plugins(target: &Target, settings: &Settings) -> Result<Vec<Plugin>, String> {
+    global(target, settings, &["bundled-plugins"])
+}
+
+pub fn install_plugin(
+    target: &Target,
+    settings: &Settings,
+    id: &str,
+) -> Result<Vec<Plugin>, String> {
+    global(target, settings, &["install-plugin", id])
+}
+
+pub fn uninstall_plugin(
+    target: &Target,
+    settings: &Settings,
+    id: &str,
+) -> Result<Vec<Plugin>, String> {
+    global(target, settings, &["uninstall-plugin", id])
+}
+
+pub fn plugins_folder(target: &Target, settings: &Settings) -> Result<PathBuf, String> {
+    let folder: String = global(target, settings, &["plugins-folder"])?;
+    unix_path(&target.location.prefix, &folder)
+        .ok_or_else(|| format!("{folder} isn't in {}.", target.location.prefix.display()))
 }
 
 pub fn agent_version(target: &Target, settings: &Settings) -> Result<String, String> {
@@ -653,6 +690,14 @@ fn find_locations() -> Vec<Location> {
     locations
 }
 
+fn unix_path(prefix: &Path, path: &str) -> Option<PathBuf> {
+    let (drive, rest) = path.split_once(":\\")?;
+    let root = prefix
+        .join("dosdevices")
+        .join(format!("{}:", drive.to_ascii_lowercase()));
+    root.join(rest.replace('\\', "/")).canonicalize().ok()
+}
+
 fn windows_path(prefix: &Path, path: &Path) -> Result<String, String> {
     let path = match path.canonicalize() {
         Ok(path) => path,
@@ -771,7 +816,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_path_uses_the_deepest_drive() {
+    fn paths_translate_and_the_deepest_drive_wins() {
         let root = env::temp_dir().join(format!("loader-test-{}", std::process::id()));
         let dosdevices = root.join("prefix/dosdevices");
         fs::create_dir_all(&dosdevices).unwrap();
@@ -792,6 +837,10 @@ mod tests {
             windows_path(&prefix, &b).unwrap(),
             format!("Z:{}", b.display()).replace('/', "\\")
         );
+
+        let games = root.join("prefix/drive_c/Games").canonicalize().unwrap();
+        assert_eq!(unix_path(&prefix, "C:\\Games"), Some(games));
+        assert_eq!(unix_path(&prefix, "C:\\Absent"), None);
 
         fs::remove_dir_all(root).unwrap();
     }

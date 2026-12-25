@@ -392,6 +392,7 @@ impl LoaderApp {
                     .mt(px(6.0))
                     .child(self.render_client_options(&ui, window, cx)),
             )
+            .child(self.render_plugins(pid, window, cx))
         } else {
             page
         };
@@ -477,6 +478,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             populated(app);
             app.page = Page::Client(4120);
             app.display_name = "Alt name".into();
+            app.plugins = Some(super::plugins::populated(4120));
         }),
         ("client-proxy", |app| {
             populated(app);

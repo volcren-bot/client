@@ -20,7 +20,11 @@ A plugin with settings gets a second tab that shows them. That tab, reading and 
 
 ## Plugins in this repo
 
-`plugins/<id>/` holds the ones we ship. `sdk/luau/tools/lint.sh` checks them with the SDK.
+`plugins/<id>/` holds the ones we ship, one folder each. To add one, add its folder: `src/injector/build.rs` builds every folder there into the injector and the loader lists it, with nothing else to register. Files starting with a dot and `.svg` files stay out. `sdk/luau/tools/lint.sh` checks the plugins with the SDK, and a test in `src/injector/src/plugins/bundled.rs` installs and loads each.
+
+**Raise `version` in the manifest with every change to a plugin.** The loader offers an update only when the installed version differs, so a user's own edits aren't reported as outdated.
+
+The loader's client page installs, updates and uninstalls them through `injector bundled-plugins`, `install-plugin <id>` and `uninstall-plugin <id>`. Installing replaces the whole folder, and uninstalling keeps the saved data. Both then ask every client with this agent to reload its plugins, since clients share the folder. Only a bundled id is accepted, so neither can touch a plugin the user added.
 
 **Banked Experience** is a port of [TheStonedTurtle/banked-experience](https://github.com/TheStonedTurtle/banked-experience) under its BSD 2-Clause license, which must stay beside it. `data/training.luau` is generated: `python3 tools/banked_experience.py <folder with Activity, ExperienceItem and Secondaries .java> <RuneLite's gameval ItemID.java> plugins/banked_experience/data/training.luau`. `data/modifiers.luau` is written by hand from its `Modifiers.java`. It differs from the original on purpose: an item's output counts only towards the same skill, the bank is remembered per account between sessions, and the panel follows changes at once. The fossil chest and the potion storage aren't read yet.
 

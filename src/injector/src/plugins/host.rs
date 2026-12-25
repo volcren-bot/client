@@ -21,10 +21,11 @@ use windows_sys::Win32::{
 };
 
 use super::{
+    bundled::{self, Plugin},
     package::{Package, scan},
     runner::{Message, Output, run},
 };
-use crate::win::{PluginsLink, log_to_agent, own_copy, process_lives};
+use crate::win::{PluginsLink, list_clients, log_to_agent, own_copy, process_lives};
 
 const CHECK_MS: u32 = 250;
 const AGENT_START: Duration = Duration::from_secs(5);
@@ -34,6 +35,37 @@ fn agent_folder() -> Result<PathBuf, String> {
     std::env::var_os("LOCALAPPDATA")
         .map(|dir| PathBuf::from(dir).join("agent"))
         .ok_or_else(|| "LOCALAPPDATA isn't set".into())
+}
+
+pub fn folder() -> Result<PathBuf, String> {
+    let folder = agent_folder()?.join("plugins");
+    fs::create_dir_all(&folder)
+        .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+    Ok(folder)
+}
+
+pub fn bundled() -> Result<Vec<Plugin>, String> {
+    bundled::list(&folder()?)
+}
+
+fn reload_clients() {
+    for client in list_clients() {
+        if let Ok(link) = PluginsLink::open(client.pid) {
+            link.shared().reload();
+        }
+    }
+}
+
+pub fn install(id: &str) -> Result<Vec<Plugin>, String> {
+    bundled::install(&folder()?, id)?;
+    reload_clients();
+    bundled()
+}
+
+pub fn uninstall(id: &str) -> Result<Vec<Plugin>, String> {
+    bundled::uninstall(&folder()?, id)?;
+    reload_clients();
+    bundled()
 }
 
 fn ready_link(pid: u32) -> Result<PluginsLink, String> {
@@ -223,10 +255,7 @@ pub fn host(pid: u32) -> Result<(), String> {
     let own = std::process::id();
     let link = PluginsLink::open(pid)?;
     let started = SystemTime::now().duration_since(UNIX_EPOCH);
-    let own_folder = agent_folder()?;
-    let folder = own_folder.join("plugins");
-    fs::create_dir_all(&folder)
-        .map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+    let folder = folder()?;
     let mut host = Host {
         screen: Arc::new(Screen {
             pid,
@@ -234,7 +263,7 @@ pub fn host(pid: u32) -> Result<(), String> {
             shown: Mutex::new(None),
         }),
         folder,
-        data: own_folder.join("plugin-data"),
+        data: agent_folder()?.join("plugin-data"),
         generation: started.map_or(0, |time| time.as_secs() as u32),
         running: Vec::new(),
     };

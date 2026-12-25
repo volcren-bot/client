@@ -14,9 +14,11 @@ const AGENT_INPUTS: [&str; 6] = [
 ];
 
 const SDK_MODULES: &str = "../../sdk/luau/modules";
+const PLUGINS: &str = "../../plugins";
 
 fn main() {
     embed_sdk();
+    embed_plugins();
     if env::var_os("CARGO_FEATURE_AGENT").is_none()
         || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
     {
@@ -116,6 +118,52 @@ fn embed_sdk() {
     fs::write(
         out_dir.join("sdk_modules.rs"),
         format!("const SDK_MODULES: &[(&str, &str)] = &[\n{entries}];\n"),
+    )
+    .expect("OUT_DIR is writable");
+}
+
+fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut entries: Vec<(String, PathBuf)> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("Cannot read {}: {e}", dir.display()))
+        .map(|entry| entry.expect("the plugins folder lists"))
+        .map(|entry| {
+            let name = entry.file_name().into_string();
+            (name.expect("plugin file names are UTF-8"), entry.path())
+        })
+        .filter(|(name, _)| !name.starts_with('.') && !name.ends_with(".svg"))
+        .collect();
+    entries.sort();
+    entries
+}
+
+fn plugin_files(dir: &Path, prefix: &str, files: &mut String) {
+    for (name, path) in entries(dir) {
+        let name = format!("{prefix}{name}");
+        if path.is_dir() {
+            plugin_files(&path, &format!("{name}/"), files);
+        } else {
+            let path = path.canonicalize().expect("the plugin file exists");
+            let path = path.display().to_string();
+            files.push_str(&format!("        ({name:?}, include_bytes!({path:?})),\n"));
+        }
+    }
+}
+
+fn embed_plugins() {
+    println!("cargo::rerun-if-changed={PLUGINS}");
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    let mut plugins = String::new();
+    for (id, dir) in entries(&manifest_dir.join(PLUGINS)) {
+        if dir.is_dir() {
+            let mut files = String::new();
+            plugin_files(&dir, "", &mut files);
+            plugins.push_str(&format!("    ({id:?}, &[\n{files}    ]),\n"));
+        }
+    }
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    fs::write(
+        out_dir.join("bundled_plugins.rs"),
+        format!("const BUNDLED: &[(&str, Files)] = &[\n{plugins}];\n"),
     )
     .expect("OUT_DIR is writable");
 }

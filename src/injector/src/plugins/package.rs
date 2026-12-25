@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::icon;
 use crate::form;
 
-const MANIFEST: &str = "manifest.json";
+pub const MANIFEST: &str = "manifest.json";
 const MAIN: &str = "main.luau";
 const ICON: &str = "icon.png";
 const MAX_FILE: u64 = 2 << 20;
@@ -23,9 +23,9 @@ const MAX_NAME: usize = 24;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Manifest {
-    name: String,
-    version: String,
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
     #[serde(default)]
     settings: Option<Value>,
 }
@@ -120,10 +120,18 @@ fn collect(
     Ok(())
 }
 
+impl Manifest {
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(bytes).map_err(|error| format!("{MANIFEST}: {error}"))
+    }
+}
+
+pub fn manifest_in(dir: &Path) -> Result<Manifest, String> {
+    Manifest::parse(&read(&dir.join(MANIFEST)).map_err(problem(MANIFEST))?)
+}
+
 fn load(dir: &Path, id: &str, data: &Path) -> Result<Package, String> {
-    let manifest = read(&dir.join(MANIFEST)).map_err(problem(MANIFEST))?;
-    let manifest: Manifest =
-        serde_json::from_slice(&manifest).map_err(|error| format!("{MANIFEST}: {error}"))?;
+    let manifest = manifest_in(dir)?;
     let name = manifest.name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME {
         return Err(format!(

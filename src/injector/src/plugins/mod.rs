@@ -1,3 +1,5 @@
+#[cfg_attr(not(windows), allow(dead_code))]
+mod bundled;
 pub mod data;
 #[cfg(windows)]
 mod host;
@@ -8,5 +10,6 @@ mod package;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod runner;
 
+pub use bundled::{Plugin, State};
 #[cfg(windows)]
-pub use host::{ensure, host};
+pub use host::{bundled, ensure, folder, host, install, uninstall};

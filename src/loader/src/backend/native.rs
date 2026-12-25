@@ -5,7 +5,9 @@ use std::{
     time::SystemTime,
 };
 
-use injector::{Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage};
+use injector::{
+    Connection, DisplayName, GameState, Item, LoadReport, Overlay, PacketPage, plugins::Plugin,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Scan, Settings, Target};
@@ -84,6 +86,30 @@ fn helper_call<T: DeserializeOwned>(settings: &Settings, args: &[&str]) -> Resul
             String::from_utf8_lossy(&output.stderr).trim()
         )
     })?
+}
+
+pub fn plugins(_target: &Target, settings: &Settings) -> Result<Vec<Plugin>, String> {
+    helper_call(settings, &["bundled-plugins"])
+}
+
+pub fn install_plugin(
+    _target: &Target,
+    settings: &Settings,
+    id: &str,
+) -> Result<Vec<Plugin>, String> {
+    helper_call(settings, &["install-plugin", id])
+}
+
+pub fn uninstall_plugin(
+    _target: &Target,
+    settings: &Settings,
+    id: &str,
+) -> Result<Vec<Plugin>, String> {
+    helper_call(settings, &["uninstall-plugin", id])
+}
+
+pub fn plugins_folder(_target: &Target, settings: &Settings) -> Result<PathBuf, String> {
+    helper_call(settings, &["plugins-folder"])
 }
 
 pub fn load(target: &Target, settings: &Settings) -> Result<LoadReport, String> {
