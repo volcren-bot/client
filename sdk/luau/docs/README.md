@@ -152,6 +152,7 @@
 - [Log](log.md)
 - [Loot](loot.md)
 - [Notify](notify.md)
+- [Pets](pets.md)
 - [Plugin](plugin.md)
 - [StatsReport](stats_report.md)
 - [Ticks](ticks.md)
