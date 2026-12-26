@@ -28,6 +28,36 @@ pub fn xp_for_level(level: i64) -> i64 {
     (points / 4.0).floor() as i64
 }
 
+pub fn skill_sprite(name: &str) -> Option<i32> {
+    Some(match name {
+        "Attack" => 197,
+        "Strength" => 198,
+        "Defence" => 199,
+        "Ranged" => 200,
+        "Prayer" => 201,
+        "Magic" => 202,
+        "Hitpoints" => 203,
+        "Agility" => 204,
+        "Herblore" => 205,
+        "Thieving" => 206,
+        "Crafting" => 207,
+        "Fletching" => 208,
+        "Mining" => 209,
+        "Smithing" => 210,
+        "Fishing" => 211,
+        "Cooking" => 212,
+        "Firemaking" => 213,
+        "Woodcutting" => 214,
+        "Runecraft" => 215,
+        "Slayer" => 216,
+        "Farming" => 217,
+        "Hunter" => 220,
+        "Construction" => 221,
+        "Sailing" => 228,
+        _ => return None,
+    })
+}
+
 impl XpTracker {
     pub fn is_empty(&self) -> bool {
         self.first.is_empty()
@@ -129,6 +159,15 @@ mod tests {
         assert_eq!(xp_for_level(2), 83);
         assert_eq!(xp_for_level(92), 6_517_253);
         assert_eq!(xp_for_level(99), 13_034_431);
+    }
+
+    #[test]
+    fn every_skill_has_its_own_icon() {
+        let sprites: std::collections::BTreeSet<i32> = ipc::state::SKILL_NAMES
+            .iter()
+            .map(|name| skill_sprite(name).unwrap_or_else(|| panic!("{name} has no icon")))
+            .collect();
+        assert_eq!(sprites.len(), ipc::state::SKILL_NAMES.len());
     }
 
     #[test]

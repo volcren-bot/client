@@ -296,6 +296,21 @@ pub const SLOT_CELL: Size<f32> = Size {
     height: SLOT_SIZE.height + 8.0,
 };
 
+const SKILL_SIZE: f32 = 22.0;
+
+pub fn skill(picture: Option<Arc<RenderImage>>) -> Div {
+    div()
+        .flex_none()
+        .size(px(SKILL_SIZE))
+        .rounded(px(3.0))
+        .bg(theme::BORDER)
+        .children(picture.map(|picture| {
+            img(ImageSource::Render(picture))
+                .size_full()
+                .object_fit(ObjectFit::ScaleDown)
+        }))
+}
+
 pub fn slot(picture: Option<Arc<RenderImage>>, fallback: &str) -> Div {
     let frame = div()
         .flex_none()

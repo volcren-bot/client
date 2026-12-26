@@ -1,5 +1,6 @@
-use gpui_kit::SharedString;
-
+use super::shared::{
+    tracker_cell, tracker_heads, tracker_name, tracker_row, tracker_section, tracker_sections,
+};
 use super::*;
 use crate::earnings::{self, Row, Section};
 use crate::ui::{theme, widgets};
@@ -8,8 +9,6 @@ use crate::xp::thousands;
 const QUANTITY_WIDTH: f32 = 92.0;
 const EACH_WIDTH: f32 = 84.0;
 const WORTH_WIDTH: f32 = 100.0;
-const SECTION_WIDTH: f32 = 500.0;
-const ROW_PADDING: f32 = 6.0;
 
 fn gp(worth: i64) -> String {
     format!("{} gp", thousands(worth))
@@ -21,14 +20,6 @@ fn each_text(each: f64) -> String {
     } else {
         thousands(each.round() as i64)
     }
-}
-
-fn cell(width: f32, text: impl Into<SharedString>) -> Div {
-    div()
-        .flex_none()
-        .w(px(width))
-        .text_right()
-        .child(text.into())
 }
 
 fn total(label: &'static str, worth: i64, time: Duration, color: gpui_kit::Rgba) -> Div {
@@ -54,28 +45,22 @@ impl LoaderApp {
             .icons
             .image(crate::icons::Key::item(row.id, row.look, false));
         let value = |value: Option<String>| value.unwrap_or_else(|| "-".into());
-        widgets::striped(
-            div()
-                .id((side, index))
-                .flex()
-                .items_center()
-                .gap(theme::ITEM_GAP)
-                .px(px(ROW_PADDING))
-                .child(crate::icons::slot(picture, &row.name))
-                .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
-                .child(cell(QUANTITY_WIDTH, row.quantity.clone()))
-                .child(cell(EACH_WIDTH, value(row.each.map(each_text))).text_color(theme::FG_DARK))
-                .child(cell(WORTH_WIDTH, value(row.worth.map(thousands)))),
-            index,
-        )
-        .when(
-            row.worth.is_none() && self.prices.prices.is_some(),
-            |this| {
-                this.tooltip(widgets::tooltip(
-                    "This item isn't traded on the Grand Exchange, so it isn't in the totals.",
-                ))
-            },
-        )
+        tracker_row((side, index), index)
+            .child(crate::icons::slot(picture, &row.name))
+            .child(tracker_name(row.name.clone()))
+            .child(tracker_cell(QUANTITY_WIDTH, row.quantity.clone()))
+            .child(
+                tracker_cell(EACH_WIDTH, value(row.each.map(each_text))).text_color(theme::FG_DARK),
+            )
+            .child(tracker_cell(WORTH_WIDTH, value(row.worth.map(thousands))))
+            .when(
+                row.worth.is_none() && self.prices.prices.is_some(),
+                |this| {
+                    this.tooltip(widgets::tooltip(
+                        "This item isn't traded on the Grand Exchange, so it isn't in the totals.",
+                    ))
+                },
+            )
     }
 
     fn loot_section(
@@ -85,45 +70,18 @@ impl LoaderApp {
         empty: &'static str,
         section: &Section,
     ) -> Div {
-        let heads = div()
-            .flex()
-            .items_center()
-            .gap(theme::ITEM_GAP)
-            .px(px(ROW_PADDING))
-            .text_color(theme::COMMENT)
-            .child(div().flex_1().child("Item"))
-            .child(cell(QUANTITY_WIDTH, "Quantity"))
-            .child(cell(EACH_WIDTH, "Price"))
-            .child(cell(WORTH_WIDTH, "Total"));
+        let heads = tracker_heads()
+            .child(tracker_name("Item"))
+            .child(tracker_cell(QUANTITY_WIDTH, "Quantity"))
+            .child(tracker_cell(EACH_WIDTH, "Price"))
+            .child(tracker_cell(WORTH_WIDTH, "Total"));
         let rows: Vec<Stateful<Div>> = section
             .rows
             .iter()
             .enumerate()
             .map(|(index, row)| self.loot_row(side, index, row))
             .collect();
-        let body = if rows.is_empty() {
-            div()
-                .px(px(ROW_PADDING))
-                .child(widgets::weak(empty))
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .child(heads)
-                .children(rows)
-                .into_any_element()
-        };
-        div()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .flex_basis(px(SECTION_WIDTH))
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .child(widgets::strong(side).text_color(color))
-            .child(body)
+        tracker_section(side, color, empty, heads, rows)
     }
 
     pub(super) fn render_loot(&mut self) -> Div {
@@ -188,14 +146,6 @@ impl LoaderApp {
             .child(totals)
             .children(error)
             .children(notes.into_iter().map(widgets::weak))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(24.0))
-                    .child(earned)
-                    .child(spent),
-            )
+            .child(tracker_sections().child(earned).child(spent))
     }
 }

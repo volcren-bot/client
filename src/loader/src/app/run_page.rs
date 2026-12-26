@@ -3,9 +3,15 @@ use std::rc::Rc;
 use gpui_kit::SharedString;
 use gpui_kit::component::scroll::ScrollableElement;
 
+use super::shared::{
+    tracker_cell, tracker_heads, tracker_name, tracker_row, tracker_section, tracker_sections,
+};
 use super::*;
 use crate::layouts::{Editing, Kind, Layout};
 use crate::ui::{fields, theme, widgets};
+
+const AMOUNT_WIDTH: f32 = 84.0;
+const LEVEL_WIDTH: f32 = 44.0;
 
 #[derive(Default)]
 pub(super) struct Ui {
@@ -569,7 +575,7 @@ impl LoaderApp {
         shown
     }
 
-    fn render_stats(&self) -> Div {
+    fn render_stats(&mut self) -> Div {
         use crate::{
             counters::number,
             xp::{duration, thousands},
@@ -581,57 +587,77 @@ impl LoaderApp {
             return widgets::weak("Waiting for the first read of the client's skills.");
         };
         let time = run.whole_seconds();
-        let rows = run.xp.rows(time);
-        let grid = |columns: u16| {
-            div()
-                .grid()
-                .grid_cols_max_content(columns)
-                .gap_x(px(12.0))
-                .gap_y(px(2.0))
-        };
-        let skills = if rows.is_empty() {
-            widgets::weak("No experience gained yet.")
-        } else {
-            let heads = ["Skill", "Gained", "XP/hr", "Level", "To level"]
-                .into_iter()
-                .fold(grid(5), |grid, head| grid.child(widgets::weak(head)));
-            rows.iter().fold(heads, |grid, row| {
-                grid.child(row.name.clone())
-                    .child(thousands(row.gained))
-                    .child(row.per_hour.map_or_else(|| "-".into(), thousands))
-                    .child(row.level.to_string())
-                    .child(row.to_level.map_or_else(|| "-".into(), duration))
-            })
-        };
+        let total = run.xp.total();
+        let skills = run.xp.rows(time);
         let counters = run.counters.rows(time);
+        let skill_rows = skills
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let picture = crate::xp::skill_sprite(&row.name)
+                    .and_then(|sprite| self.icons.image(crate::icons::Key::Sprite(sprite)));
+                tracker_row(("skill", index), index)
+                    .child(crate::icons::skill(picture))
+                    .child(tracker_name(row.name))
+                    .child(tracker_cell(AMOUNT_WIDTH, thousands(row.gained)))
+                    .child(tracker_cell(
+                        AMOUNT_WIDTH,
+                        row.per_hour.map_or_else(|| "-".into(), thousands),
+                    ))
+                    .child(tracker_cell(LEVEL_WIDTH, row.level.to_string()))
+                    .child(
+                        tracker_cell(
+                            AMOUNT_WIDTH,
+                            row.to_level.map_or_else(|| "-".into(), duration),
+                        )
+                        .text_color(theme::FG_DARK),
+                    )
+            })
+            .collect();
+        self.wake_for_icons();
+        let skill_heads = tracker_heads()
+            .child(tracker_name("Skill"))
+            .child(tracker_cell(AMOUNT_WIDTH, "Gained"))
+            .child(tracker_cell(AMOUNT_WIDTH, "XP/hr"))
+            .child(tracker_cell(LEVEL_WIDTH, "Level"))
+            .child(tracker_cell(AMOUNT_WIDTH, "To level"));
+        let experience = tracker_section(
+            format!("Experience · {} · {} xp", duration(time), thousands(total)),
+            theme::BLUE,
+            "No experience gained yet.",
+            skill_heads,
+            skill_rows,
+        );
         let counters = (!counters.is_empty()).then(|| {
-            let heads = ["", "Total", "Per hour", ""]
+            let ratios = counters.iter().any(|row| row.ratio.is_some());
+            let heads = tracker_heads()
+                .child(tracker_name("Counter"))
+                .child(tracker_cell(AMOUNT_WIDTH, "Total"))
+                .child(tracker_cell(AMOUNT_WIDTH, "Per hour"))
+                .when(ratios, |this| this.child(tracker_name("")));
+            let rows = counters
                 .into_iter()
-                .fold(grid(4), |grid, head| grid.child(widgets::weak(head)));
-            let table = counters.iter().fold(heads, |grid, row| {
-                grid.child(row.label.clone())
-                    .child(number(row.total))
-                    .child(row.per_hour.map_or_else(|| "-".into(), number))
-                    .child(row.ratio.clone().unwrap_or_default())
-            });
-            div()
-                .mt(px(6.0))
-                .flex()
-                .flex_col()
-                .child(widgets::separator())
-                .child(table)
+                .enumerate()
+                .map(|(index, row)| {
+                    tracker_row(("counter", index), index)
+                        .child(tracker_name(row.label))
+                        .child(tracker_cell(AMOUNT_WIDTH, number(row.total)))
+                        .child(tracker_cell(
+                            AMOUNT_WIDTH,
+                            row.per_hour.map_or_else(|| "-".into(), number),
+                        ))
+                        .when(ratios, |this| {
+                            this.child(
+                                tracker_name(row.ratio.unwrap_or_default())
+                                    .text_right()
+                                    .text_color(theme::FG_DARK),
+                            )
+                        })
+                })
+                .collect();
+            tracker_section("Counters", theme::PURPLE, "", heads, rows)
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .child(format!(
-                "{} · {} xp",
-                duration(time),
-                thousands(run.xp.total())
-            ))
-            .child(skills)
-            .children(counters)
+        tracker_sections().child(experience).children(counters)
     }
 
     fn render_breaks(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -876,10 +902,14 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             run.xp.update(vec![
                 skill("Fishing", 76, 1_336_443),
                 skill("Prayer", 70, 737_627),
+                skill("Agility", 60, 273_742),
+                skill("Construction", 50, 101_333),
             ]);
             run.xp.update(vec![
                 skill("Fishing", 77, 1_480_000),
                 skill("Prayer", 70, 739_000),
+                skill("Agility", 60, 281_100),
+                skill("Construction", 50, 101_900),
             ]);
             run.counters.update(vec![
                 injector::form::Counter {
