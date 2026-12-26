@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::Action;
 use crate::ui::{theme, widgets};
 
 struct Decision {
@@ -210,6 +211,14 @@ impl LoaderApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let script = &self.warning.as_ref()?.script;
+        let code = self.code_path(script).map(|path| {
+            widgets::button(
+                "community-warning-code",
+                "View code",
+                true,
+                Self::act(move || Action::OpenSite(path.clone()), cx),
+            )
+        });
         let body = div()
             .flex()
             .flex_col()
@@ -224,6 +233,7 @@ impl LoaderApp {
                      It runs on your computer and controls your game client, so only run scripts from people you trust.",
                 ),
             )
+            .children(code)
             .child(
                 widgets::weak("You won't be asked again until a new revision of this script comes out.")
                     .mt(px(6.0)),

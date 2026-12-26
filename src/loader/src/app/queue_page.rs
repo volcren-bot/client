@@ -40,7 +40,7 @@ fn check(
 ) -> Result<Box<Check>, ApiError> {
     let me = api.me()?;
     let mut scripts = api.scripts(false)?;
-    if me.can_browse_community() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
+    if me.is_tester_or_above() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
         scripts.extend(api.scripts(true)?);
     }
     let mut manifests = HashMap::new();
@@ -82,7 +82,7 @@ pub(super) struct Inspected {
 fn inspect(api: &Api, ids: &[String]) -> Result<Box<Inspected>, ApiError> {
     let me = api.me()?;
     let mut scripts = api.scripts(false)?;
-    if me.can_browse_community() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
+    if me.is_tester_or_above() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
         scripts.extend(api.scripts(true)?);
     }
     let mut manifests = HashMap::new();

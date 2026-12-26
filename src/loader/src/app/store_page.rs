@@ -108,7 +108,7 @@ impl LoaderApp {
         }
     }
 
-    fn act(
+    pub(super) fn act(
         action: impl Fn() -> Action + 'static,
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -177,7 +177,7 @@ impl LoaderApp {
         } else {
             self.store.category.clone()
         };
-        let community = me.can_browse_community().then(|| {
+        let community = me.is_tester_or_above().then(|| {
             let app = app.clone();
             Checkbox::new("store-community")
                 .label("Community")
@@ -383,6 +383,17 @@ impl LoaderApp {
         })
     }
 
+    pub(super) fn code_path(&self, script: &StoreScript) -> Option<String> {
+        let readable =
+            self.auth.me()?.is_tester_or_above() && !self.api.config().site_url.is_empty();
+        let revision = script.revision.filter(|_| readable)?;
+        Some(format!(
+            "/{}/{}/code?revision={revision}",
+            Section::of(script).name(),
+            script.url
+        ))
+    }
+
     pub(super) fn render_script_page(
         &mut self,
         window: &mut Window,
@@ -421,6 +432,7 @@ impl LoaderApp {
             &[
                 (ICON_BACK, "Back"),
                 (crate::store::ICON_WEBSITE, "Website"),
+                (crate::store::ICON_CODE, "Code"),
                 (ICON_QUEUE, "Queue"),
                 (ICON_START, "Run"),
                 (crate::store::ICON_ADD_FUNDS, "Add funds"),
@@ -448,6 +460,17 @@ impl LoaderApp {
                 Self::act(move || Action::OpenSite(path.clone()), cx),
             )
             .tooltip(widgets::tooltip("Opens the script's page on the website."))
+        });
+        let code = self.code_path(&script).map(|path| {
+            widgets::icon_button(
+                script_id("page-code", &script),
+                crate::store::ICON_CODE,
+                "Code",
+                width,
+                true,
+                Self::act(move || Action::OpenSite(path.clone()), cx),
+            )
+            .tooltip(widgets::tooltip("Opens the script's code on the website."))
         });
         let fact = |label: &'static str, value: String| {
             div()
@@ -523,7 +546,13 @@ impl LoaderApp {
                                     .justify_between()
                                     .gap(theme::ITEM_GAP)
                                     .child(back)
-                                    .children(website),
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap(theme::ITEM_GAP)
+                                            .children(code)
+                                            .children(website),
+                                    ),
                             )
                             .child(self.render_store_details(&script, cx))
                             .children(content)
@@ -682,7 +711,7 @@ fn fake_scripts() -> Vec<StoreScript> {
         ..fake_script("Shared farm run", 0)
     };
     let expensive = StoreScript {
-        description: "Needs more credits than the account holds.".into(),
+        description: "Needs more CREDIT than the account holds.".into(),
         can_access: false,
         online: 1,
         ..fake_script("Raid helper", 100_000_000)

@@ -183,7 +183,7 @@ impl Me {
         self.role == "administrator"
     }
 
-    pub fn can_browse_community(&self) -> bool {
+    pub fn is_tester_or_above(&self) -> bool {
         matches!(
             self.role.as_str(),
             "tester" | "scripter" | "moderator" | "administrator"
@@ -527,11 +527,11 @@ mod tests {
             minutes_per_month: 43_200,
             api_version: API_VERSION,
         };
-        assert!(!me("user").can_browse_community());
-        assert!(!me("contributor").can_browse_community());
-        assert!(me("tester").can_browse_community());
-        assert!(me("administrator").can_browse_community());
-        assert!(!me("").can_browse_community());
+        assert!(!me("user").is_tester_or_above());
+        assert!(!me("contributor").is_tester_or_above());
+        assert!(me("tester").is_tester_or_above());
+        assert!(me("administrator").is_tester_or_above());
+        assert!(!me("").is_tester_or_above());
     }
 
     #[test]

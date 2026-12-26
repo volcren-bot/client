@@ -93,6 +93,7 @@ pub enum Action {
 }
 
 pub const ICON_WEBSITE: &str = "\u{f0ac}";
+pub const ICON_CODE: &str = "\u{f121}";
 pub const ICON_ADD_FUNDS: &str = "\u{f09d}";
 pub const COMMUNITY_COLOR: Rgba = Rgba {
     r: 0xff as f32 / 255.0,

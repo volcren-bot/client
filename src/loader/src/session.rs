@@ -167,7 +167,7 @@ pub fn restart_listing(
     let _ = api.end_session(old_session);
     let me = api.me()?;
     let Some(script) = api
-        .scripts(community && me.can_browse_community())?
+        .scripts(community && me.is_tester_or_above())?
         .into_iter()
         .find(|s| s.id == script_id)
     else {
