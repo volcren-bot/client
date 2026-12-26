@@ -32,7 +32,7 @@ All are plain tables; see `host.luau` for every field.
 | `Projectile` | Graphic `id`, endpoints, start/end `cycle`, current position. See [Projectiles](projectiles.md). |
 | `SpotAnim` | Graphic `id`, tile, `plane`, start. See [Spot animations](spot_anims.md). |
 | `ChatMessage` | `uid` (increasing), `kind`, `name`, `sender`, `text`, `time` (ms since 1970), `age` (ms), `cycle`, `time_utc`/`time_local` ("HH:MM"). |
-| `MenuEntry` / `MenuClick` | A right-click line (`submenu` true if it opens one; `x`, `y` the loc's origin world tile on loc entries, and the tile a "Walk here" goes to); the line the client last acted on. |
+| `MenuEntry` / `MenuClick` | A right-click line (`submenu` true if it opens one, only known while the menu is open; `x`, `y` the loc's origin world tile on loc entries, and the tile a "Walk here" goes to); the line the client last acted on. |
 | `MenuLayout` / `MenuSubmenu` / `MenuRect` / `MenuControls` | Open menu geometry and its edit mode's controls (`Host.menu_layout`). |
 | `EntrySwaps` / `EntrySwap` / `EntrySwapOption` | The client's entry swaps (`Host.entry_swaps`). |
 | `SelectedWidget` | A selected spell or item awaiting a target: `verb`, `name`, component, `item`, `targets` bitmask (1 ground items, 2 NPCs, 4 objects, 8 players, 16 self, 32 components). |

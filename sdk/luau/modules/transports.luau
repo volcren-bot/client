@@ -114,9 +114,11 @@ Transports.ITEM_TIMEOUT_MS = 12000
 Transports.ITEM_DIALOGUE_MS = 2500
 Transports.ITEM_SUBMENU_BASE = 0.7
 Transports.ITEM_OPENERS = { "Rub", "Teleport", "Teleports", "Commune", "Break", "Operate" }
-Transports.CARRIED_OPTIONS = {
+Transports.OTHER_OPTIONS = {
 	["Kandarin Monastery"] = "Monastery Teleport",
 	["Ardougne Farm"] = "Farm Teleport",
+	["Feldip Hills"] = "Carnivorous chinchompas",
+	["Tele to POH (Inside the house)"] = "Home",
 } :: { [string]: string }
 Transports.ITEM_NOT_TELEPORT = {
 	"Wear",
@@ -3259,6 +3261,11 @@ local function best_line(lines: { string }, label: string): string?
 	return nil
 end
 
+local function place_line(lines: { string }, place: string): string?
+	local other = Transports.OTHER_OPTIONS[place]
+	return best_line(lines, place) or (if other ~= nil then best_line(lines, other) else nil)
+end
+
 local function label_parts(label: string): { string }
 	local parts: { string } = {}
 	for part in string.gmatch(label .. ": ", "(.-): ") do
@@ -3296,7 +3303,7 @@ local function find_held(ids: { number }): (any?, number?)
 	return if module ~= nil then lib(module) else nil, slot
 end
 
-local function item_options(module: any, slot: number): ({ string }, boolean)
+local function item_options(module: any, slot: number): { string }
 	local Minimenu = lib("@volcren/minimenu")
 	local held = module.item(slot)
 	local name = if held then string.lower(Host.item_name(held.id) or "") else ""
@@ -3309,17 +3316,15 @@ local function item_options(module: any, slot: number): ({ string }, boolean)
 			and (name == "" or string.find(string.lower(entries[1].target), name, 1, true) ~= nil)
 		if entries ~= nil and #entries > 1 and about then
 			local options: { string } = {}
-			local nested = false
 			for _, e in ipairs(entries) do
 				table.insert(options, e.option)
-				nested = nested or e.submenu
 			end
-			return options, nested
+			return options
 		end
 		sleep(50)
 		waited += 50
 	end
-	return {}, false
+	return {}
 end
 
 local function direct_option(options: { string }, label: string?): string?
@@ -3331,9 +3336,7 @@ local function direct_option(options: { string }, label: string?): string?
 	end
 	if label ~= nil then
 		local parts = label_parts(label)
-		local place = parts[#parts]
-		local carried = Transports.CARRIED_OPTIONS[place]
-		return best_line(direct, place) or (if carried ~= nil then best_line(direct, carried) else nil)
+		return place_line(direct, parts[#parts])
 	end
 	for _, option in ipairs(options) do
 		if in_list(Transports.ITEM_OPENERS, option) then
@@ -3405,7 +3408,7 @@ local function find_in_submenus(module: any, slot: number, label: string): (stri
 			for _, e in ipairs(submenu) do
 				table.insert(lines, e.option)
 			end
-			local line = best_line(lines, parts[#parts])
+			local line = place_line(lines, parts[#parts])
 			if line ~= nil then
 				return parent, line
 			end
@@ -3440,7 +3443,7 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local dialogue_parent: string? = nil
 	local clicked_at = 0
 	local Minimenu = lib("@volcren/minimenu")
-	local options, nested = item_options(module, slot)
+	local options = item_options(module, slot)
 	if #options == 0 then
 		local top = (Minimenu.entries() or {})[1]
 		local shown = if top then Minimenu.text(top) else "nothing"
@@ -3453,7 +3456,7 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 		clicked = module.interact_slot(slot, direct)
 	else
 		local parent, line = nil, nil
-		if label ~= nil and nested then
+		if label ~= nil then
 			parent, line = find_in_submenus(module, slot, label)
 		end
 		if parent ~= nil and line ~= nil then
