@@ -10,6 +10,8 @@ The combat tab shows either the sailing panel or the combat options (group 593),
 
 The open section is varbit 19152 (`sailing_sidepanel_tabs`): 0 Facilities, 1 Stats, 2 Crewmates. It's kept while the combat options show, and across boarding. The hull health is varbits 19181 and 19177 (`sailing_sidepanel_boat_hp` and `_hp_max`), which keep the last boat's health after disembarking, so `hp` reads them only aboard. Boats don't regenerate.
 
+A raft has no hull repairs row, so a kit in its hold can't be used from there and has to be applied from the inventory; applying one doesn't take the player off the helm or slow the boat. The game uses up a kit applied at full health.
+
 Repairs come from repair kits. The player can "Apply" one from the inventory, or a crewmate applies one from the cargo hold when assigned to hull repairs on the Facilities section: the row's "Assign" opens a crew list, and assigning a crewmate there spends one kit, after which they go back to what they were doing and the row offers "Assign" again. The player can keep steering meanwhile, which is why `repair` uses the crew. A crewmate heals a kit's amount plus a bonus that grows with their Deckhandiness (the "D" in their row), so `repair` picks the handiest one free. Varbit 19210 (`sailing_sidepanel_repairkits`) is the hitpoints the kits in the hold can heal, shown on the row as "Repairs: N HP" or "No kits"; the game refuses crew repairs at 0.
 
 ## Constants
@@ -35,6 +37,7 @@ SailingSidepanel.HP_MAX_VARBIT = 19177
 SailingSidepanel.REPAIR_HP_VARBIT = 19210
 SailingSidepanel.VIEWPORT = 24
 SailingSidepanel.ROWS = 27
+SailingSidepanel.CREW_VIEWPORT = 19
 SailingSidepanel.CREW_BUTTONS = 20
 SailingSidepanel.CREW_ROWS = 21
 SailingSidepanel.BACK = 29
@@ -48,10 +51,17 @@ SailingSidepanel.CREW_SLOT_VARBIT = 19468
 SailingSidepanel.CREW_POSITION_VARBIT = 19478
 SailingSidepanel.CREW_SLOTS = 5
 SailingSidepanel.MAX_SCROLLS = 8
+SailingSidepanel.MAX_STILL_SCROLLS = 2
+SailingSidepanel.BOAT_TYPE_VARBIT = 19259
+SailingSidepanel.RAFT = 0
+SailingSidepanel.KIT = "repair kit"
+SailingSidepanel.APPLY_OPTION = "Apply"
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
+SailingSidepanel.SCROLL_TIMEOUT_MS = 800
+SailingSidepanel.SCROLL_POLL_MS = 40
 ```
-The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks. The Facilities section shows its rows' texts in `ROWS` and their buttons in `CONTROLS`, matched by height, inside the scrolling `VIEWPORT`, which is scrolled with the mouse wheel, at most `MAX_SCROLLS` times, when a row's button isn't wholly inside it (on a sloop the second salvaging hook's sits a few pixels below); a facility's crew list shows its buttons in `CREW_BUTTONS`, each crewmate's name and levels in `CREW_ROWS`, and "Back" in `BACK`, and the rows are hidden while it shows. A row is told by its facility icon, the sprite of the row's picture: `HOOK_ICON` for a salvaging hook. The crew are varbits `CREW_SLOT_VARBIT` + slot - 1 (`sailing_crew_slot_1` on, the crewmate in each of the `CREW_SLOTS`, 0 for none) and `CREW_POSITION_VARBIT` + slot - 1 (`sailing_crew_slot_1_position` on, the job they were given: 0 none, 10 a skiff's hook, 13 and 14 a sloop's first and second hook). The crew list shows the crew in slot order, each with "Assign", after an "Unassign" row.
+The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks. The Facilities section shows its rows' texts in `ROWS` and their buttons in `CONTROLS`, matched by height, inside the scrolling `VIEWPORT`, which is scrolled with the mouse wheel, at most `MAX_SCROLLS` times, when a row's button isn't wholly inside it (on a sloop the second salvaging hook's sits a few pixels below); after each scroll it waits up to `SCROLL_TIMEOUT_MS` for the list to move and settle, and gives up after `MAX_STILL_SCROLLS` in a row that moved nothing; a facility's crew list scrolls the same way in `CREW_VIEWPORT`, whose fourth crewmate is hidden behind "Back" until it does, and shows its buttons in `CREW_BUTTONS`, each crewmate's name and levels in `CREW_ROWS`, and "Back" in `BACK`, and the rows are hidden while it shows. A row is told by its facility icon, the sprite of the row's picture: `HOOK_ICON` for a salvaging hook. The crew are varbits `CREW_SLOT_VARBIT` + slot - 1 (`sailing_crew_slot_1` on, the crewmate in each of the `CREW_SLOTS`, 0 for none) and `CREW_POSITION_VARBIT` + slot - 1 (`sailing_crew_slot_1_position` on, the job they were given: 0 none, 10 a skiff's hook, 13 and 14 a sloop's first and second hook). The crew list shows the crew in slot order, each with "Assign", after an "Unassign" row.
 
 ## SailingSidepanel.is_available
 
@@ -232,7 +242,7 @@ Definition:
 ```luau
 function SailingSidepanel.repair(): boolean
 ```
-Orders one repair: assigns the free crewmate with the most Deckhandiness to hull repairs, who then spends one kit from the cargo hold. Opens the panel on Facilities. The hitpoints land a couple of seconds after it returns; call again for the next kit once `repair_hp` has dropped. False with no kits in the hold, no free crewmate (it backs out of the crew list) or a repairs row it can't scroll into view.
+Orders one repair. On a raft, which has no crew repairs, it applies a kit from the inventory with `apply_kit`. On any other boat it assigns the free crewmate with the most Deckhandiness to hull repairs, who then spends one kit from the cargo hold. Opens the panel on Facilities. The hitpoints land a couple of seconds after it returns; call again for the next kit once `repair_hp` has dropped. False with no kits in the hold, no free crewmate (it backs out of the crew list) or a repairs row it can't scroll into view.
 
 Example:
 ```luau
@@ -241,6 +251,39 @@ local SailingSidepanel = require("@volcren/sailing_sidepanel")
 local hp, max = SailingSidepanel.hp()
 if hp and max and hp < max / 2 then
 	SailingSidepanel.repair()
+end
+```
+
+## SailingSidepanel.has_crew_repairs
+
+Definition:
+```luau
+function SailingSidepanel.has_crew_repairs(): boolean
+```
+Whether the boat boarded last can be repaired by its crew from the cargo hold, which is every type but the raft. False means its kits belong in the inventory.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+print(SailingSidepanel.has_crew_repairs())
+```
+
+## SailingSidepanel.apply_kit
+
+Definition:
+```luau
+function SailingSidepanel.apply_kit(): boolean
+```
+Applies the first repair kit in the inventory to the boat and waits until it's used up. It spends the kit even at full health, so check `hp` first. False with no kit in the inventory.
+
+Example:
+```luau
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
+
+local hp, max = SailingSidepanel.hp()
+if hp and max and hp < max / 2 then
+	SailingSidepanel.apply_kit()
 end
 ```
 

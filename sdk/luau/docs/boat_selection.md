@@ -321,7 +321,7 @@ Definition:
 ```luau
 function BoatSelection.open_recover(shipwright: Npc?, walk: boolean?): (boolean, string?)
 ```
-Opens the recover window: closes any other main screen interface with Escape (the board window too), then uses "Recover-boat" on `shipwright` (the nearest by default), walking closer first unless `walk` is false, and waits for the window. Fails while aboard. `true` when it is open, also if it already was; otherwise `false` and why.
+Opens the recover window: closes any other main screen interface with Escape (the board window too), then uses "Recover-boat" on `shipwright` (the nearest by default), walking closer first unless `walk` is false, and waits for the window. A shipwright asks for the bank PIN when it hasn't been entered since logging in; it's entered with `BankpinKeypad.enter`, and the window then opens by itself. Fails while aboard. `true` when it is open, also if it already was; otherwise `false` and why.
 
 Example:
 ```luau

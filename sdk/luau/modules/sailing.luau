@@ -1,6 +1,7 @@
 --!strict
 local Camera = require("@volcren/camera")
 local Chat = require("@volcren/chat")
+local ChatOptions = require("@volcren/chat_options")
 local DebugDraw = require("@volcren/debug_draw")
 local Draw = require("@volcren/draw")
 local Geometry = require("@volcren/geometry")
@@ -101,6 +102,7 @@ Sailing.LEAVE_MS = 15000
 Sailing.REVERSE_MS = 2400
 Sailing.SAIL_TIMEOUT_MS = 600000
 Sailing.WAIT_MS = 2400
+Sailing.HELM_MS = 6000
 Sailing.POLL_MS = 120
 Sailing.ATTEMPTS = 3
 Sailing.TRIM_REACTION_MS = { 300, 1800 }
@@ -242,6 +244,7 @@ Sailing.LEARNED_TILES = 6
 Sailing.BLOCKER_TILES = 2
 Sailing.RETREAT_TILES = 10
 Sailing.ESCAPE = "Escape"
+Sailing.ESCAPE_ANSWER = "Yes, escape"
 Sailing.MAIN_VIEW = 0
 
 local function sidepanel(): any
@@ -356,7 +359,8 @@ function Sailing.navigate(): boolean
 		return false
 	end
 	for _ = 1, Sailing.ATTEMPTS do
-		if Objects.interact(helm, Sailing.NAVIGATE, false, nil, nil, true) and wait(Sailing.is_navigating) then
+		local clicked = Objects.interact(helm, Sailing.NAVIGATE, false, nil, nil, true)
+		if Sailing.is_navigating() or clicked and wait(Sailing.is_navigating, Sailing.HELM_MS) then
 			return true
 		end
 	end
@@ -417,7 +421,6 @@ function Sailing.control(option: string): boolean
 	end
 	local button = panel.control_button(option)
 	if button == nil then
-		Log.log("Sailing", `the {option} button isn't shown`)
 		return false
 	end
 	local before = Sailing.mode()
@@ -1026,7 +1029,15 @@ function Sailing.escape(): boolean
 		if helm.view ~= Sailing.MAIN_VIEW then
 			return Objects.interact(helm, Sailing.ESCAPE, false, nil, nil, true)
 				and wait(function(): boolean
-					return not Sailing.is_aboard()
+					if not Sailing.is_aboard() then
+						return true
+					end
+					if ChatOptions.contains(Sailing.ESCAPE_ANSWER) then
+						ChatOptions.select(Sailing.ESCAPE_ANSWER)
+					elseif ChatOptions.contains_continue() then
+						ChatOptions.continue_chat()
+					end
+					return false
 				end, Sailing.LEAVE_MS)
 		end
 	end

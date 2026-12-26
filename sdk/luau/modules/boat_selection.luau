@@ -6,6 +6,7 @@ type Widget = Host.Widget
 type Loc = Host.Loc
 type Npc = Host.Npc
 type MenuEntry = Host.MenuEntry
+local BankpinKeypad = require("@volcren/bankpin_keypad")
 local Biometrics = require("@volcren/biometrics")
 local Chat = require("@volcren/chat")
 local Geometry = require("@volcren/geometry")
@@ -389,6 +390,16 @@ end
 local function opened(mode: Mode, picked: boolean, what: string, option: string): (boolean, string?)
 	if not picked then
 		return false, `couldn't use {option} on the {what}`
+	end
+	Widgets.wait_for(function(): boolean
+		return BoatSelection.is_open(mode) or BankpinKeypad.is_open()
+	end, BoatSelection.OPEN_TIMEOUT_MS, BoatSelection.POLL_MS)
+	if BankpinKeypad.is_open() then
+		local entered = BankpinKeypad.enter()
+		if entered ~= "entered" then
+			BankpinKeypad.close()
+			return false, `the bank PIN couldn't be entered ({entered})`
+		end
 	end
 	if not BoatSelection.wait_open(mode) then
 		return false, `the {mode} window didn't open`

@@ -7,6 +7,7 @@ local Biometrics = require("@volcren/biometrics")
 local Chat = require("@volcren/chat")
 local Geometry = require("@volcren/geometry")
 local Interact = require("@volcren/interact")
+local Inventory = require("@volcren/inventory")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
@@ -47,6 +48,7 @@ SailingSidepanel.HP_MAX_VARBIT = 19177
 SailingSidepanel.REPAIR_HP_VARBIT = 19210
 SailingSidepanel.VIEWPORT = 24
 SailingSidepanel.ROWS = 27
+SailingSidepanel.CREW_VIEWPORT = 19
 SailingSidepanel.CREW_BUTTONS = 20
 SailingSidepanel.CREW_ROWS = 21
 SailingSidepanel.BACK = 29
@@ -60,9 +62,16 @@ SailingSidepanel.CREW_SLOT_VARBIT = 19468
 SailingSidepanel.CREW_POSITION_VARBIT = 19478
 SailingSidepanel.CREW_SLOTS = 5
 SailingSidepanel.MAX_SCROLLS = 8
+SailingSidepanel.MAX_STILL_SCROLLS = 2
+SailingSidepanel.BOAT_TYPE_VARBIT = 19259
+SailingSidepanel.RAFT = 0
+SailingSidepanel.KIT = "repair kit"
+SailingSidepanel.APPLY_OPTION = "Apply"
 
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
+SailingSidepanel.SCROLL_TIMEOUT_MS = 800
+SailingSidepanel.SCROLL_POLL_MS = 40
 
 local function owns(group: number, child: number): (MenuEntry) -> boolean
 	local id = group * 65536 + child
@@ -216,24 +225,40 @@ local function assign_button(row: Widget): Widget?
 	return nil
 end
 
-local function scroll_into_view(find: () -> Widget?): Widget?
-	local last: number? = nil
-	for _ = 1, SailingSidepanel.MAX_SCROLLS do
+local function scrolled(find: () -> Widget?, from: number): boolean
+	local last = from
+	return Widgets.wait_for(function(): boolean
 		local button = find()
-		local viewport = widget(SailingSidepanel.GROUP, SailingSidepanel.VIEWPORT)
+		local y = if button then button.y else from
+		local settled = y ~= from and y == last
+		last = y
+		return settled
+	end, SailingSidepanel.SCROLL_TIMEOUT_MS, SailingSidepanel.SCROLL_POLL_MS)
+end
+
+local function scroll_into_view(find: () -> Widget?, what: string, view: number?): Widget?
+	wait(function(): boolean
+		return find() ~= nil
+	end)
+	local still = 0
+	for _ = 0, SailingSidepanel.MAX_SCROLLS do
+		local button = find()
+		local viewport = widget(SailingSidepanel.GROUP, view or SailingSidepanel.VIEWPORT)
 		if button == nil or viewport == nil then
+			Log.log("SailingSidepanel", `the panel has no {what} button`)
 			return nil
 		end
 		if button.y >= viewport.y and button.y + button.height <= viewport.y + viewport.height then
 			return button
 		end
-		if last == button.y then
-			return nil
+		if still >= SailingSidepanel.MAX_STILL_SCROLLS then
+			break
 		end
-		last = button.y
 		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), button.y > viewport.y, Box.from_area(viewport))
+		still = if scrolled(find, button.y) then 0 else still + 1
 		Random.sleep(80, 250)
 	end
+	Log.log("SailingSidepanel", `couldn't scroll the {what} button into view`)
 	return nil
 end
 
@@ -319,9 +344,15 @@ local function assign_handiest(button: Widget, what: string, skip: { [number]: b
 	then
 		return false
 	end
-	local crewmate = handiest_crewmate(skip)
-	if crewmate == nil then
+	if handiest_crewmate(skip) == nil then
 		Log.log("SailingSidepanel", `no crewmate is free for {what}`)
+		leave_picker()
+		return false
+	end
+	local crewmate = scroll_into_view(function(): Widget?
+		return handiest_crewmate(skip)
+	end, "crewmate's Assign", SailingSidepanel.CREW_VIEWPORT)
+	if crewmate == nil then
 		leave_picker()
 		return false
 	end
@@ -346,19 +377,42 @@ function SailingSidepanel.control_button(option: string): Widget?
 			end
 		end
 		return nil
-	end)
+	end, option)
+end
+
+function SailingSidepanel.has_crew_repairs(): boolean
+	local slot = Host.varbit(Sailing.BOAT_VARBIT) or 0
+	return slot > 0
+		and Host.varbit(SailingSidepanel.BOAT_TYPE_VARBIT + (slot - 1) * Sailing.SLOT_STRIDE)
+			~= SailingSidepanel.RAFT
+end
+
+function SailingSidepanel.apply_kit(): boolean
+	for _, s in ipairs(Inventory.items() or {}) do
+		if s.name and string.find(string.lower(s.name), SailingSidepanel.KIT, 1, true) then
+			return Inventory.interact_slot(s.slot, SailingSidepanel.APPLY_OPTION)
+				and wait(function(): boolean
+					local now = Inventory.item(s.slot)
+					return now == nil or now.id ~= s.id
+				end)
+		end
+	end
+	Log.log("SailingSidepanel", "no repair kit in the inventory to apply")
+	return false
 end
 
 function SailingSidepanel.repair(): boolean
+	if not SailingSidepanel.has_crew_repairs() then
+		return SailingSidepanel.apply_kit()
+	end
 	if SailingSidepanel.repair_hp() <= 0 then
 		return false
 	end
 	if not SailingSidepanel.open_section("facilities") or not rows_shown() then
 		return false
 	end
-	local button = scroll_into_view(repairs_button)
+	local button = scroll_into_view(repairs_button, "hull repairs")
 	if button == nil then
-		Log.log("SailingSidepanel", "the hull repairs button isn't shown")
 		return false
 	end
 	return assign_handiest(button, "hull repairs")
@@ -377,14 +431,10 @@ function SailingSidepanel.assign(icon: number, nth: number?, skip: { [number]: b
 		return false
 	end
 	local row = nth or 1
-	wait(function(): boolean
-		return facility_button(icon, row) ~= nil
-	end)
 	local button = scroll_into_view(function(): Widget?
 		return facility_button(icon, row)
-	end)
+	end, `facility row {row} (icon {icon})`)
 	if button == nil then
-		Log.log("SailingSidepanel", `facility row {row} with icon {icon} isn't shown`)
 		return false
 	end
 	return assign_handiest(button, `facility row {row}`, skip)
