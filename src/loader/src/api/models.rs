@@ -183,6 +183,11 @@ impl Me {
         self.role == "administrator"
     }
 
+    pub fn can_read_code(&self, script: &StoreScript) -> bool {
+        self.is_tester_or_above()
+            && (self.role != "scripter" || script.price == 0 || script.author == self.username)
+    }
+
     pub fn is_tester_or_above(&self) -> bool {
         matches!(
             self.role.as_str(),
@@ -532,6 +537,25 @@ mod tests {
         assert!(me("tester").is_tester_or_above());
         assert!(me("administrator").is_tester_or_above());
         assert!(!me("").is_tester_or_above());
+
+        let premium: StoreScript = serde_json::from_value(serde_json::json!({
+            "id": "1", "url": "a", "title": "A", "price": 7, "author": "someone else"
+        }))
+        .expect("script");
+        let free = StoreScript {
+            price: 0,
+            ..premium.clone()
+        };
+        let own = StoreScript {
+            author: me("scripter").username,
+            ..premium.clone()
+        };
+        assert!(!me("user").can_read_code(&free));
+        assert!(me("tester").can_read_code(&premium));
+        assert!(me("moderator").can_read_code(&premium));
+        assert!(!me("scripter").can_read_code(&premium));
+        assert!(me("scripter").can_read_code(&free));
+        assert!(me("scripter").can_read_code(&own));
     }
 
     #[test]

@@ -385,7 +385,7 @@ impl LoaderApp {
 
     pub(super) fn code_path(&self, script: &StoreScript) -> Option<String> {
         let readable =
-            self.auth.me()?.is_tester_or_above() && !self.api.config().site_url.is_empty();
+            self.auth.me()?.can_read_code(script) && !self.api.config().site_url.is_empty();
         let revision = script.revision.filter(|_| readable)?;
         Some(format!(
             "/{}/{}/code?revision={revision}",
