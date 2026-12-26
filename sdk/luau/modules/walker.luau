@@ -300,6 +300,8 @@ function Walker.on_screen(tile: Tile): boolean
 end
 
 Walker.HOVER_ATTEMPTS = 2
+Walker.MENU_WAIT_MS = 100
+Walker.MENU_CATCHUP_MS = 400
 Walker.SCREEN_FALLBACKS = 2
 Walker.WALK_HERE_MAX_ROW = 14
 
@@ -309,6 +311,10 @@ end
 
 local function walks_elsewhere(entry: Host.MenuEntry, tile: Tile): boolean
 	return is_walk_here(entry) and entry.x >= 0 and (entry.x ~= tile.x or entry.y ~= tile.y)
+end
+
+local function same_entry(a: Host.MenuEntry, b: Host.MenuEntry): boolean
+	return a.option == b.option and a.id == b.id and a.x == b.x and a.y == b.y
 end
 
 local function select_walk_here(tile: Tile): boolean
@@ -464,6 +470,7 @@ local function click_projected(
 		if attempt > 1 then
 			used = 3 - used
 		end
+		local old, from = Minimenu.left_click(), Mouse.position()
 		local followed, why = Track.hover(function(): { Geometry.Polygon }?
 			local now = Projection.tile(tile)
 			return if now then halves(if central then inset(now) else now) else nil
@@ -473,13 +480,18 @@ local function click_projected(
 			return false, used, nil
 		end
 		table.insert(phases, `hover{attempt} {math.floor(Host.time() - phase_start)}`)
-		for _ = 1, 4 do
-			local entries = Minimenu.entries()
-			local top = entries and entries[1]
+		local arrived, to = Host.time(), Mouse.position()
+		local moved = from ~= nil and to ~= nil and (from.x ~= to.x or from.y ~= to.y)
+		while true do
+			local top = Minimenu.left_click()
 			elsewhere = if top and walks_elsewhere(top, tile) then { x = top.x, y = top.y } else nil
 			local goes = elsewhere == nil or redirects(elsewhere :: Tile)
 			if top and goes and (is_walk_here(top) or (accept and accept(top))) then
 				walkable, left_walks = true, is_walk_here(top)
+				break
+			end
+			local behind = moved and (top == nil or (old ~= nil and same_entry(top, old)))
+			if Host.time() - arrived >= (if behind then Walker.MENU_CATCHUP_MS else Walker.MENU_WAIT_MS) then
 				break
 			end
 			sleep(25)
