@@ -18,17 +18,19 @@ CargoHold.CAPACITY = 5
 CargoHold.ITEMS = 10
 CargoHold.INVENTORY_GROUP = 944
 CargoHold.INVENTORY_ITEMS = 1
+CargoHold.NOTICE_DISMISS = 8
 CargoHold.NAME = "cargo hold"
 CargoHold.OPEN_OPTION = "Open"
 CargoHold.DEPOSIT_HELD_OPTION = "Deposit-held"
 CargoHold.WITHDRAW = "Withdraw"
 CargoHold.DEPOSIT = "Deposit"
+CargoHold.DISMISS_OPTION = "Dismiss"
 CargoHold.STEPS = { 10, 5, 1 }
 CargoHold.WAIT_MS = 4000
 CargoHold.WALK_MS = 12000
 CargoHold.POLL_MS = 120
 ```
-The interface pieces: the used and capacity counts, the hold's items, and the inventory's items. Then the hold object's name (its kind varies by boat, as "Basic cargo hold") and options, the item options' stems, the amounts tried largest first when moving less than everything, and the waits.
+The interface pieces: the used and capacity counts, the hold's items, the inventory's items, and the notice's Dismiss button. Then the hold object's name (its kind varies by boat, as "Basic cargo hold") and options, the item options' stems, the amounts tried largest first when moving less than everything, and the waits.
 
 ## CargoHold.find
 
@@ -168,13 +170,30 @@ local CargoHold = require("@volcren/cargo_hold")
 print(CargoHold.withdraw(31964, 2))
 ```
 
+## CargoHold.dismiss_notice
+
+Definition:
+```luau
+function CargoHold.dismiss_notice(): boolean
+```
+Dismisses the notice that crewmates can take what's deposited. Until an account dismisses it once (varbit 19123 turns 1), it covers the inventory side whenever the hold is open, and the items under it offer only "Cancel". True when the notice isn't showing.
+
+Example:
+```luau
+local CargoHold = require("@volcren/cargo_hold")
+
+if CargoHold.open() then
+	print(CargoHold.dismiss_notice())
+end
+```
+
 ## CargoHold.deposit
 
 Definition:
 ```luau
 function CargoHold.deposit(item: number, amount: number?): boolean
 ```
-Puts `amount` of an item from the inventory into the hold, or all of it, opening the hold first.
+Puts `amount` of an item from the inventory into the hold, or all of it, opening the hold and dismissing the notice first.
 
 Example:
 ```luau

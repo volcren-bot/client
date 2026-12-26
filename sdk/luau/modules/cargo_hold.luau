@@ -18,11 +18,13 @@ CargoHold.CAPACITY = 5
 CargoHold.ITEMS = 10
 CargoHold.INVENTORY_GROUP = 944
 CargoHold.INVENTORY_ITEMS = 1
+CargoHold.NOTICE_DISMISS = 8
 CargoHold.NAME = "cargo hold"
 CargoHold.OPEN_OPTION = "Open"
 CargoHold.DEPOSIT_HELD_OPTION = "Deposit-held"
 CargoHold.WITHDRAW = "Withdraw"
 CargoHold.DEPOSIT = "Deposit"
+CargoHold.DISMISS_OPTION = "Dismiss"
 CargoHold.STEPS = { 10, 5, 1 }
 CargoHold.WAIT_MS = 4000
 CargoHold.WALK_MS = 12000
@@ -204,8 +206,27 @@ function CargoHold.withdraw(item: number, amount: number?): boolean
 	return true
 end
 
+function CargoHold.dismiss_notice(): boolean
+	local button = Host.widget(CargoHold.INVENTORY_GROUP, CargoHold.NOTICE_DISMISS)
+	if button == nil or button.hidden then
+		return true
+	end
+	if
+		Interact.with(button, CargoHold.DISMISS_OPTION, nil, false)
+		and wait(function(): boolean
+			local shown = Host.widget(CargoHold.INVENTORY_GROUP, CargoHold.NOTICE_DISMISS)
+			return shown == nil or shown.hidden
+		end)
+	then
+		return true
+	end
+	Log.log("CargoHold", "couldn't dismiss the notice over the inventory")
+	return false
+end
+
 function CargoHold.deposit(item: number, amount: number?): boolean
 	return CargoHold.open()
+		and CargoHold.dismiss_notice()
 		and move(
 			CargoHold.DEPOSIT,
 			CargoHold.INVENTORY_GROUP,
