@@ -207,7 +207,7 @@ fn approve(
             Ok(())
         }
         Reply::Answered(_) => Err(format!(
-            "The user declined to spend credits on {}. Nothing was started. Don't try again unless they ask for it.",
+            "The user declined to spend CREDIT on {}. Nothing was started. Don't try again unless they ask for it.",
             script.title
         )),
         Reply::Unanswered => Err(format!(

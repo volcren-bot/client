@@ -75,7 +75,7 @@ const MIN_VALUE_MAX: f64 = 2_147_483_647.0;
 const LABEL_TOOLTIP: &str = "What identifies the account in each message. The account's real name is never sent: a saved account shows the name you gave it under accounts/, and any other account the start of its hash.";
 
 const LOG_LINES_TOOLTIP: &str = "How many lines each output tab keeps. A tab lays out all of its lines again whenever one is added, so more lines cost more CPU and memory.";
-const AGENT_CREDITS_TOOLTIP: &str = "Agents can run store scripts through the MCP server. Unless this is on, a window asks you each time one would cost credits. With it on, agents may start premium scripts when you don't expect it.";
+const AGENT_CREDITS_TOOLTIP: &str = "Agents can run store scripts through the MCP server. Unless this is on, a window asks you each time one would cost CREDIT. With it on, agents may start premium scripts when you don't expect it.";
 const UI_FONT_TOOLTIP: &str = "The font of the pages, buttons and labels. The output, the editor, the terminal and the inspectors stay monospace.";
 
 #[derive(Clone)]
@@ -556,7 +556,7 @@ impl LoaderApp {
             .collect();
         if let Some(username) = self.auth.me().map(|me| me.username.clone()) {
             let allowed = Checkbox::new("agent-credits")
-                .label("Let agents spend my credits without asking")
+                .label("Let agents spend my CREDIT without asking")
                 .small()
                 .checked(crate::approval::always_allowed(&username))
                 .on_click(cx.listener(move |app, on: &bool, _, cx| {

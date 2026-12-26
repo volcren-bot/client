@@ -23,7 +23,7 @@ use crate::ui::{theme, widgets};
 pub const COMMAND: &str = "approve";
 const ANSWER_WITHIN: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(200);
-const DONT_ASK: &str = "Don't ask me again, I understand agents will be able to spend my credits with premium scripts and they may do it when I don't expect against my will";
+const DONT_ASK: &str = "Don't ask me again, I understand agents will be able to spend my CREDIT with premium scripts and they may do it when I don't expect against my will";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ask {
@@ -227,7 +227,7 @@ impl Render for Approval {
                     .max_w(px(WIDTH))
                     .gap(px(10.0))
                     .p(px(16.0))
-                    .child(widgets::heading("An agent wants to spend your credits"))
+                    .child(widgets::heading("An agent wants to spend your CREDIT"))
                     .child(format!(
                         "It asks to run {} on {}. This is billed to your account for as long as the script runs.",
                         self.ask.script, self.ask.client
@@ -249,7 +249,7 @@ impl Render for Approval {
                         div()
                             .flex()
                             .gap(theme::ITEM_GAP)
-                            .child(button("run", "Run and spend credits", true, cx))
+                            .child(button("run", "Run and spend CREDIT", true, cx))
                             .child(button("decline", "Don't run", false, cx)),
                     ),
             )

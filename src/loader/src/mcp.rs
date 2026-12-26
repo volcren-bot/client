@@ -45,7 +45,7 @@ Scripts:
 - print() output comes back to you. Keep scripts small, check the result, then continue.
 - Bank PINs: never type a PIN or click the keypad. The loader keeps each account's PIN (its Accounts page) and enters it for any run: Bankmain.open and open_bank enter it when the keypad shows, and BankpinKeypad.enter does it for a keypad already open. If it says no PIN is saved, ask the user to save it there.
 - Travel: Walker.walk (and the travel action) picks teleports, ships, doors and shortcuts the account can use and the user hasn't turned off on the account's Transportation tab in the loader. Plan first with travel_plan, or Transports.choose and Walker.plan in a script.
-- Store scripts: a premium one, or a second script running at once, spends the user's credits, so the loader shows the user a window to approve it. Run one only when the user asked for it or picked it from your suggestion, tell them to look for the window, and if they decline don't try again.
+- Store scripts: a premium one, or a second script running at once, spends the user's CREDIT, so the loader shows the user a window to approve it. Run one only when the user asked for it or picked it from your suggestion, tell them to look for the window, and if they decline don't try again.
 - Runs act on the user's real account. Ask the user before anything that spends coins, trades, uses the Grand Exchange, drops or alchs valuable items, or is otherwise risky. Stop runs you no longer need; all runs stop when you exit.";
 
 struct Saved {
@@ -343,7 +343,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "run_store_script",
-            "Runs an official store script on a client and returns its output once it ends or the wait runs out. It keeps running, and being billed, after that: use run_output and stop_run. When it costs credits, the loader first shows the user a window to approve it, and this waits up to 2 minutes for the answer.",
+            "Runs an official store script on a client and returns its output once it ends or the wait runs out. It keeps running, and being billed, after that: use run_output and stop_run. When it costs CREDIT, the loader first shows the user a window to approve it, and this waits up to 2 minutes for the answer.",
             json!({
                 "pid": pid,
                 "script": { "type": "string", "description": "The script's id, from store_scripts." },

@@ -138,7 +138,7 @@ impl Server {
             ),
             ("POST", "/launcher/sessions") if self.start_status == 402 => Reply::json(
                 402,
-                json!({ "error": "Not enough credits.", "required": 30_000 }),
+                json!({ "error": "Not enough CREDIT.", "required": 30_000 }),
             ),
             ("POST", "/launcher/sessions") => {
                 let checksum = |name: &str, text: &str| {
