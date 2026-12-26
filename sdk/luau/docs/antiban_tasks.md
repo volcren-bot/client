@@ -174,7 +174,7 @@ Definition:
 function Tasks.small_camera_rotation(async: boolean?)
 ```
 
-Rotates the yaw by a gaussian angle (mean 15, std 45 degrees), left, right or not at all (a third each).
+Rotates the yaw by a gaussian angle (mean 15, std 45 degrees), left or right.
 
 Example:
 
@@ -190,7 +190,7 @@ Definition:
 function Tasks.large_camera_rotation()
 ```
 
-Rotates the yaw by a gaussian angle (mean 30, std 360 degrees), left, right or not at all. Blocks.
+Rotates the yaw by a gaussian angle (mean 30, std 360 degrees), left or right. Blocks.
 
 Example:
 

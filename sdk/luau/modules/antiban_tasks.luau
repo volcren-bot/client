@@ -163,6 +163,10 @@ function Tasks.random_right_click()
 	Minimenu.close()
 end
 
+local function random_sign(): number
+	return if Random.chance(0.5) then 1 else -1
+end
+
 local function rotate_camera(radians: number, async: boolean?)
 	local current = Camera.yaw_degrees()
 	if current == nil then
@@ -186,7 +190,7 @@ function Tasks.tiny_camera_rotation()
 		Log.log("Antiban", "the camera isn't readable")
 		return
 	end
-	Camera.set_yaw_degrees_async(current + Random.int(5, 20) * (if Random.chance(0.5) then 1 else -1))
+	Camera.set_yaw_degrees_async(current + Random.int(5, 20) * random_sign())
 end
 
 function Tasks.small_camera_rotation(async: boolean?)
@@ -194,7 +198,7 @@ function Tasks.small_camera_rotation(async: boolean?)
 		return
 	end
 	Log.log("Antiban", "Small camera rotation")
-	rotate_camera(Random.gauss(math.pi / 12, math.pi / 4) * Random.int(-1, 1), async)
+	rotate_camera(Random.gauss(math.pi / 12, math.pi / 4) * random_sign(), async)
 end
 
 local function apply_range(
@@ -292,7 +296,7 @@ function Tasks.large_camera_rotation()
 		return
 	end
 	Log.log("Antiban", "Large camera rotation")
-	rotate_camera(Random.gauss(math.pi / 6, 2 * math.pi) * Random.int(-1, 1))
+	rotate_camera(Random.gauss(math.pi / 6, 2 * math.pi) * random_sign())
 end
 
 local function spread_target(current: number, min: number, max: number, least: number): number?
@@ -399,11 +403,14 @@ local function generate_swivel_points(
 		for i = 2, #pts - 1, 35 do
 			table.insert(
 				ctrl,
-				Point.new(pts[i].x + Random.int(-jitter, jitter), pts[i].y + Random.int(-jitter, jitter))
+				Point.new(pts[i].x + Random.int(-jitter, jitter + 1), pts[i].y + Random.int(-jitter, jitter + 1))
 			)
 		end
 		local last = pts[#pts]
-		table.insert(ctrl, Point.new(last.x + Random.int(-jitter, jitter), last.y + Random.int(-jitter, jitter)))
+		table.insert(
+			ctrl,
+			Point.new(last.x + Random.int(-jitter, jitter + 1), last.y + Random.int(-jitter, jitter + 1))
+		)
 
 		local t = 0
 		while t <= 1 do

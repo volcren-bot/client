@@ -46,7 +46,7 @@ Definition:
 ```luau
 function Random.int(lo: number, hi: number): number
 ```
-Uniform integer in `[lo, hi)` (truncated `float`).
+Uniform integer in `[lo, hi)`, negative bounds included. `hi` is never returned, so a symmetric spread is `Random.int(-n, n + 1)`.
 
 Example:
 ```luau

@@ -31,7 +31,7 @@ function Random.float(lo: number, hi: number): number
 end
 
 function Random.int(lo: number, hi: number): number
-	return Random.trunc(Random.float(lo, hi))
+	return math.floor(Random.float(lo, hi))
 end
 
 function Random.range(lo: number, hi: number): number

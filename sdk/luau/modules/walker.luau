@@ -874,7 +874,7 @@ local function steer(
 		return false
 	end
 	local noise = Walker.STEER_NOISE_DEGREES
-	local degrees = bearing + Random.int(-noise, noise)
+	local degrees = bearing + Random.int(-noise, noise + 1)
 	debug(
 		`aiming the camera at {math.round(target.x)}, {math.round(target.y)}: {math.floor(degrees % 360)} deg, {math.round(
 			off
