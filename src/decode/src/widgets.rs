@@ -310,6 +310,175 @@ fn action_at(memory: &impl Memory, component: u64) -> Option<String> {
         .then(|| String::from_utf8_lossy(text).into_owned())
 }
 
+const CLICK_HANDLER: u64 = 0x388;
+const HANDLER_ARGS: u64 = 0x8;
+const HANDLER_ARG_KIND: u64 = 0x20;
+const INT_ARG: u8 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Option,
+    Script(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Button {
+    pub id: i32,
+    pub index: i32,
+    pub press: Press,
+}
+
+fn press_of(memory: &impl Memory, component: u64) -> Option<Press> {
+    if (1..=10).contains(&memory.i32(component + ACTION_COUNT)?) {
+        return Some(Press::Option);
+    }
+    let handler = component + CLICK_HANDLER;
+    if memory.i32(handler)? != 1 {
+        return None;
+    }
+    let script = memory.ptr(handler + HANDLER_ARGS)?;
+    (byte(memory, script + HANDLER_ARG_KIND)? == INT_ARG)
+        .then(|| memory.i32(script))?
+        .map(Press::Script)
+}
+
+fn contains(widget: &Widget, [x, y]: [i32; 2]) -> bool {
+    (widget.x..widget.x + widget.width).contains(&x)
+        && (widget.y..widget.y + widget.height).contains(&y)
+}
+
+fn shows<M: Memory>(tree: &Tree<M>, root: i32, component: u64, at: [i32; 2]) -> Option<bool> {
+    let mut current = component;
+    for _ in 0..MAX_DEPTH {
+        let widget = widget_at(tree, current, place(tree, current, root)?)?;
+        if widget.hidden || !contains(&widget, at) {
+            return Some(false);
+        }
+        if widget.parent == -1 {
+            return Some(true);
+        }
+        current = tree.component(widget.parent)?;
+    }
+    None
+}
+
+const WHEEL_HANDLER: u64 = 0x700;
+const HANDLER_ARG_SIZE: u64 = 0x28;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollBar {
+    pub bar: i32,
+    pub layer: i32,
+    pub top: i32,
+    pub height: i32,
+    pub view: i32,
+    pub content: i32,
+    pub scroll: i32,
+}
+
+fn wheel_target(memory: &impl Memory, component: u64, script: i32) -> Option<[i32; 2]> {
+    let handler = component + WHEEL_HANDLER;
+    if memory.i32(handler)? < 3 {
+        return None;
+    }
+    let args = memory.ptr(handler + HANDLER_ARGS)?;
+    let arg = |index: u64| memory.i32(args + index * HANDLER_ARG_SIZE);
+    (arg(0)? == script).then_some([arg(1)?, arg(2)?])
+}
+
+pub fn scroll_bar_at(
+    memory: &impl Memory,
+    layout: &InterfaceLayout,
+    root: i32,
+    group: i32,
+    script: i32,
+    at: [i32; 2],
+) -> Option<(ScrollBar, bool)> {
+    let tree = Tree::open(memory, layout)?;
+    (0..group_size(&tree, group)?)
+        .rev()
+        .filter_map(|child| {
+            let component = tree.component(group << 16 | child as i32)?;
+            wheel_target(memory, component, script)
+        })
+        .find_map(|[bar, layer]| {
+            let over = |id| shows(&tree, root, tree.component(id)?, at);
+            let on_bar = over(bar)?;
+            (on_bar || over(layer)?)
+                .then(|| read_scroll_bar(&tree, root, [bar, layer]))?
+                .map(|found| (found, on_bar))
+        })
+}
+
+fn read_scroll_bar<M: Memory>(
+    tree: &Tree<M>,
+    root: i32,
+    [bar, layer]: [i32; 2],
+) -> Option<ScrollBar> {
+    let widget = |id: i32| {
+        let component = tree.component(id)?;
+        widget_at(tree, component, place(tree, component, root)?)
+    };
+    let (bar, layer) = (widget(bar)?, widget(layer)?);
+    Some(ScrollBar {
+        bar: bar.id,
+        layer: layer.id,
+        top: bar.y,
+        height: bar.height,
+        view: layer.height,
+        content: layer.scroll_height,
+        scroll: layer.scroll_y,
+    })
+}
+
+pub fn scroll_bar(
+    memory: &impl Memory,
+    layout: &InterfaceLayout,
+    root: i32,
+    parts: [i32; 2],
+) -> Option<ScrollBar> {
+    read_scroll_bar(&Tree::open(memory, layout)?, root, parts)
+}
+
+pub fn button_at(
+    memory: &impl Memory,
+    layout: &InterfaceLayout,
+    root: i32,
+    group: i32,
+    at: [i32; 2],
+) -> Option<Button> {
+    let tree = Tree::open(memory, layout)?;
+    let mut found = None;
+    let mut cover = |component: u64, widget: &Widget| {
+        let press = press_of(memory, component);
+        if press.is_some()
+            || byte(memory, component + DETAIL_NO_CLICK_THROUGH).is_some_and(|flag| flag != 0)
+        {
+            found = press.map(|press| Button {
+                id: widget.id,
+                index: widget.index,
+                press,
+            });
+        }
+    };
+    for child in 0..group_size(&tree, group)? {
+        let Some(component) = tree.component(group << 16 | child as i32) else {
+            continue;
+        };
+        if shows(&tree, root, component, at) != Some(true) {
+            continue;
+        }
+        let placed = place(&tree, component, root)?;
+        cover(component, &widget_at(&tree, component, placed)?);
+        for (widget, component) in dynamic_children(&tree, component, placed).unwrap_or_default() {
+            if !widget.hidden && contains(&widget, at) {
+                cover(component, &widget);
+            }
+        }
+    }
+    found
+}
+
 const TEXT: i32 = 4;
 const MAX_CHILDREN: u64 = 1 << 14;
 
@@ -870,6 +1039,33 @@ mod tests {
             (0xf0f000, false)
         );
         assert_eq!(find_children(&m, &LAYOUT, 165, 378, 72), Some(Vec::new()));
+    }
+
+    #[test]
+    fn finds_the_button_under_a_point() {
+        let mut m = lobby();
+        let c57 = component_of(&m, 378, 57);
+        let place = find_widget(&m, &LAYOUT, 165, 378, 57).unwrap();
+        let (entries, option, header, script) = (0x80_0000, 0x81_0000, 0x82_0000, 0x83_0000);
+        m.put_u64(c57 + LAYOUT.children as u64, 2);
+        m.put_u64(c57 + LAYOUT.children as u64 + CHILDREN_DATA as u64, entries);
+        m.put_u64(entries + ENTRY_COMPONENT as u64, option);
+        m.put_u64(entries + ENTRY_SIZE as u64 + ENTRY_COMPONENT as u64, header);
+        let id = 378 << 16 | 57;
+        dynamic_child(&mut m, option, id, 0, (0, 0), "", false);
+        dynamic_child(&mut m, header, id, 1, (0, 16), "", false);
+        m.put_i32(option + ACTION_COUNT, 1);
+        m.put_i32(header + ACTION_COUNT, 0);
+        m.put_i32(header + CLICK_HANDLER, 1);
+        m.put_u64(header + CLICK_HANDLER + HANDLER_ARGS, script);
+        m.put_i32(script, 7471);
+        m.put(script + HANDLER_ARG_KIND, &[INT_ARG]);
+
+        let at = |y: i32| button_at(&m, &LAYOUT, 165, 378, [place.x + 2, place.y + y]);
+        let button = |index, press| Some(Button { id, index, press });
+        assert_eq!(at(2), button(0, Press::Option));
+        assert_eq!(at(18), button(1, Press::Script(7471)));
+        assert_eq!(at(-1), None);
     }
 
     #[test]

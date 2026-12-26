@@ -6,13 +6,17 @@ mod external;
 mod flame;
 #[cfg(feature = "control-gallery")]
 mod gallery;
+mod game_scroll;
 mod hand;
+mod mount;
 mod overview;
 #[cfg_attr(not(feature = "control-gallery"), allow(dead_code))]
 mod panel;
 mod raised;
 mod renderer;
 mod script;
+mod server_switch;
+mod settings_link;
 mod strip;
 mod typing;
 mod volcren;
@@ -22,7 +26,8 @@ pub use external::{close as close_external, create as create_external};
 pub use hand::is_press;
 pub use renderer::hidden_names;
 pub use strip::{
-    after_scripts, hook, on_script, on_script_mouse, on_user_mouse, switching, unhook,
+    after_scripts, between_packets, hook, on_script, on_script_mouse, on_user_mouse, switching,
+    unhook,
 };
 pub use typing::{on_char, on_key};
 

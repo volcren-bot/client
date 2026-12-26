@@ -23,15 +23,19 @@ pub mod op {
     pub const INT: i32 = 0;
     pub const STRING: i32 = 3;
     pub const JUMP: i32 = 6;
+    pub const IF_EQUAL: i32 = 8;
     pub const RETURN: i32 = 21;
     pub const LOAD_LOCAL: i32 = 33;
     pub const STORE_LOCAL: i32 = 34;
+    pub const JOIN: i32 = 37;
     pub const CALL: i32 = 40;
     pub const CREATE: i32 = 100;
     pub const DELETE: i32 = 101;
     pub const DELETE_CHILDREN: i32 = 102;
+    pub const FIND: i32 = 200;
     pub const SET_POSITION: i32 = 1000;
     pub const SET_SIZE: i32 = 1001;
+    pub const SET_HIDDEN: i32 = 1003;
     pub const SET_BLOCKS_CLICKS: i32 = 1005;
     pub const SET_COLOR: i32 = 1101;
     pub const SET_FILLED: i32 = 1102;
@@ -52,10 +56,13 @@ pub mod op {
     pub const ON_MOUSE_LEAVE: i32 = 1404;
     pub const ON_CLICK: i32 = 1409;
     pub const ON_MOUSE_OVER: i32 = 1412;
+    pub const PRESS: i32 = 2928;
+    pub const ENUM_VALUE: i32 = 3408;
     pub const ADD: i32 = 4000;
     pub const SUBTRACT: i32 = 4001;
     pub const DIVIDE: i32 = 4003;
     pub const TEXT_WIDTH: i32 = 4109;
+    pub const RECORD_FIELD: i32 = 6516;
 }
 
 type TextSlot = [u8; INLINE_TEXT + 1];
@@ -101,6 +108,14 @@ impl Code {
 
     pub fn position(&mut self, at: [i32; 2], modes: [i32; 2]) -> &mut Self {
         self.ints(&at).ints(&modes).run(op::SET_POSITION)
+    }
+
+    pub fn when_equal(&mut self, value: i32, then: Self) -> &mut Self {
+        self.int(value)
+            .op(op::IF_EQUAL, 1)
+            .op(op::JUMP, then.0.len() as i32);
+        self.0.extend(then.0);
+        self
     }
 
     pub fn create(&mut self, component: i32, kind: i32, slot: i32) -> &mut Self {
@@ -346,6 +361,29 @@ mod tests {
             Script::read(alone.pair.as_ref()[1]).unwrap().ops,
             [op::INT, op::STRING, op::RETURN]
         );
+    }
+
+    #[test]
+    fn a_condition_jumps_past_its_code() {
+        let mut then = Code::default();
+        then.int(5).string("shown");
+        let mut code = Code::default();
+        code.when_equal(1, then).int(9);
+        let built = base().only(&code);
+        let read = Script::read(built.pair.as_ref()[1]).unwrap();
+        assert_eq!(
+            read.ops,
+            [
+                op::INT,
+                op::IF_EQUAL,
+                op::JUMP,
+                op::INT,
+                op::STRING,
+                op::INT,
+                op::RETURN
+            ]
+        );
+        assert_eq!(read.ints, [1, 1, 2, 5, 0, 9, 0]);
     }
 
     #[test]

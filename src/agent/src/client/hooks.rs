@@ -52,11 +52,11 @@ use super::offsets::{
     find_lowest_plane, find_menu, find_menu_click, find_menu_editor, find_menu_filters,
     find_menu_layout, find_menu_open, find_menu_order, find_menu_settings, find_menu_swaps,
     find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons, find_npc_model,
-    find_packet_layouts, find_packet_names, find_packets, find_projectiles, find_projection,
-    find_render, find_run_energy, find_scene, find_script_lookup, find_script_runs, find_selection,
-    find_skills, find_spot_anims, find_sprite_lookup, find_tick_count, find_varc_setters,
-    find_varcs, find_varps, find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError,
-    World,
+    find_packet_layouts, find_packet_names, find_packets, find_panels, find_projectiles,
+    find_projection, find_render, find_run_energy, find_scene, find_script_lookup,
+    find_script_runs, find_selection, find_skills, find_spot_anims, find_sprite_lookup,
+    find_tick_count, find_varc_setters, find_varcs, find_varps, find_world_select, guarded,
+    NamedPacket, PacketAnchors, Pe, ScanError, World,
 };
 use super::state::{LayoutMap, LAYOUT_MAP};
 use super::unload::HookCall;
@@ -1013,7 +1013,21 @@ unsafe fn find_offsets() {
         let sprites = sprite
             .and_then(|field| found("Sprite lookup", guarded(|| find_sprite_lookup(pe, field))));
         if let (Some(scripts), Some(sprites)) = (scripts, sprites) {
-            super::plugins::hook(module_base + scripts as u64, module_base + sprites as u64);
+            let panels = match (interfaces, packets) {
+                (Some(interfaces), Some(packets)) => found(
+                    "Panel functions",
+                    guarded(|| find_panels(pe, interfaces.sub_interfaces, packets.receive)),
+                ),
+                _ => None,
+            };
+            super::plugins::hook(
+                module_base + scripts as u64,
+                module_base + sprites as u64,
+                panels.map(|panels| {
+                    [panels.open, panels.close, panels.sent_clicks]
+                        .map(|function| module_base + function as u64)
+                }),
+            );
         }
     }
     if let Some(rule) = varc_setters {

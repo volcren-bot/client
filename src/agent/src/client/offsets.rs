@@ -27,6 +27,7 @@ mod model;
 mod packet_layouts;
 mod packet_names;
 mod packets;
+mod panels;
 mod projectiles;
 mod projection;
 mod render;
@@ -65,6 +66,7 @@ pub use model::{
 pub use packet_layouts::{find_packet_layouts, PacketLayouts};
 pub use packet_names::{find_packet_names, NamedPacket, PacketAnchors};
 pub use packets::{find_packets, Packets, BUFFER_SIZE};
+pub use panels::find_panels;
 pub use projectiles::find_projectiles;
 pub use projection::find_projection;
 pub use render::{find_render, Render};
@@ -1590,6 +1592,7 @@ pub fn find_interfaces(pe: &Pe) -> Result<Interfaces, ScanError> {
 #[cfg(test)]
 mod tests {
     use super::menu::{MenuClick, Selection};
+    use super::panels::Panels;
     use super::projection::Projection;
     use super::spot_anims::SpotAnims;
     use super::values::{
@@ -2309,6 +2312,31 @@ mod tests {
                 "{}",
                 build.display()
             );
+        });
+    }
+
+    #[test]
+    fn finds_the_panel_functions_in_archived_builds() {
+        for_each_archived_build(|build, pe| {
+            let interfaces = found("interfaces", build, find_interfaces(pe));
+            let packets = found("packets", build, find_packets(pe));
+            let panels = found(
+                "panels",
+                build,
+                find_panels(pe, interfaces.sub_interfaces, packets.receive),
+            );
+            if build.to_string_lossy().contains("osclient-243.1") {
+                assert_eq!(
+                    panels,
+                    Panels {
+                        open: 0x86ea0,
+                        close: 0x87090,
+                        ..panels
+                    },
+                    "{}",
+                    build.display()
+                );
+            }
         });
     }
 

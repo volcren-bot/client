@@ -12,7 +12,10 @@ use std::{
 
 use decode::{
     state::{root_interface, ui_scale},
-    widgets::{find_children, find_widget, sub_interfaces, Widget},
+    widgets::{
+        button_at, find_children, find_widget, scroll_bar, scroll_bar_at, sub_interfaces, Button,
+        Press, ScrollBar, Widget,
+    },
 };
 use ipc::{
     input::SWITCH_CLICK,
@@ -38,41 +41,75 @@ use super::{
     },
     built_in,
     controls::{Click, Control, Drag},
-    external,
+    external, game_scroll,
     hand::{self, inside, is_press, packed, Hand, SCRIPT, USER},
+    mount,
     panel::{
         box_children, close_list, scroll_box, scroll_by, scroll_to_top, scrolled, Drawing, Panel,
     },
     raised::Sign,
     script::{op, Built, Code, Script, Shared},
-    typing, Icon, Plugin,
+    server_switch, settings_link, typing, Icon, Plugin,
 };
 
 const POPOUT: i32 = 728;
 const ENTRIES: u16 = 6;
-const ENTRIES_ID: i32 = POPOUT << 16 | ENTRIES as i32;
+pub const ENTRIES_ID: i32 = POPOUT << 16 | ENTRIES as i32;
 const CONTENT: u16 = 9;
 const CONTENT_ID: i32 = POPOUT << 16 | CONTENT as i32;
 pub const CONTENT_SIZE: [i32; 2] = [264, 490];
+
+const FIRST_GAME: i32 = 1000;
+const GAME_ENTRIES: [GameEntry; 3] = [
+    GameEntry {
+        panel: 729,
+        record: 3742,
+    },
+    GameEntry {
+        panel: 650,
+        record: 4531,
+    },
+    GameEntry {
+        panel: 894,
+        record: 1107,
+    },
+];
+const GAME_SLOTS: i32 = 8;
+const GAME_LIST: i32 = 4067;
+const RECORD_KEY: i32 = 105;
+const RECORD_VALUE: i32 = 74;
+const NAME_FIELD: i32 = 1413;
+const ICON_FIELD: i32 = 1412;
 
 const REDRAW_SCRIPT: i32 = 5354;
 const STRIP_SCRIPT: i32 = 5355;
 const ENTRIES_SCRIPT: i32 = 5356;
 const HOVER_SCRIPT: i32 = 244;
 const STRIP_MOUNTED_CHECK: usize = 116;
+const STRIP_SHOWN_CALL: usize = 24;
+const SHOWN_SCRIPT: i32 = 5357;
+const SHOWN_SETTING: usize = 28;
+const SHOWN_ANY_ENTRY: usize = 34;
 const ENTRIES_END: usize = 96;
 const ENTRIES_TOP_LOCAL: i32 = 2;
+const ENTRIES_RECORD_LOCAL: i32 = 3;
 const ENTRY_SIZE: i32 = 30;
 const ENTRY_STEP: i32 = 36;
 
+const FIRST_GAME_SLOT: i32 = 90;
 const FIRST_SLOT: i32 = 100;
 const FIRST_SPRITE: i32 = 60_000;
 const PANEL_SCRIPT: i32 = 60_000;
+const SETTINGS_SCRIPT: i32 = 60_001;
+const CODE_SCRIPT: i32 = 60_002;
+const ALWAYS_SHOWN_SCRIPT: i32 = 60_003;
+const FIRST_GAME_CLICK: i32 = 60_090;
+const LAST_GAME_CLICK: i32 = FIRST_GAME_CLICK + GAME_ENTRIES.len() as i32 - 1;
 const FIRST_ENTRY_CLICK: i32 = 60_100;
 const FIRST_CONTROL_CLICK: i32 = 61_000;
 const LAST_CONTROL_CLICK: i32 = FIRST_CONTROL_CLICK + u16::MAX as i32;
 
-const NONE: i32 = -1;
+pub const NONE: i32 = -1;
 const SWITCH_TIMEOUT_MS: u64 = 3000;
 const CLICK_STEPS: [(u64, u32, usize); 4] = [
     (260, WM_MOUSEMOVE, 0),
@@ -116,8 +153,14 @@ static NEXT_PREPARE: AtomicU64 = AtomicU64::new(0);
 static NEXT_REFRESH: AtomicU64 = AtomicU64::new(0);
 static OWN_SPRITES: Mutex<Vec<OwnSprite>> = Mutex::new(Vec::new());
 static PRESSED_AT: AtomicU64 = AtomicU64::new(0);
+static NEXT_CODE: Mutex<Option<Code>> = Mutex::new(None);
 static DRAG: Mutex<Option<Dragging>> = Mutex::new(None);
 static HOLD: Mutex<Option<Holding>> = Mutex::new(None);
+
+struct GameEntry {
+    panel: i32,
+    record: i32,
+}
 
 struct Holding {
     press: Click,
@@ -209,6 +252,8 @@ struct Strip {
     entries: Script,
     click: Shared<Built>,
     open: Shared<Built>,
+    closed: Shared<Built>,
+    always_shown: Shared<Built>,
     drawn: Mutex<Drawn>,
 }
 
@@ -229,7 +274,7 @@ impl Drawn {
     }
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
@@ -252,7 +297,26 @@ fn plugin(index: i32) -> Option<Arc<dyn Plugin>> {
     plugins().into_iter().nth(usize::try_from(index).ok()?)
 }
 
+fn game_entry(index: i32) -> Option<&'static GameEntry> {
+    GAME_ENTRIES.get(usize::try_from(index.checked_sub(FIRST_GAME)?).ok()?)
+}
+
+fn known(index: i32) -> bool {
+    game_entry(index).is_some() || plugin(index).is_some()
+}
+
+fn slot_entry(slot: i32) -> i32 {
+    if slot >= FIRST_SLOT {
+        slot - FIRST_SLOT
+    } else {
+        slot - FIRST_GAME_SLOT + FIRST_GAME
+    }
+}
+
 fn external_index(index: i32) -> Option<usize> {
+    if game_entry(index).is_some() {
+        return None;
+    }
     usize::try_from(index).ok()?.checked_sub(built_in().len())
 }
 
@@ -269,40 +333,120 @@ fn follow_open(before: &[Arc<external::External>]) {
     OPEN.store(index, Ordering::Relaxed);
 }
 
+fn add_to_top(code: &mut Code, size: i32) {
+    code.op(op::LOAD_LOCAL, ENTRIES_TOP_LOCAL)
+        .int(size)
+        .run(op::ADD)
+        .op(op::STORE_LOCAL, ENTRIES_TOP_LOCAL);
+}
+
+fn move_to_top(code: &mut Code) {
+    code.int(0)
+        .op(op::LOAD_LOCAL, ENTRIES_TOP_LOCAL)
+        .ints(&[1, 0])
+        .run(op::SET_POSITION);
+}
+
+fn button(code: &mut Code, open: bool, click: i32) {
+    code.action(if open { "Close" } else { "Open" })
+        .size([ENTRY_SIZE; 2], [0, 0]);
+    move_to_top(code);
+    for (transparency, event) in [(128, op::ON_MOUSE_OVER), (0, op::ON_MOUSE_LEAVE)] {
+        code.ints(&[
+            HOVER_SCRIPT,
+            0x8000_0003_u32 as i32,
+            0x8000_0005_u32 as i32,
+            transparency,
+            -1,
+        ])
+        .string("iiii")
+        .run(event);
+    }
+    code.on_click(click);
+}
+
+fn plugin_button(code: &mut Code, index: i32, plugin: &dyn Plugin, open: i32) {
+    code.create(ENTRIES_ID, op::GRAPHIC, FIRST_SLOT + index)
+        .name(plugin.name())
+        .int(icon_sprite(plugin.icon()))
+        .run(op::SET_GRAPHIC);
+    button(code, index == open, FIRST_ENTRY_CLICK + index);
+    add_to_top(code, ENTRY_STEP);
+}
+
+fn own_game_button(slot: i32, open: i32) -> Code {
+    let mut code = Code::default();
+    code.int(1)
+        .run(op::SET_HIDDEN)
+        .create(ENTRIES_ID, op::GRAPHIC, FIRST_GAME_SLOT + slot)
+        .string("<col=ff9040>")
+        .op(op::LOAD_LOCAL, ENTRIES_RECORD_LOCAL)
+        .int(NAME_FIELD)
+        .run(op::RECORD_FIELD)
+        .string("</col>")
+        .op(op::JOIN, 3)
+        .run(op::SET_NAME)
+        .op(op::LOAD_LOCAL, ENTRIES_RECORD_LOCAL)
+        .int(ICON_FIELD)
+        .run(op::RECORD_FIELD)
+        .run(op::SET_GRAPHIC);
+    button(
+        &mut code,
+        FIRST_GAME + slot == open,
+        FIRST_GAME_CLICK + slot,
+    );
+    code
+}
+
+fn game_button(code: &mut Code, slot: i32, open: i32, server_open: i32) {
+    let mut placed = Code::default();
+    if mount::popout_hidden() {
+        placed.int(1).run(op::SET_HIDDEN);
+        code.ints(&[ENTRIES_ID, slot])
+            .run(op::FIND)
+            .when_equal(1, placed);
+        return;
+    }
+    move_to_top(&mut placed);
+    let own = game_entry(FIRST_GAME + slot).filter(|_| mount::ready() && slot + 1 != server_open);
+    if let Some(entry) = own {
+        placed
+            .ints(&[RECORD_KEY, RECORD_VALUE, GAME_LIST, slot + 1])
+            .run(op::ENUM_VALUE)
+            .op(op::STORE_LOCAL, ENTRIES_RECORD_LOCAL)
+            .op(op::LOAD_LOCAL, ENTRIES_RECORD_LOCAL)
+            .when_equal(entry.record, own_game_button(slot, open));
+    }
+    add_to_top(&mut placed, ENTRY_STEP);
+    code.ints(&[ENTRIES_ID, slot])
+        .run(op::FIND)
+        .when_equal(1, placed);
+}
+
 fn entries(open: i32, removing: bool) -> Code {
     let mut code = Code::default();
     let plugins = if removing { Vec::new() } else { plugins() };
-    for index in plugins.len()..built_in().len() + MAX_PLUGINS {
-        code.create(ENTRIES_ID, op::GRAPHIC, FIRST_SLOT + index as i32)
-            .run(op::DELETE);
+    let unused = plugins.len() as i32..(built_in().len() + MAX_PLUGINS) as i32;
+    let replaced = 0..GAME_ENTRIES.len() as i32;
+    for slot in unused
+        .map(|index| FIRST_SLOT + index)
+        .chain(replaced.map(|slot| FIRST_GAME_SLOT + slot))
+    {
+        code.create(ENTRIES_ID, op::GRAPHIC, slot).run(op::DELETE);
     }
-    for (index, plugin) in (0..).zip(&plugins) {
-        code.create(ENTRIES_ID, op::GRAPHIC, FIRST_SLOT + index);
-        code.name(plugin.name())
-            .action(if index == open { "Close" } else { "Open" })
-            .size([ENTRY_SIZE; 2], [0, 0])
-            .int(0)
-            .op(op::LOAD_LOCAL, ENTRIES_TOP_LOCAL)
-            .ints(&[1, 0])
-            .run(op::SET_POSITION)
-            .int(icon_sprite(plugin.icon()))
-            .run(op::SET_GRAPHIC);
-        for (transparency, event) in [(128, op::ON_MOUSE_OVER), (0, op::ON_MOUSE_LEAVE)] {
-            code.ints(&[
-                HOVER_SCRIPT,
-                0x8000_0003_u32 as i32,
-                0x8000_0005_u32 as i32,
-                transparency,
-                -1,
-            ])
-            .string("iiii")
-            .run(event);
+    if !removing {
+        let server_open = mount::server_open().unwrap_or(0);
+        code.int(0).op(op::STORE_LOCAL, ENTRIES_TOP_LOCAL);
+        let mut buttons = (0..).zip(&plugins);
+        for (index, plugin) in buttons.by_ref().take(built_in().len()) {
+            plugin_button(&mut code, index, plugin.as_ref(), open);
         }
-        code.on_click(FIRST_ENTRY_CLICK + index)
-            .op(op::LOAD_LOCAL, ENTRIES_TOP_LOCAL)
-            .int(ENTRY_STEP)
-            .run(op::ADD)
-            .op(op::STORE_LOCAL, ENTRIES_TOP_LOCAL);
+        for slot in 0..GAME_SLOTS {
+            game_button(&mut code, slot, open, server_open);
+        }
+        for (index, plugin) in buttons {
+            plugin_button(&mut code, index, plugin.as_ref(), open);
+        }
     }
     code.op(op::CALL, PANEL_SCRIPT);
     code
@@ -318,11 +462,55 @@ fn scaled_content() -> Option<Widget> {
     Some(content()?.scaled(ui_scale(&OwnMemory, layout()?)?))
 }
 
+fn unscaled(at: [i32; 2]) -> Option<[i32; 2]> {
+    let scale = ui_scale(&OwnMemory, layout()?)?;
+    Some(at.map(|at| ((at as f32 + 0.5) / scale).floor() as i32))
+}
+
 fn in_content(at: [i32; 2]) -> Option<[i32; 2]> {
     let content = content().filter(|content| !content.hidden)?;
-    let scale = ui_scale(&OwnMemory, layout()?)?;
-    let place = |at: i32, start: i32| ((at as f32 + 0.5) / scale).floor() as i32 - start;
-    Some([place(at[0], content.x), place(at[1], content.y)])
+    let [x, y] = unscaled(at)?;
+    Some([x - content.x, y - content.y])
+}
+
+fn game_button_at(at: [i32; 2]) -> Option<Button> {
+    let layout = layout()?;
+    let root = root_interface(&OwnMemory, layout)?;
+    let panel = game_entry(OPEN.load(Ordering::Relaxed))?.panel;
+    button_at(&OwnMemory, &layout.interfaces, root, panel, unscaled(at)?)
+}
+
+fn game_scroll_bar_at(at: [i32; 2]) -> Option<(ScrollBar, bool)> {
+    let layout = layout()?;
+    let root = root_interface(&OwnMemory, layout)?;
+    let panel = game_entry(OPEN.load(Ordering::Relaxed)).filter(|_| mount::mounted())?;
+    scroll_bar_at(
+        &OwnMemory,
+        &layout.interfaces,
+        root,
+        panel.panel,
+        game_scroll::WHEEL_SCRIPT,
+        unscaled(at)?,
+    )
+}
+
+fn held_scroll_bar() -> Option<ScrollBar> {
+    let layout = layout()?;
+    let root = root_interface(&OwnMemory, layout)?;
+    scroll_bar(&OwnMemory, &layout.interfaces, root, game_scroll::parts()?)
+}
+
+fn run_code(code: Code, run: &impl Fn(i32)) {
+    if let Ok(mut next) = NEXT_CODE.lock() {
+        *next = Some(code);
+    }
+    run(CODE_SCRIPT);
+}
+
+fn press_button([component, child]: [i32; 2], run: &impl Fn(i32)) {
+    let mut code = Code::default();
+    code.ints(&[component, child, 1]).run(op::PRESS);
+    run_code(code, run);
 }
 
 fn panel() -> Drawing {
@@ -367,35 +555,42 @@ unsafe fn load(id: i32, expected: u64) -> Result<Option<Script>, String> {
 }
 
 unsafe fn prepare() -> Result<Option<Strip>, String> {
-    let (Some(redraw), Some(strip), Some(entries)) = (
+    let (Some(redraw), Some(mut strip), Some(entries), Some(mut always_shown)) = (
         load(REDRAW_SCRIPT, 0xc52_efd8_b4d1_a482)?,
         load(STRIP_SCRIPT, 0xf0f4_4dde_769c_c9f6)?,
         load(ENTRIES_SCRIPT, 0x158e_2ca2_c4f4_27aa)?,
+        load(SHOWN_SCRIPT, 0xcc70_5a28_f067_041e)?,
     ) else {
         return Ok(None);
     };
     if !entries.ends_at(ENTRIES_END) {
         return Err("the entries script doesn't end in a return".into());
     }
+    always_shown.set(SHOWN_SETTING, op::INT, 0);
+    always_shown.set(SHOWN_ANY_ENTRY, op::INT, 1);
+    always_shown.set(SHOWN_ANY_ENTRY + 1, op::JUMP, 0);
+    strip.set(STRIP_SHOWN_CALL, op::CALL, ALWAYS_SHOWN_SCRIPT);
+    let closed = strip.share();
     let mut open = strip;
     open.set(STRIP_MOUNTED_CHECK, op::INT, 1);
     open.set(STRIP_MOUNTED_CHECK + 1, op::JUMP, 0);
     Ok(Some(Strip {
         click: redraw.share(),
         open: open.share(),
+        closed,
+        always_shown: always_shown.share(),
         redraw,
         entries,
         drawn: Mutex::default(),
     }))
 }
 
-fn layout() -> Option<&'static Layout> {
+pub fn layout() -> Option<&'static Layout> {
     LAYOUT.get().filter(|layout| layout.has(part::INTERFACES))
 }
 
 fn game_entry_open() -> Option<bool> {
-    let subs = sub_interfaces(&OwnMemory, &layout()?.interfaces)?;
-    Some(subs.iter().any(|sub| sub.parent == CONTENT_ID))
+    mount::server_owns(CONTENT_ID)
 }
 
 fn shown() -> bool {
@@ -408,8 +603,12 @@ fn settle() {
     let Some(taken) = game_entry_open() else {
         return;
     };
-    if taken {
+    let hidden = mount::popout_hidden() && game_entry(OPEN.load(Ordering::Relaxed)).is_some();
+    if taken || hidden {
         OPEN.store(NONE, Ordering::Relaxed);
+        mount::soon();
+    }
+    if taken {
         return;
     }
     let opening = OPENING.swap(NONE, Ordering::Relaxed);
@@ -425,14 +624,31 @@ fn draw(strip: &Strip, id: i32) -> Option<*const [u64; 2]> {
             if !removing {
                 settle();
             }
-            (!removing && open_plugin().is_some()).then(|| strip.open.pair())
+            if removing {
+                None
+            } else if OPEN.load(Ordering::Relaxed) == NONE {
+                Some(strip.closed.pair())
+            } else {
+                Some(strip.open.pair())
+            }
         }
         ENTRIES_SCRIPT => {
             let code = entries(OPEN.load(Ordering::Relaxed), removing);
             let script = strip.entries.with(&code);
             Some(strip.drawn.lock().ok()?.keep(script))
         }
-        FIRST_ENTRY_CLICK..FIRST_CONTROL_CLICK => Some(strip.click.pair()),
+        ALWAYS_SHOWN_SCRIPT => Some(strip.always_shown.pair()),
+        SETTINGS_SCRIPT => {
+            let code = settings_link::work(ground_items_shown());
+            Some(strip.drawn.lock().ok()?.keep(strip.redraw.only(&code)))
+        }
+        CODE_SCRIPT => {
+            let code = NEXT_CODE.lock().ok()?.take().unwrap_or_default();
+            Some(strip.drawn.lock().ok()?.keep(strip.redraw.only(&code)))
+        }
+        FIRST_GAME_CLICK..=LAST_GAME_CLICK | FIRST_ENTRY_CLICK..FIRST_CONTROL_CLICK => {
+            Some(strip.click.pair())
+        }
         _ => {
             let drawing = panel();
             let script = strip.redraw.only(&drawing.code);
@@ -446,7 +662,14 @@ fn draw(strip: &Strip, id: i32) -> Option<*const [u64; 2]> {
 fn ours(id: i32) -> bool {
     matches!(
         id,
-        STRIP_SCRIPT | ENTRIES_SCRIPT | PANEL_SCRIPT | FIRST_ENTRY_CLICK..=LAST_CONTROL_CLICK
+        STRIP_SCRIPT
+            | ENTRIES_SCRIPT
+            | PANEL_SCRIPT
+            | SETTINGS_SCRIPT
+            | CODE_SCRIPT
+            | ALWAYS_SHOWN_SCRIPT
+            | FIRST_GAME_CLICK..=LAST_GAME_CLICK
+            | FIRST_ENTRY_CLICK..=LAST_CONTROL_CLICK
     )
 }
 
@@ -504,7 +727,7 @@ fn popout_children(parent: u16) -> Option<Vec<Widget>> {
 
 fn open_game_entry() -> Option<Widget> {
     popout_children(ENTRIES)?.into_iter().find(|entry| {
-        entry.index < FIRST_SLOT && !entry.hidden && entry.action.as_deref() == Some("Close")
+        entry.index < FIRST_GAME_SLOT && !entry.hidden && entry.action.as_deref() == Some("Close")
     })
 }
 
@@ -652,6 +875,29 @@ fn continue_typing() {
     }
 }
 
+fn continue_game_scroll(redraw: &impl Fn(i32)) {
+    if !hand::apart() || !mount::mounted() {
+        game_scroll::release();
+        return;
+    }
+    let notches = USER.take_notches();
+    if notches != 0 {
+        if let Some((bar, _)) = game_scroll_bar_at(USER.at()) {
+            run_code(game_scroll::wheel(&bar, notches), redraw);
+        }
+    }
+    let dragged = held_scroll_bar().and_then(|bar| {
+        let [_, y] = unscaled(USER.at())?;
+        game_scroll::drag(&bar, y, now_ms())
+    });
+    if let Some(code) = dragged {
+        run_code(code, redraw);
+    }
+    if !USER.holds() {
+        game_scroll::release();
+    }
+}
+
 fn continue_wheel(hand: &Hand) {
     let notches = hand.take_notches();
     if notches == 0 || open_plugin().is_none() {
@@ -702,10 +948,10 @@ fn continue_user_press(redraw: &impl Fn(i32)) {
     let entry = popout_children(ENTRIES)
         .into_iter()
         .flatten()
-        .find(|entry| entry.index >= FIRST_SLOT && !entry.hidden && inside(entry, at));
+        .find(|entry| entry.index >= FIRST_GAME_SLOT && !entry.hidden && inside(entry, at));
     if let Some(entry) = entry {
-        let index = entry.index - FIRST_SLOT;
-        if plugin(index).is_some() && game_entry_open() == Some(false) {
+        let index = slot_entry(entry.index);
+        if known(index) && game_entry_open() == Some(false) {
             entry_clicked(index);
             redraw(REDRAW_SCRIPT);
         }
@@ -713,11 +959,26 @@ fn continue_user_press(redraw: &impl Fn(i32)) {
         if let Some(index) = control_at(at) {
             control_clicked(index, &USER);
         }
+    } else if let Some((bar, true)) = game_scroll_bar_at(at) {
+        if let Some([_, y]) = unscaled(at) {
+            game_scroll::press(&bar, y);
+        }
+    } else if mount::mounted() {
+        match game_button_at(at) {
+            Some(Button {
+                press: Press::Script(id),
+                ..
+            }) => redraw(id),
+            Some(button) => press_button([button.id, button.index], redraw),
+            None => {}
+        }
     }
 }
 
 fn entry_clicked(index: i32) {
+    server_switch::stop();
     close_list();
+    mount::soon();
     if game_entry_open() != Some(true) {
         let open = OPEN.load(Ordering::Relaxed) != index;
         OPEN.store(if open { index } else { NONE }, Ordering::Relaxed);
@@ -742,6 +1003,7 @@ pub fn on_script(id: i32) {
     if STRIP.get().is_none() {
         return;
     }
+    settings_link::on_script(id);
     match id {
         FIRST_ENTRY_CLICK..FIRST_CONTROL_CLICK => {
             let index = id - FIRST_ENTRY_CLICK;
@@ -749,6 +1011,7 @@ pub fn on_script(id: i32) {
                 entry_clicked(index);
             }
         }
+        FIRST_GAME_CLICK..=LAST_GAME_CLICK => entry_clicked(id - FIRST_GAME_CLICK + FIRST_GAME),
         FIRST_CONTROL_CLICK..=LAST_CONTROL_CLICK if open_plugin().is_some() => {
             control_clicked((id - FIRST_CONTROL_CLICK) as usize, hand::client_presser());
         }
@@ -790,6 +1053,54 @@ fn follow_external(redraw: &impl Fn(i32)) {
     external::show(external_index(OPEN.load(Ordering::Relaxed)));
 }
 
+fn ground_items_shown() -> bool {
+    let [group, child] = [
+        server_switch::GROUND_ITEMS_SWITCH >> 16,
+        server_switch::GROUND_ITEMS_SWITCH & 0xffff,
+    ];
+    layout()
+        .and_then(|layout| {
+            let root = root_interface(&OwnMemory, layout)?;
+            find_widget(
+                &OwnMemory,
+                &layout.interfaces,
+                root,
+                group as u16,
+                child as u16,
+            )
+        })
+        .is_some_and(|switch| !switch.hidden)
+}
+
+fn continue_switch(redraw: &impl Fn(i32)) {
+    match server_switch::next() {
+        Some(server_switch::Next::Press(target)) => press_button(target, redraw),
+        Some(server_switch::Next::Return(slot)) => {
+            OPEN.store(FIRST_GAME + slot, Ordering::Relaxed);
+            mount::soon();
+            redraw(REDRAW_SCRIPT);
+        }
+        None => {}
+    }
+}
+
+fn continue_mount(redraw: &impl Fn(i32)) {
+    if STRIP.get().is_some() && settings_link::has_work() {
+        redraw(SETTINGS_SCRIPT);
+    }
+    if STRIP.get().is_some() && shown() && mount::take_changed() {
+        redraw(REDRAW_SCRIPT);
+    }
+}
+
+pub fn between_packets() {
+    let open = OPEN.load(Ordering::Relaxed);
+    let wanted = game_entry(open)
+        .filter(|_| shown())
+        .map_or(NONE, |entry| entry.panel);
+    unsafe { mount::follow(CONTENT_ID, wanted) };
+}
+
 unsafe fn add(redraw: &impl Fn(i32)) {
     let now = now_ms();
     if now < NEXT_PREPARE.load(Ordering::Relaxed) {
@@ -820,8 +1131,13 @@ pub unsafe fn after_scripts(redraw: impl Fn(i32)) {
     continue_drag();
     continue_hold();
     continue_typing();
+    continue_game_scroll(&redraw);
     continue_wheel(&USER);
     continue_wheel(&SCRIPT);
+    continue_mount(&redraw);
+    if STRIP.get().is_some() && shown() && !REMOVING.load(Ordering::Relaxed) {
+        continue_switch(&redraw);
+    }
     match WORK.load(Ordering::Acquire) {
         work::ADD => add(&redraw),
         work::REMOVE => {
@@ -847,7 +1163,7 @@ pub unsafe fn after_scripts(redraw: impl Fn(i32)) {
     }
 }
 
-pub unsafe fn hook(scripts: u64, sprites: u64) {
+pub unsafe fn hook(scripts: u64, sprites: u64, panels: Option<[u64; 3]>) {
     if SCRIPTS.get().is_some() {
         return;
     }
@@ -867,22 +1183,34 @@ pub unsafe fn hook(scripts: u64, sprites: u64) {
         "script lookup hook",
         "Script lookup hooked",
     );
+    if let Some(panels) = panels {
+        mount::hook(panels);
+    }
     WORK.store(work::ADD, Ordering::Release);
+}
+
+fn wait_while(busy: impl Fn() -> bool) {
+    let start = Instant::now();
+    while busy() && start.elapsed() < REMOVE_TIMEOUT {
+        sleep(Duration::from_millis(10));
+    }
 }
 
 pub unsafe fn unhook() {
     if STRIP.get().is_some() {
+        OPENING.store(NONE, Ordering::Relaxed);
+        OPEN.store(NONE, Ordering::Relaxed);
+        mount::soon();
+        wait_while(mount::mounted);
         WORK.store(work::REMOVE, Ordering::Release);
-        let start = Instant::now();
-        while WORK.load(Ordering::Acquire) != work::NONE && start.elapsed() < REMOVE_TIMEOUT {
-            sleep(Duration::from_millis(10));
-        }
+        wait_while(|| WORK.load(Ordering::Acquire) != work::NONE);
         if WORK.swap(work::NONE, Ordering::AcqRel) == work::NONE {
             agent_log!("Plugins removed from the popout.");
         } else {
             agent_log!("Plugins left in the popout: no script ran to remove them.");
         }
     }
+    mount::unhook();
     detour::disable(
         SCRIPTS.get(),
         "script lookup hook",

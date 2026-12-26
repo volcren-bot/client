@@ -134,6 +134,7 @@ unsafe extern "system" fn received(connection: *mut c_void, out: *mut u8) -> u8 
     let _call = HookCall::enter();
     let (detour, rule) = RECEIVE.get().unwrap();
     let _ = catch_unwind(observe_player);
+    let _ = catch_unwind(super::plugins::between_packets);
     let got = detour.call(connection, out);
     if got != 0 && !out.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| record_received(out as u64, rule)));
