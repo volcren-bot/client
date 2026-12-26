@@ -21,6 +21,7 @@ export type Options = {
 	attack: boolean?,
 	defence: boolean?,
 	rest: boolean?,
+	interrupt: (() -> boolean)?,
 }
 export type Range = { mode: number, min: number, max: number }
 
@@ -30,6 +31,7 @@ PrayerFlick.BURST_TICKS = { mode = 120, min = 60, max = 250 } :: Range
 PrayerFlick.REST_TICKS = { mode = 30, min = 12, max = 60 } :: Range
 PrayerFlick.PAUSE_TICKS = { mode = 50, min = 30, max = 100 } :: Range
 PrayerFlick.MAX_MISSES = 3
+PrayerFlick.OFFSETS_MS = { 0, 300, 150 }
 PrayerFlick.CHECK_MS = 150
 
 local TAG = "PrayerFlick"
@@ -75,6 +77,9 @@ local S = {
 	on = true,
 	misses = 0,
 	paused = 0,
+	offset = 1,
+	tried = 1,
+	settling = false,
 	burst = nil :: number?,
 	resting = 0,
 }
@@ -307,12 +312,27 @@ end
 local function count_miss(active: boolean)
 	if active == S.on then
 		S.misses = math.max(0, S.misses - MISS_DECAY)
+		S.settling = false
+		if S.misses == 0 then
+			S.tried = 1
+		end
+		return
+	end
+	if S.settling then
+		S.settling = false
 		return
 	end
 	S.on = active
 	S.misses += 1
 	if S.misses >= PrayerFlick.MAX_MISSES then
 		S.misses = 0
+		if S.tried < #PrayerFlick.OFFSETS_MS then
+			S.tried += 1
+			S.offset = S.offset % #PrayerFlick.OFFSETS_MS + 1
+			Log.log(TAG, `The clicks miss their tick: flicking {PrayerFlick.OFFSETS_MS[S.offset]} ms later in it`)
+			return
+		end
+		S.tried = 1
 		S.paused = roll(PrayerFlick.PAUSE_TICKS)
 		Log.log(TAG, `The clicks keep missing their tick, leaving the prayers on for {S.paused} ticks`)
 	end
@@ -351,7 +371,8 @@ local function act(tick: number, options: Options)
 	elseif mode == "lazy" then
 		wanted = needed(tick + 1, attack, defence)
 	elseif S.on then
-		Host.sleep_async(Random.int(DELAY_MS[1], DELAY_MS[2]))
+		local start = PLAN_MS.from + PrayerFlick.OFFSETS_MS[S.offset]
+		Host.sleep_async(math.max(0, start - since_tick()) + Random.int(DELAY_MS[1], DELAY_MS[2]))
 		click(at)
 		Host.sleep_async(Random.int(GAP_MS[1], GAP_MS[2]))
 		click(at)
@@ -361,6 +382,7 @@ local function act(tick: number, options: Options)
 		Host.sleep_async(Random.int(DELAY_MS[1], DELAY_MS[2]))
 		click(at)
 		S.on = wanted
+		S.settling = mode == "one_tick"
 	end
 end
 
@@ -369,7 +391,7 @@ local function begin()
 	local weapon = if worn then worn.weapon else nil
 	S.weapon = `weapon {if weapon then weapon.id else -1}`
 	S.tick, S.tick_at, S.splats, S.xp = nil, nil, nil, nil
-	S.on, S.misses = true, 0
+	S.on, S.misses, S.settling = true, 0, false
 	table.clear(S.seen)
 	table.clear(S.animations)
 end
@@ -411,6 +433,10 @@ function PrayerFlick.wait_while(condition: () -> boolean, options: Options?): bo
 		if tick == nil then
 			return false
 		end
+		if opts.interrupt and opts.interrupt() then
+			Mouse.cancel()
+			return Prayer.is_quick_active()
+		end
 		if time() - checked_at >= PrayerFlick.CHECK_MS then
 			checked_at = time()
 			if not condition() then
@@ -418,7 +444,7 @@ function PrayerFlick.wait_while(condition: () -> boolean, options: Options?): bo
 			end
 		end
 		local since = since_tick()
-		if planned ~= tick and since >= PLAN_MS.from and since <= PLAN_MS.to then
+		if planned ~= tick and since >= PLAN_MS.from and since <= PLAN_MS.to and not Mouse.busy() then
 			planned = tick
 			act(tick, opts)
 		end
