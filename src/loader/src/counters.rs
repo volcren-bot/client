@@ -19,10 +19,6 @@ impl CountersTracker {
         self.counters = counters;
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.counters.is_empty()
-    }
-
     pub fn value(&self, id: &str) -> Option<f64> {
         self.counters.iter().find(|c| c.id == id).map(|c| c.value)
     }

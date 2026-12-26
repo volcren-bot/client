@@ -12,6 +12,8 @@ use crate::ui::{fields, theme, widgets};
 
 const AMOUNT_WIDTH: f32 = 84.0;
 const LEVEL_WIDTH: f32 = 44.0;
+const OVERVIEW_GAP: Pixels = px(16.0);
+const TRACKER_GAP: Pixels = px(36.0);
 
 #[derive(Default)]
 pub(super) struct Ui {
@@ -309,10 +311,19 @@ impl LoaderApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.0))
+                    .gap(OVERVIEW_GAP)
                     .child(self.render_run_overview(run_id))
                     .when(!waiting, |this| {
-                        this.child(self.render_loot()).child(self.render_stats())
+                        this.child(
+                            div()
+                                .mt(TRACKER_GAP - OVERVIEW_GAP)
+                                .flex()
+                                .flex_col()
+                                .gap(TRACKER_GAP)
+                                .child(self.render_experience())
+                                .child(self.render_loot())
+                                .children(self.render_counters()),
+                        )
                     })
                     .into_any_element(),
                 0,
@@ -575,21 +586,14 @@ impl LoaderApp {
         shown
     }
 
-    fn render_stats(&mut self) -> Div {
-        use crate::{
-            counters::number,
-            xp::{duration, thousands},
-        };
-        let Some(run) = self
-            .run()
-            .filter(|r| !(r.xp.is_empty() && r.counters.is_empty()))
-        else {
+    fn render_experience(&mut self) -> Div {
+        use crate::xp::{duration, thousands};
+        let Some(run) = self.run().filter(|r| !r.xp.is_empty()) else {
             return widgets::weak("Waiting for the first read of the client's skills.");
         };
         let time = run.whole_seconds();
         let total = run.xp.total();
         let skills = run.xp.rows(time);
-        let counters = run.counters.rows(time);
         let skill_rows = skills
             .into_iter()
             .enumerate()
@@ -621,14 +625,20 @@ impl LoaderApp {
             .child(tracker_cell(AMOUNT_WIDTH, "XP/hr"))
             .child(tracker_cell(LEVEL_WIDTH, "Level"))
             .child(tracker_cell(AMOUNT_WIDTH, "To level"));
-        let experience = tracker_section(
+        tracker_sections().child(tracker_section(
             format!("Experience · {} · {} xp", duration(time), thousands(total)),
             theme::BLUE,
             "No experience gained yet.",
             skill_heads,
             skill_rows,
-        );
-        let counters = (!counters.is_empty()).then(|| {
+        ))
+    }
+
+    fn render_counters(&self) -> Option<Div> {
+        use crate::counters::number;
+        let run = self.run()?;
+        let counters = run.counters.rows(run.whole_seconds());
+        (!counters.is_empty()).then(|| {
             let ratios = counters.iter().any(|row| row.ratio.is_some());
             let heads = tracker_heads()
                 .child(tracker_name("Counter"))
@@ -655,9 +665,8 @@ impl LoaderApp {
                         })
                 })
                 .collect();
-            tracker_section("Counters", theme::PURPLE, "", heads, rows)
-        });
-        tracker_sections().child(experience).children(counters)
+            tracker_sections().child(tracker_section("Counters", theme::PURPLE, "", heads, rows))
+        })
     }
 
     fn render_breaks(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -899,6 +908,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                 xp,
             };
             run.started = Instant::now() - Duration::from_secs(5400);
+            run.loot = Some(fakes::loot_report());
             run.xp.update(vec![
                 skill("Fishing", 76, 1_336_443),
                 skill("Prayer", 70, 737_627),

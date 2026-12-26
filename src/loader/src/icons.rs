@@ -302,8 +302,6 @@ pub fn skill(picture: Option<Arc<RenderImage>>) -> Div {
     div()
         .flex_none()
         .size(px(SKILL_SIZE))
-        .rounded(px(3.0))
-        .bg(theme::BORDER)
         .children(picture.map(|picture| {
             img(ImageSource::Render(picture))
                 .size_full()
