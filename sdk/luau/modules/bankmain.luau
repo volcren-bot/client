@@ -210,6 +210,14 @@ local MOVE_TIMEOUT_MS = 2400
 local MOVE_EDGE = 32
 local MOVE_DROP_SPREAD = 0.25
 local MOVE_DROP_INSET = 2
+local CARRY_TIMEOUT_MS = 30000
+local CARRY_FAR = 300
+local CARRY_SLOW_TOP = table.freeze({ 6, 13 })
+local CARRY_FAST_TOP = table.freeze({ -4, 3 })
+local CARRY_SLOW_BOTTOM = table.freeze({ 7, 18 })
+local CARRY_FAST_BOTTOM = table.freeze({ -3, 3 })
+local CARRY_PAUSE_MIN_MS = 40
+local CARRY_PAUSE_MAX_MS = 90
 local WITHDRAW_TIMEOUT_MS = 2500
 local DEPOSIT_TIMEOUT_MS = 2500
 local REFUSED_MESSAGE = "prevents you from banking this item"
@@ -1035,12 +1043,7 @@ local function slot_id(slot: number): number?
 	return nil
 end
 
-function Bankmain.show_slot(slot: number): boolean
-	local tab = Bankmain.tab_of_slot(slot)
-	if tab == nil then
-		Log.log("Bankmain", `show_slot: couldn't read the tab sizes for bank slot {slot}`)
-		return false
-	end
+local function open_tab_of(tab: number, slot: number): boolean
 	if not Bankmain.open_tab(tab) then
 		return false
 	end
@@ -1050,10 +1053,18 @@ function Bankmain.show_slot(slot: number): boolean
 		return w ~= nil and w.item_id == wanted
 	end, TAB_LAYOUT_MS, POLL_MS)
 	if not laid_out then
-		Log.log("Bankmain", `show_slot: tab {tab} didn't show bank slot {slot}`)
+		Log.log("Bankmain", `tab {tab} didn't show bank slot {slot}`)
+	end
+	return laid_out
+end
+
+function Bankmain.show_slot(slot: number): boolean
+	local tab = Bankmain.tab_of_slot(slot)
+	if tab == nil then
+		Log.log("Bankmain", `show_slot: couldn't read the tab sizes for bank slot {slot}`)
 		return false
 	end
-	return Bankmain.scroll_to(slot)
+	return open_tab_of(tab, slot) and Bankmain.scroll_to(slot)
 end
 
 local function move_margin(a: Widget, b: Widget): number
@@ -1092,25 +1103,30 @@ local function frame_notches(g: Widget, a: Widget, b: Widget): number?
 	return nil
 end
 
-local function frame_both(from: number, to: number): (Widget?, Widget?)
+local function frame_both(from: number, to: number): (Widget?, Widget?, boolean)
+	local carried = false
 	local deadline = Host.time() + SCROLL_TIMEOUT_MS
 	while Host.time() < deadline do
 		local g, a, b = grid(), slot_widget(from), slot_widget(to)
 		if g == nil or a == nil or b == nil then
 			Log.log("Bankmain", `move: bank slots {from} and {to} have no shown widgets`)
-			return nil, nil
+			return nil, nil, carried
 		end
-		local notches = frame_notches(g, a, b)
+		local notches = if carried then nil else frame_notches(g, a, b)
+		if notches == nil and frame_notches(g, b, b) ~= nil then
+			carried = true
+			notches = frame_notches(g, a, a)
+		end
 		if notches == nil then
-			Log.log("Bankmain", `move: bank slots {from} and {to} don't fit in the grid together`)
-			return nil, nil
+			Log.log("Bankmain", `move: bank slots {from} and {to} don't fit in the grid`)
+			return nil, nil, carried
 		elseif notches == 0 then
-			return a, b
+			return a, b, carried
 		end
 		scroll_notches(g, notches)
 	end
-	Log.log("Bankmain", `move: couldn't scroll bank slots {from} and {to} into view together`)
-	return nil, nil
+	Log.log("Bankmain", `move: couldn't scroll bank slots {from} and {to} into view`)
+	return nil, nil, carried
 end
 
 local function drop_point(target: Widget, grab_y: number): Point
@@ -1119,6 +1135,71 @@ local function drop_point(target: Widget, grab_y: number): Point
 	local hi = math.min(target.y + target.height - 1 - MOVE_DROP_INSET, target.y + grab_y + reach)
 	local x1, x2 = target.x + MOVE_DROP_INSET, target.x + target.width - 1 - MOVE_DROP_INSET
 	return { x = math.round(Random.mean(x1, x2)), y = math.round(Random.mean(lo, hi)) }
+end
+
+local function carry_heading(g: Widget, target: Widget, scale: number): (boolean, boolean)
+	local up = target.y + target.height / 2 < g.y + g.height / 2
+	local left = if up then g.y - target.y else target.y + target.height - g.y - g.height
+	return up, left > CARRY_FAR * scale
+end
+
+local function carry_point(g: Widget, target: Widget, grab: Point, up: boolean, fast: boolean, scale: number): Point
+	local top: number
+	if up then
+		local band = if fast then CARRY_FAST_TOP else CARRY_SLOW_TOP
+		top = g.y + Random.float(band[1], band[2]) * scale
+	else
+		local band = if fast then CARRY_FAST_BOTTOM else CARRY_SLOW_BOTTOM
+		top = g.y + g.height - target.height - Random.float(band[1], band[2]) * scale
+	end
+	return { x = target.x + grab.x, y = top + grab.y }
+end
+
+local function over_target(to: number): boolean
+	local g, target, at = grid(), slot_widget(to), Mouse.position()
+	return g ~= nil
+		and target ~= nil
+		and at ~= nil
+		and Widgets.contains(target, at.x, at.y)
+		and frame_notches(g, target, target) == 0
+end
+
+local function carry(to: number, grab: Point): boolean
+	local scale = Host.game_state().ui_scale or 1
+	local deadline = Host.time() + CARRY_TIMEOUT_MS
+	local was_up: boolean?, was_fast: boolean? = nil, nil
+	Mouse.hold()
+	Random.sleep(CARRY_PAUSE_MIN_MS, CARRY_PAUSE_MAX_MS)
+	while Host.time() < deadline do
+		local g, target = grid(), slot_widget(to)
+		if g == nil or target == nil then
+			break
+		end
+		if frame_notches(g, target, target) == 0 then
+			was_up, was_fast = nil, nil
+			Mouse.move(drop_point(target, grab.y))
+			Random.sleep(CARRY_PAUSE_MIN_MS, CARRY_PAUSE_MAX_MS)
+			if over_target(to) then
+				Mouse.release()
+				return true
+			end
+		else
+			local up, fast = carry_heading(g, target, scale)
+			if up ~= was_up or fast ~= was_fast then
+				was_up, was_fast = up, fast
+				Mouse.move(carry_point(g, target, grab, up, fast, scale))
+			else
+				Host.sleep(POLL_MS)
+			end
+		end
+	end
+	local title = Host.widget(GROUP_ID, TITLE_CHILD)
+	if title ~= nil and not title.hidden then
+		Mouse.move(title)
+	end
+	Mouse.release()
+	Log.log("Bankmain", `move: couldn't carry the item to bank slot {to}, so it was let go outside the grid`)
+	return false
 end
 
 function Bankmain.move(from: number, to: number, timeout_ms: number?): boolean
@@ -1138,10 +1219,10 @@ function Bankmain.move(from: number, to: number, timeout_ms: number?): boolean
 		Log.log("Bankmain", `move: bank slots {from} and {to} are in different tabs`)
 		return false
 	end
-	if not Bankmain.open_tab(to_tab) then
+	if not open_tab_of(from_tab, from) then
 		return false
 	end
-	local source, target = frame_both(from, to)
+	local source, target, carried = frame_both(from, to)
 	if source == nil or target == nil then
 		return false
 	end
@@ -1151,10 +1232,16 @@ function Bankmain.move(from: number, to: number, timeout_ms: number?): boolean
 		Log.log("Bankmain", `move: the mouse didn't reach bank slot {from}`)
 		return false
 	end
-	local goal = drop_point(target, start.y - source.y)
-	local ms = Mouse.travel_ms(goal, start) + Random.int(MOVE_EXTRA_MIN_MS, MOVE_EXTRA_MAX_MS)
-	if not Mouse.drag(start, goal, ms) then
-		return false
+	if carried then
+		if not carry(to, { x = start.x - source.x, y = start.y - source.y }) then
+			return false
+		end
+	else
+		local goal = drop_point(target, start.y - source.y)
+		local ms = Mouse.travel_ms(goal, start) + Random.int(MOVE_EXTRA_MIN_MS, MOVE_EXTRA_MAX_MS)
+		if not Mouse.drag(start, goal, ms) then
+			return false
+		end
 	end
 	local moved = Widgets.wait_for(function(): boolean
 		return slot_id(to) == moving

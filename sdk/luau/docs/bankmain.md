@@ -974,9 +974,13 @@ Definition:
 function Bankmain.move(from: number, to: number, timeout_ms: number?): boolean
 ```
 
-Drags the item in bank slot `from` onto slot `to` in one stroke, then waits up to `timeout_ms` (2.4 seconds by default) for it to show in `to`. It lands in `to` in either arrangement: SWAP trades the two items, INSERT shifts the ones between along by one (see `arrangement`).
+Drags the item in bank slot `from` onto slot `to`, then waits up to `timeout_ms` (2.4 seconds by default) for it to show in `to`. It lands in `to` in either arrangement: SWAP trades the two items, INSERT shifts the ones between along by one (see `arrangement`).
 
-The game scrolls the grid while a dragged item is near its top or bottom edge, which drops it a row off. So before dragging, `move` opens the slots' tab and scrolls until both sit at least 32 interface pixels from any edge the grid can still scroll past, with extra room for the stroke's bow, and drops at the same height within `to` that it picked the item up at. Both slots must be in the same tab and fit in that band together; `false`, without dragging, when they don't. Move a long way in INSERT in steps: two moves through a slot in between end the same as one.
+The game scrolls the grid while a dragged item is near its top or bottom edge, which drops it a row off. So before dragging, `move` opens the slots' tab and, when both slots fit, scrolls until they sit at least 32 interface pixels from any edge the grid can still scroll past, with extra room for the stroke's bow. It then drags in one stroke and drops at the same height within `to` that it picked the item up at.
+
+Slots too far apart for that are moved with the same edge scrolling: `move` holds the item at the edge nearest to `to`, further out while `to` is far because the game scrolls faster there, until `to` is clear of the edges, and lets go only once the grid is still and the mouse is over `to`. If the carry fails (30 seconds at most), it lets go over the bank's title, which leaves the bank as it was, and returns `false`. The game's rule is client script 284 (`bankmain_dragscroll`): it scrolls at the top only while the item is less than 8 pixels past the edge, and not at all while the item is left of the first column.
+
+Both slots must be in the same tab; `false`, without dragging, when they aren't.
 
 Example:
 
