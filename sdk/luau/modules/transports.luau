@@ -114,6 +114,10 @@ Transports.ITEM_TIMEOUT_MS = 12000
 Transports.ITEM_DIALOGUE_MS = 2500
 Transports.ITEM_SUBMENU_BASE = 0.7
 Transports.ITEM_OPENERS = { "Rub", "Teleport", "Teleports", "Commune", "Break", "Operate" }
+Transports.CARRIED_OPTIONS = {
+	["Kandarin Monastery"] = "Monastery Teleport",
+	["Ardougne Farm"] = "Farm Teleport",
+} :: { [string]: string }
 Transports.ITEM_NOT_TELEPORT = {
 	"Wear",
 	"Wield",
@@ -3327,7 +3331,9 @@ local function direct_option(options: { string }, label: string?): string?
 	end
 	if label ~= nil then
 		local parts = label_parts(label)
-		return best_line(direct, parts[#parts])
+		local place = parts[#parts]
+		local carried = Transports.CARRIED_OPTIONS[place]
+		return best_line(direct, place) or (if carried ~= nil then best_line(direct, carried) else nil)
 	end
 	for _, option in ipairs(options) do
 		if in_list(Transports.ITEM_OPENERS, option) then
