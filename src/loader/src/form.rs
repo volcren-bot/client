@@ -519,7 +519,7 @@ impl Form {
             in_task: false,
         };
         if !columns {
-            return show_fields(fields, values, &mut place, window, cx).into_any_element();
+            return show_form(fields, values, &mut place, window, cx).into_any_element();
         }
         let (checks, others): (Vec<&Value>, Vec<&Value>) = fields
             .iter()
@@ -603,6 +603,84 @@ struct Place<'a> {
 
 fn visible(field: &Value, values: &HashMap<String, FieldValue>) -> bool {
     spec_form::is_visible(field, |id| values.get(id).map(collect_one))
+}
+
+fn show_form(
+    fields: &[Value],
+    values: &mut HashMap<String, FieldValue>,
+    place: &mut Place,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let tabbed = |field: &Value| spec_form::tab(field).is_some();
+    let start = fields.iter().position(tabbed).unwrap_or(fields.len());
+    let (before, rest) = fields.split_at(start);
+    let (tabs, after) = rest.split_at(rest.iter().take_while(|field| tabbed(field)).count());
+    let above = show_fields(before, values, place, window, cx);
+    let Some(tabs) = show_tabs(tabs, values, place, window, cx) else {
+        return above
+            .children((!after.is_empty()).then(|| show_fields(after, values, place, window, cx)));
+    };
+    let gap = px((place.gaps.heading - FIELD_GAP).max(0.0));
+    above
+        .child(tabs.when(!before.is_empty(), |this| this.mt(gap)))
+        .children((!after.is_empty()).then(|| show_fields(after, values, place, window, cx)))
+}
+
+fn show_tabs(
+    fields: &[Value],
+    values: &mut HashMap<String, FieldValue>,
+    place: &mut Place,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
+    let mut names: Vec<&str> = Vec::new();
+    for field in fields.iter().filter(|field| visible(field, values)) {
+        if let Some(name) = spec_form::tab(field)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    let first = *names.first()?;
+    let picked = window.use_keyed_state("form-tab-picked", cx, |_, _| String::new());
+    let open = names
+        .iter()
+        .copied()
+        .find(|name| name == picked.read(cx))
+        .unwrap_or(first);
+    let strip = names
+        .iter()
+        .enumerate()
+        .fold(widgets::tab_strip(), |strip, (i, &name)| {
+            let (picked, target) = (picked.clone(), name.to_owned());
+            strip.child(
+                widgets::tab_value(
+                    ("form-tab", i),
+                    name.to_owned(),
+                    name == open,
+                    move |_, _, cx| {
+                        picked.update(cx, |picked, cx| {
+                            picked.clone_from(&target);
+                            cx.notify();
+                        })
+                    },
+                )
+                .test_support(),
+            )
+        });
+    let shown = fields
+        .iter()
+        .filter(|field| spec_form::tab(field) == Some(open));
+    let content = show_fields(shown, values, place, window, cx);
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(strip)
+            .child(widgets::tab_panel().child(content)),
+    )
 }
 
 fn show_fields<'a>(
@@ -1951,6 +2029,43 @@ mod tests {
         };
         assert_eq!(click("form-grid-loot-0-2"), json!({ "item_o": "other" }));
         assert_eq!(click("form-grid-all-loot-0"), json!({ "item_o": "take" }));
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_shows_its_own_fields_and_every_tab_is_submitted(cx: &mut TestAppContext) {
+        let check = |id: &str, tab: Option<&str>| {
+            let mut field = json!({ "id": id, "kind": "check", "label": id, "default": false });
+            if let Some(tab) = tab {
+                field["tab"] = json!(tab);
+            }
+            field
+        };
+        let fields = [
+            check("general", None),
+            check("first", Some("One")),
+            check("second", Some("Two")),
+        ];
+        let (window, harness) = open(cx, Form::new(json!({ "fields": fields }), None));
+        let mut click = |id: gpui_kit::ElementId| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            harness.read_with(cx, |harness, _| Value::Object(harness.form.remembered()))
+        };
+        click("form-check-first".into());
+        click(("form-tab", 1usize).into());
+        assert_eq!(
+            click("form-check-second".into()),
+            json!({ "general": false, "first": true, "second": true })
+        );
+        click(("form-tab", 0usize).into());
+        assert_eq!(
+            click("form-check-first".into()),
+            json!({ "general": false, "first": false, "second": true })
+        );
     }
 
     #[test]

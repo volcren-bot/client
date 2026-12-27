@@ -962,12 +962,13 @@ impl LootTable {
 
 pub const MAX_TASKS: usize = 50;
 pub const TASK_FIELD_KINDS: [&str; 4] = ["check", "number", "text", "choice"];
-const TASK_FIELD_REFUSED: [&str; 7] = [
+const TASK_FIELD_REFUSED: [&str; 8] = [
     "visible_when",
     "enabled_by",
     "disabled_by",
     "above",
     "row",
+    "tab",
     "stacked",
     "presets",
 ];
@@ -1267,6 +1268,30 @@ pub fn row(field: &Value) -> Option<&str> {
     field.get("row").and_then(Value::as_str)
 }
 
+pub fn tab(field: &Value) -> Option<&str> {
+    field.get("tab").and_then(Value::as_str)
+}
+
+fn check_tabs(spec: &Value) -> Result<(), String> {
+    let fields = fields(spec);
+    for (i, field) in fields.iter().enumerate() {
+        if field.get("tab").is_some() && tab(field).is_none_or(str::is_empty) {
+            return Err(format!("field {}: `tab` is the name of a tab", i + 1));
+        }
+    }
+    let groups = fields
+        .chunk_by(|a, b| tab(a).is_some() == tab(b).is_some())
+        .filter(|group| tab(&group[0]).is_some())
+        .count();
+    if groups > 1 {
+        return Err("fields with a `tab` must follow each other".into());
+    }
+    if groups == 1 && spec.get("columns").and_then(Value::as_bool) == Some(true) {
+        return Err("`tab` can't be used with `columns`".into());
+    }
+    Ok(())
+}
+
 pub enum Visibility<'a> {
     Rule(&'a str, &'a Value),
     All(Vec<Visibility<'a>>),
@@ -1519,6 +1544,7 @@ pub fn validate(spec: &Value) -> Result<(), String> {
     {
         return Err("`heading_gap` is a number of points, 0 to 500".into());
     }
+    check_tabs(spec)?;
     let mut seen = Vec::new();
     for (i, field) in fields(spec).iter().enumerate() {
         let kind = kind(field);
@@ -2359,6 +2385,23 @@ mod tests {
             validate(&json!({ "fields": [{ "id": "a", "row": "x" }, { "id": "b", "row": "x" }] })),
             Ok(())
         );
+        assert_eq!(
+            validate(&json!({ "fields": [
+                { "id": "a" },
+                { "id": "b", "tab": "One" },
+                { "id": "c", "tab": "Two" },
+                { "id": "d" }
+            ] })),
+            Ok(())
+        );
+        for bad in [
+            json!({ "fields": [{ "id": "a", "tab": 1 }] }),
+            json!({ "fields": [{ "id": "a", "tab": "" }] }),
+            json!({ "fields": [{ "id": "a", "tab": "One" }, { "id": "b" }, { "id": "c", "tab": "Two" }] }),
+            json!({ "columns": true, "fields": [{ "id": "a", "tab": "One" }] }),
+        ] {
+            assert!(validate(&bad).is_err(), "{bad}");
+        }
         let line = stats_line(10, -5, &[1, 2]);
         assert_eq!(
             parse_stats(line.strip_prefix(STATS_PREFIX).unwrap()),
