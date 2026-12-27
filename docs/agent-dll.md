@@ -136,6 +136,7 @@ The agent writes its own lines to the `AGENT_LOG_<pid>` ring instead of a consol
 `packets.rs`, `script_runs.rs`, `varc_log.rs` and `item_log.rs` detour client functions and append to the shared rings ([ipc-protocol.md](ipc-protocol.md)).
 
 - Hooks run on the game thread (packet send: network thread), copy only what they need and return fast.
+- The client runs scripts many times a frame, and each memory read is a `ReadProcessMemory` call, slow under Wine. Whatever runs after every script (`strip::after_scripts`) must test its own flags before it reads the client: listing the open interfaces there on every script cut the frame rate to a third.
 - `packets.rs` checks the local player's server tile before each packet receive and publishes changes, so no tick's move is missed however slow a script is.
 - Scripts the client starts without an event aren't logged; varc and item writes that leave the value unchanged aren't logged.
 

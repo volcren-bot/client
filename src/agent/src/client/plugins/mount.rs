@@ -75,6 +75,10 @@ pub fn mounted() -> bool {
     MOUNTED.load(Ordering::Acquire) != NONE
 }
 
+pub fn changed() -> bool {
+    CHANGED.load(Ordering::Acquire)
+}
+
 pub fn take_changed() -> bool {
     CHANGED.swap(false, Ordering::AcqRel)
 }

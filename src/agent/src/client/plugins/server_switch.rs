@@ -57,6 +57,10 @@ pub fn on_click(component: i32, child: i32) {
     });
 }
 
+pub fn running() -> bool {
+    flip().is_some()
+}
+
 pub fn stop() {
     *flip() = None;
 }

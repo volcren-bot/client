@@ -1088,7 +1088,7 @@ fn continue_mount(redraw: &impl Fn(i32)) {
     if STRIP.get().is_some() && settings_link::has_work() {
         redraw(SETTINGS_SCRIPT);
     }
-    if STRIP.get().is_some() && shown() && mount::take_changed() {
+    if STRIP.get().is_some() && mount::changed() && shown() && mount::take_changed() {
         redraw(REDRAW_SCRIPT);
     }
 }
@@ -1135,7 +1135,8 @@ pub unsafe fn after_scripts(redraw: impl Fn(i32)) {
     continue_wheel(&USER);
     continue_wheel(&SCRIPT);
     continue_mount(&redraw);
-    if STRIP.get().is_some() && shown() && !REMOVING.load(Ordering::Relaxed) {
+    let switching = server_switch::running() && !REMOVING.load(Ordering::Relaxed);
+    if STRIP.get().is_some() && switching && shown() {
         continue_switch(&redraw);
     }
     match WORK.load(Ordering::Acquire) {
