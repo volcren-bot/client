@@ -44,13 +44,16 @@ fn key_name(vk: usize) -> String {
     }
 }
 
-pub fn on_message(msg: u32, wparam: WPARAM, lparam: LPARAM) {
+pub fn on_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
     match msg {
         WM_SETFOCUS => FOCUS.log("Render view got the keyboard focus."),
         WM_KILLFOCUS => FOCUS.log(&format!(
             "Render view lost the keyboard focus to {:#x}; the agent hides this from the client.",
             wparam.0
         )),
+        WM_CAPTURECHANGED if lparam.0 == hwnd.0 as isize => {
+            CAPTURE.log("A mouse button went down while the client was already holding one.")
+        }
         WM_CAPTURECHANGED if lparam.0 != 0 => CAPTURE.log(&format!(
             "Window {:#x} took the mouse capture from the render view.",
             lparam.0

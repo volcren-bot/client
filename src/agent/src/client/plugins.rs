@@ -23,7 +23,7 @@ mod volcren;
 mod wordmark;
 
 pub use external::{close as close_external, create as create_external};
-pub use hand::is_press;
+pub use hand::{is_press, packed};
 pub use renderer::hidden_names;
 pub use strip::{
     after_scripts, between_packets, hook, on_script, on_script_mouse, on_user_mouse, switching,

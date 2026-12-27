@@ -28,7 +28,9 @@ use windows::{
             WindowsAndMessaging::{
                 CallWindowProcW, GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
                 WM_CHAR, WM_IME_NOTIFY, WM_IME_SETCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WNDPROC,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
+                WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                WNDPROC,
             },
         },
     },
@@ -150,6 +152,38 @@ unsafe extern "system" fn hooked_wndproc(
 
 static LAST_SYNTHETIC_MOUSE: AtomicU64 = AtomicU64::new(0);
 static PRESS_KEPT: AtomicBool = AtomicBool::new(false);
+static USER_HOLDS: AtomicU8 = AtomicU8::new(0);
+const BUTTON_RELEASES: [u32; 3] = [WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP];
+
+fn held_after(held: u8, msg: u32) -> u8 {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => held | 1,
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => held | 2,
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => held | 4,
+        WM_LBUTTONUP => held & !1,
+        WM_RBUTTONUP => held & !2,
+        WM_MBUTTONUP => held & !4,
+        _ => held,
+    }
+}
+
+fn track_user_buttons(msg: u32) {
+    let held = USER_HOLDS.load(Ordering::Relaxed);
+    USER_HOLDS.store(held_after(held, msg), Ordering::Relaxed);
+}
+
+unsafe fn release_user_buttons(hwnd: HWND) {
+    let held = USER_HOLDS.swap(0, Ordering::Relaxed);
+    if held == 0 {
+        return;
+    }
+    let at = super::plugins::packed(memory_manager().get_mouse_position().into());
+    for (bit, msg) in BUTTON_RELEASES.into_iter().enumerate() {
+        if held & 1 << bit != 0 {
+            call_original(hwnd, msg, WPARAM(0), LPARAM(at as isize));
+        }
+    }
+}
 
 fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
     use ipc::input::{MOUSE_FIRST, MOUSE_LAST, REAL_MOUSE_BLOCK_MS, SWITCH_CLICK, SYNTHETIC};
@@ -180,11 +214,14 @@ fn follow_mouse(at: LPARAM) {
 }
 
 unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    super::input_watch::on_message(msg, wparam, lparam);
+    super::input_watch::on_message(hwnd, msg, wparam, lparam);
     let synthetic = wparam.0 as u64 & ipc::input::SYNTHETIC != 0;
     let switch_click = wparam.0 as u64 & ipc::input::SWITCH_CLICK != 0;
     let mouse = (ipc::input::MOUSE_FIRST..=ipc::input::MOUSE_LAST).contains(&msg);
     let real = mouse && !synthetic && !switch_click;
+    if switch_click || mouse && synthetic && BLOCK.get() != Block::Never {
+        release_user_buttons(hwnd);
+    }
     let Some(wparam) = filter_mouse(msg, wparam) else {
         super::plugins::on_user_mouse(msg, wparam.0, lparam.0 as u32, true);
         if super::plugins::is_press(msg) {
@@ -206,6 +243,7 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         if msg == WM_LBUTTONUP && PRESS_KEPT.swap(false, Ordering::Relaxed) {
             return LRESULT(0);
         }
+        track_user_buttons(msg);
     } else if mouse && synthetic {
         super::plugins::on_script_mouse(msg, wparam.0, lparam.0 as u32);
     }

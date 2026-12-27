@@ -20,6 +20,7 @@
 - Unless the user ticked "Never disable input", real mouse input is dropped for `REAL_MOUSE_BLOCK_MS` after synthetic input (`SYNTHETIC` flag, which the agent strips); only our popout panels still get it (Two mice, below). The click that switches popout entries (`SWITCH_CLICK`) is the exception: real input is held back from the client only while it lasts.
 - The client drops posted keys unless `GetFocus` returns its window; swallowing `WM_KILLFOCUS` or posting `WM_SETFOCUS` doesn't help. `client/focus.rs` patches the main module's `USER32!GetFocus` import slot to return the render view, so only the client's own calls are affected.
 - The window procedure still swallows `WM_KILLFOCUS`, so the client never clears its held keys on focus loss. After Alt+Tab the client has seen Alt go down but not up, and treats left clicks as Alt+clicks that pan the camera. The agent passes the client a key-up for each modifier no script is holding when focus leaves.
+- The real mouse is kept from the client while a script uses it, so a button the user pressed just before would never be released there: the menu under the mouse freezes, or the camera follows the script's moves. The first synthetic mouse message releases every button the user still holds in the client (`release_user_buttons`).
 
 ## Drawn models (`client/drawn.rs`)
 
