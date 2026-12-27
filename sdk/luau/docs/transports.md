@@ -284,6 +284,8 @@ function Transports.house(choice: Choice): (boolean, boolean?)
 ```
 Takes a trip from inside the player's house, by its Portal Nexus, its jewellery box or something mounted on its walls (`Mounted`; the data's `teleportation_portals_poh` and `teleportation_boxes`). A house's layout can change, so the data's single tile stands for the whole house (`House.TILE`): a tablet, a spell or the home portal arrives there, and the furniture is found by name in that visit's scene, on any floor.
 
+A trip out of the house has landed once the player is outside it (`Transports.hub` does the same from the house). The usual sign, a jump from one tile to another, is missed when the teleport is over before the interface has closed.
+
 **What is built.** A trip counts when `House.offers` names its furniture for its place. The variables say what the Nexus holds by name, from anywhere; the box's tier comes from the House tab and its left-click (`House.box_tier`). The rest can only be seen from inside. Until a visit, the account's House tab in the loader says what is built (`House.seen`); without it the mounted pieces, the fairy ring and the spirit tree count as not met, and no teleport is spent to find out. `choose` looks around whenever the player is in a house (`House.survey`), and from then on in that run what it saw decides, even from outside. The trip runs by `House.start_teleport`. A teleport that turns out not to be there is left out for the rest of the run, and the walk plans again from inside the house. The way out is `Transports.house_exit`, so a walk never gets stuck in there. Every way out, whether furniture or the exit portal, first drinks from the pool when it would restore something (`House.refresh`). The second result is true when trying again is pointless.
 
 **The fairy rings and spirit trees** take the house as one more stop, once a visit has shown one (`furniture` on the network, run by `Transports.hub`): out of it, and in by code DIQ or "Your house". A Spiritual Fairy Tree counts as both.
@@ -476,7 +478,7 @@ Definition:
 ```luau
 function Transports.teleport_item(name: string): (boolean, boolean?)
 ```
-Uses the teleport item of the data's row called `name` ("Ring of dueling: Ferox Enclave"), held or worn, without planning, and waits to land, as `Transports.use_item` does. For a script that wants one trip rather than the fastest one. False when the data has no such row or the trip didn't work; the second result is true when trying again is pointless (no such row, the item isn't held, the destination isn't offered).
+Uses the teleport item of the data's row called `name` ("Ring of dueling: Ferox Enclave"), held or worn, without planning, and waits to land, as `Transports.use_item` does. For a script that wants one trip rather than the fastest one. When several rows share the name (one per tier of the Fremennik sea boots), the row whose item is held is used. False when the data has no such row or the trip didn't work; the second result is true when trying again is pointless (no such row, the item isn't held, the destination isn't offered).
 
 Example:
 ```luau

@@ -2666,6 +2666,17 @@ local function wait_to_land(name: string, to: Host.TransportTile, timeout_ms: nu
 	return false, nil
 end
 
+local function wait_to_leave_house(timeout_ms: number): boolean
+	local House = lib("@volcren/house")
+	local left = Widgets.wait_for(function(): boolean
+		return lib("@volcren/player").position() ~= nil and not House.inside()
+	end, timeout_ms, 100)
+	if left then
+		Transports.settle()
+	end
+	return left
+end
+
 local function wait_near(to: Host.TransportTile, near: number, timeout_ms: number): boolean
 	local Player = lib("@volcren/player")
 	return Widgets.wait_within(function(): boolean
@@ -2780,7 +2791,10 @@ function Transports.hub(choice: Choice): (boolean, boolean?)
 		fail(id, why or "didn't work")
 		return false, final
 	end
-	if not wait_to_land(id, to, Transports.HUB_TIMEOUT_MS) then
+	local landed = if is_house(from) and not is_house(to)
+		then wait_to_leave_house(Transports.HUB_TIMEOUT_MS)
+		else wait_to_land(id, to, Transports.HUB_TIMEOUT_MS)
+	if not landed then
 		return fail(id, "the trip didn't happen"), nil
 	end
 	return true, nil
@@ -3418,6 +3432,14 @@ local function find_in_submenus(module: any, slot: number, label: string): (stri
 	return nil, nil
 end
 
+local function row_item_ids(t: Transport): { number }
+	local ids: { number } = {}
+	for id in string.gmatch(t.items, "(%d+)=%d+") do
+		table.insert(ids, tonumber(id) :: number)
+	end
+	return ids
+end
+
 function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local Player = lib("@volcren/player")
 	local ChatOptions = lib("@volcren/chat_options")
@@ -3428,11 +3450,7 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local t = choice.transport
 	local to = t.destination :: Host.TransportTile
 	local label = choice.option
-	local ids: { number } = {}
-	for id in string.gmatch(t.items, "(%d+)=%d+") do
-		table.insert(ids, tonumber(id) :: number)
-	end
-	local module, slot = find_held(ids)
+	local module, slot = find_held(row_item_ids(t))
 	local before = Player.position()
 	if module == nil or slot == nil or before == nil then
 		Log.log("Transports", `{t.name}: the item isn't held`)
@@ -3597,22 +3615,30 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 end
 
 function Transports.teleport_item(name: string): (boolean, boolean?)
+	local row: Transport? = nil
 	for _, t in ipairs(rows_of("teleportation_items")) do
 		if t.name == name then
-			local item, destination = Transports.split(t.name)
-			return Transports.use_item({
-				kind = "item",
-				transport = t,
-				id = t.name,
-				spell = item,
-				option = destination,
-				ticks = t.duration,
-				saved = 0,
-			})
+			row = row or t
+			if find_held(row_item_ids(t)) ~= nil then
+				row = t
+				break
+			end
 		end
 	end
-	Log.log("Transports", `no teleport item called {name} in the data`)
-	return false, true
+	if row == nil then
+		Log.log("Transports", `no teleport item called {name} in the data`)
+		return false, true
+	end
+	local item, destination = Transports.split(row.name)
+	return Transports.use_item({
+		kind = "item",
+		transport = row,
+		id = row.name,
+		spell = item,
+		option = destination,
+		ticks = row.duration,
+		saved = 0,
+	})
 end
 
 function Transports.teleport_spell(name: string): (boolean, boolean?)
@@ -3808,7 +3834,7 @@ function Transports.house(choice: Choice): (boolean, boolean?)
 	log_saving(`house {furniture} to {label}`, choice)
 	local started, why, pointless = House.start_teleport(furniture, label)
 	if started then
-		return wait_to_land(id, t.destination :: Host.TransportTile, Transports.HUB_TIMEOUT_MS), nil
+		return wait_to_leave_house(Transports.HUB_TIMEOUT_MS), nil
 	end
 	if pointless then
 		house_missing[id] = true
