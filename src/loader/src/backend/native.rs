@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Scan, Settings, Target, plugin_args};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Location;
 
 impl Location {
@@ -353,17 +353,12 @@ pub fn varbits_of(
     injector::varbits_of(target.client.pid, varp)
 }
 
-pub fn dev_options(target: &Target, _settings: &Settings) -> Result<u32, String> {
-    injector::dev_options(target.client.pid)
-}
-
-pub fn scene_tiles_next_frame(
+pub fn outline(
     target: &Target,
     _settings: &Settings,
-    layers: &[&str],
-    after: u32,
-) -> Result<Option<u32>, String> {
-    injector::scene_tiles_next_frame(target.client.pid, layers, after)
+    area: Option<[i32; 4]>,
+) -> Result<(), String> {
+    injector::outline(target.client.pid, area)
 }
 
 pub fn packets(target: &Target, _settings: &Settings, since: u64) -> Result<PacketPage, String> {

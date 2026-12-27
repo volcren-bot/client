@@ -16,6 +16,7 @@ use super::{
     log::SharedLog,
     offsets::{VarcSetters, VARIANT_KIND, VARIANT_STRING},
     own::OwnMemory,
+    plugins,
     unload::HookCall,
 };
 
@@ -70,6 +71,9 @@ fn read_text(variant: u64) -> Option<(Vec<u8>, u32)> {
 
 unsafe extern "system" fn set_int(varcs: *mut c_void, index: i32, value: i32) {
     let _call = HookCall::enter();
+    if plugins::take_int(index, value) {
+        return;
+    }
     let (detour, get) = SET_INT.get().unwrap();
     let old = catch_unwind(AssertUnwindSafe(|| get(varcs, index))).ok();
     detour.call(varcs, index, value);
@@ -92,6 +96,9 @@ unsafe extern "system" fn set_int(varcs: *mut c_void, index: i32, value: i32) {
 
 unsafe extern "system" fn set_object(varcs: *mut c_void, index: i32, variant: *const u8) {
     let _call = HookCall::enter();
+    if plugins::take_text(index, || Some(read_text(variant as u64)?.0)) {
+        return;
+    }
     let detour = SET_OBJECT.get().unwrap();
     if !variant.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| {

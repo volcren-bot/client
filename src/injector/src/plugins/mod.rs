@@ -5,6 +5,8 @@ mod bundled;
 mod consent;
 pub mod data;
 #[cfg(windows)]
+mod highlights;
+#[cfg(windows)]
 mod host;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod icon;

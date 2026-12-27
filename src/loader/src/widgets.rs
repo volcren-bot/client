@@ -8,7 +8,6 @@ use injector::{TreeWidget, WidgetDetail, WidgetTree};
 
 pub const INTERFACE_GAME_VAL: u32 = 14;
 pub const FOLLOW_EVERY: Duration = Duration::from_millis(100);
-pub const SELECTED_COLOR: &str = "00ffff";
 
 pub struct Poll {
     pub tree: WidgetTree,
@@ -315,17 +314,11 @@ impl Inspector {
             .unwrap_or_default()
     }
 
-    pub fn highlight_layers(&self) -> Vec<String> {
+    pub fn outline(&self) -> Option<[i32; 4]> {
         self.selected_node()
-            .filter(|node| node.widget.width > 0 && node.widget.height > 0)
-            .map(|node| {
-                format!(
-                    "widget:{},{},{},{},{SELECTED_COLOR}",
-                    node.widget.x, node.widget.y, node.widget.width, node.widget.height
-                )
-            })
-            .into_iter()
-            .collect()
+            .map(|node| &node.widget)
+            .filter(|widget| widget.width > 0 && widget.height > 0)
+            .map(|widget| [widget.x, widget.y, widget.width, widget.height])
     }
 
     pub fn fields(&self, node: &Node) -> Vec<(&'static str, String)> {
@@ -538,7 +531,7 @@ mod tests {
         inspector.pick_at(31, 31);
         assert_eq!(inspector.selected, Some((149 << 16 | 1, -1)));
         assert!(inspector.reveal);
-        assert_eq!(inspector.highlight_layers(), ["widget:30,30,20,20,00ffff"]);
+        assert_eq!(inspector.outline(), Some([30, 30, 20, 20]));
         assert_eq!(
             inspector.identifier(&inspector.built().nodes[3].widget),
             "149.1 inventory"
@@ -567,6 +560,6 @@ mod tests {
             }),
         );
         assert_eq!(inspector.selected, None);
-        assert!(inspector.highlight_layers().is_empty());
+        assert_eq!(inspector.outline(), None);
     }
 }

@@ -55,7 +55,6 @@ pub struct Catalog {
     makeup: HashMap<i32, Makeup>,
     doses: HashMap<i32, Doses>,
     names: HashMap<i32, String>,
-    stackable: HashMap<i32, bool>,
 }
 
 fn is_opened(name: &str) -> bool {
@@ -139,7 +138,6 @@ impl Catalog {
         let mut variants: HashMap<String, Vec<(i32, &str, &ObjDef)>> = HashMap::new();
         for &(id, name, def) in &real {
             catalog.names.insert(id, name.to_owned());
-            catalog.stackable.insert(id, def.stackable);
             let dosed =
                 dose_of(name).is_some_and(|(base, _)| families.contains_key(base.trim_end()));
             if dosed {
@@ -245,10 +243,6 @@ impl Catalog {
 
     pub fn name(&self, id: i32) -> &str {
         self.names.get(&id).map_or("?", String::as_str)
-    }
-
-    pub fn is_stackable(&self, id: i32) -> bool {
-        self.stackable.get(&id).copied().unwrap_or(false)
     }
 }
 

@@ -20,6 +20,7 @@ pub mod model_data;
 pub mod npc_types;
 pub mod plugins;
 pub mod projection;
+pub mod run_loot;
 pub mod shapes;
 pub mod state;
 pub mod widgets;

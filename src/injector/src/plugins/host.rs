@@ -28,6 +28,7 @@ use windows_sys::Win32::{
 use super::{
     action::Action,
     bundled::{self, Plugin},
+    highlights,
     package::{Package, scan},
     runner::{Message, Output, run},
     web::{Answer, PluginRequest, Requests, Step},
@@ -461,6 +462,9 @@ pub fn host(pid: u32) -> Result<(), String> {
     let screen = host.screen.clone();
     let shared = screen.link.shared();
     shared.claim(own);
+    if let Err(error) = highlights::start(pid) {
+        log_to_agent(pid, "Overlays", &format!("Not drawn: {error}."));
+    }
     let mut pressed = shared.pressed();
     let mut loaded = None;
     let mut answered = None;

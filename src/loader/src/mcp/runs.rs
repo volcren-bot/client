@@ -11,8 +11,6 @@ use std::{
 
 use loader::backend::{Settings, Target};
 
-use injector::ledger::Report;
-
 use crate::agent_runs::{Command, Commands, Entry, Record};
 use crate::api::{AgentSession, Api, models::credits_label};
 use crate::script::{Host, Launch, Process, Script, ScriptEvent, lock};
@@ -142,10 +140,6 @@ impl Run {
         lock(&self.record).write(&Entry::Line { text: line.clone() });
         log.lines.push_back(line);
         self.changed.notify_all();
-    }
-
-    fn record_loot(&self, report: Report) {
-        lock(&self.record).write(&Entry::Loot { report });
     }
 
     fn record_counters(&self, counters: Vec<injector::form::Counter>) {
@@ -609,7 +603,6 @@ fn pump(mut script: Script, run: &Run, mut meter: impl Meter) {
                 ScriptEvent::Breaks(_) => {}
                 ScriptEvent::Counters(counters) => run.record_counters(counters),
                 ScriptEvent::Notify(notification) => run.record_notify(notification),
-                ScriptEvent::Loot(report) => run.record_loot(report),
                 ScriptEvent::Finished { result, stopped } => {
                     meter.end(run);
                     run.finish(match (stopped, result) {

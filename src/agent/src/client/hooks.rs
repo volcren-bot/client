@@ -54,11 +54,11 @@ use super::offsets::{
     find_lowest_plane, find_menu, find_menu_click, find_menu_editor, find_menu_filters,
     find_menu_layout, find_menu_open, find_menu_order, find_menu_settings, find_menu_swaps,
     find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons, find_npc_model,
-    find_packet_layouts, find_packet_names, find_packets, find_panels, find_projectiles,
-    find_projection, find_render, find_run_energy, find_scene, find_script_lookup,
-    find_script_runs, find_selection, find_skills, find_spot_anims, find_sprite_lookup,
-    find_tick_count, find_varc_setters, find_varcs, find_varps, find_world_select, guarded,
-    NamedPacket, PacketAnchors, Pe, ScanError, World,
+    find_packet_layouts, find_packet_names, find_packets, find_projectiles, find_projection,
+    find_render, find_run_energy, find_scene, find_script_lookup, find_script_runs, find_selection,
+    find_skills, find_spot_anims, find_sprite_lookup, find_tick_count, find_varc_setters,
+    find_varcs, find_varps, find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError,
+    World,
 };
 use super::state::{LayoutMap, LAYOUT_MAP};
 use super::unload::HookCall;
@@ -186,7 +186,7 @@ unsafe fn release_user_buttons(hwnd: HWND) {
 }
 
 fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
-    use ipc::input::{MOUSE_FIRST, MOUSE_LAST, REAL_MOUSE_BLOCK_MS, SWITCH_CLICK, SYNTHETIC};
+    use ipc::input::{MOUSE_FIRST, MOUSE_LAST, REAL_MOUSE_BLOCK_MS, SYNTHETIC};
     if !(MOUSE_FIRST..=MOUSE_LAST).contains(&msg) {
         return Some(wparam);
     }
@@ -199,9 +199,6 @@ fn filter_mouse(msg: u32, wparam: WPARAM) -> Option<WPARAM> {
     if wparam.0 as u64 & SYNTHETIC != 0 {
         LAST_SYNTHETIC_MOUSE.store(now, Ordering::Relaxed);
         return Some(WPARAM((wparam.0 as u64 & !SYNTHETIC) as usize));
-    }
-    if wparam.0 as u64 & SWITCH_CLICK != 0 {
-        return Some(WPARAM((wparam.0 as u64 & !SWITCH_CLICK) as usize));
     }
     let last = LAST_SYNTHETIC_MOUSE.load(Ordering::Relaxed);
     let never = BLOCK.get() == Block::Never;
@@ -216,10 +213,9 @@ fn follow_mouse(at: LPARAM) {
 unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     super::input_watch::on_message(hwnd, msg, wparam, lparam);
     let synthetic = wparam.0 as u64 & ipc::input::SYNTHETIC != 0;
-    let switch_click = wparam.0 as u64 & ipc::input::SWITCH_CLICK != 0;
     let mouse = (ipc::input::MOUSE_FIRST..=ipc::input::MOUSE_LAST).contains(&msg);
-    let real = mouse && !synthetic && !switch_click;
-    if switch_click || mouse && synthetic && BLOCK.get() != Block::Never {
+    let real = mouse && !synthetic;
+    if mouse && synthetic && BLOCK.get() != Block::Never {
         release_user_buttons(hwnd);
     }
     if real && super::plugins::keeps_user_drag(msg, wparam.0, lparam.0 as u32) {
@@ -232,12 +228,6 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         }
         return LRESULT(0);
     };
-    if real && super::plugins::switching() {
-        if msg == WM_MOUSEMOVE {
-            follow_mouse(lparam);
-        }
-        return LRESULT(0);
-    }
     if real {
         super::plugins::on_user_mouse(msg, wparam.0, lparam.0 as u32, false);
         if super::plugins::is_press(msg) {
@@ -282,9 +272,7 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             return call_original(hwnd, msg, wparam, lparam);
         }
         WM_MOUSEMOVE => {
-            if !switch_click {
-                follow_mouse(lparam);
-            }
+            follow_mouse(lparam);
             return call_original(hwnd, msg, wparam, lparam);
         }
         _ => return call_original(hwnd, msg, wparam, lparam),
@@ -1054,21 +1042,7 @@ unsafe fn find_offsets() {
         let sprites = sprite
             .and_then(|field| found("Sprite lookup", guarded(|| find_sprite_lookup(pe, field))));
         if let (Some(scripts), Some(sprites)) = (scripts, sprites) {
-            let panels = match (interfaces, packets) {
-                (Some(interfaces), Some(packets)) => found(
-                    "Panel functions",
-                    guarded(|| find_panels(pe, interfaces.sub_interfaces, packets.receive)),
-                ),
-                _ => None,
-            };
-            super::plugins::hook(
-                module_base + scripts as u64,
-                module_base + sprites as u64,
-                panels.map(|panels| {
-                    [panels.open, panels.close, panels.sent_clicks]
-                        .map(|function| module_base + function as u64)
-                }),
-            );
+            super::plugins::hook(module_base + scripts as u64, module_base + sprites as u64);
         }
     }
     if let Some(rule) = varc_setters {
@@ -1164,6 +1138,7 @@ pub unsafe extern "system" fn start(lparam: *mut c_void) -> u32 {
         super::proxy::start(pid);
         super::cursor::CURSOR.load();
         super::input_block::BLOCK.load();
+        super::plugins::LOOT_CHOICES.load();
         let _ = MEMORY_MANAGER.set(Mutex::new(MemoryManager::create_map(pid)));
         super::world_shapes::create(pid);
         super::plugins::create_external(pid);

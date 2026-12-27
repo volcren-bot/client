@@ -13,12 +13,17 @@ use super::{
     color::{hues, shades, ColorPicker, HUES_SIZE, SHADE_SIZE},
     controls::{Control, Drag, Face, Font, Image, Label, Tabs, TEXT_COLOR},
     flame,
+    format::grouped,
     raised::{self, Sign},
     script::{op, Code},
     strip::{own_sprite, SpriteKey},
     typing::{self, Change, Edit},
     wordmark,
 };
+
+mod native;
+
+pub use native::{Amount, Entry, IconButton, Slot, Tracker, TrackerBar};
 
 const VALUE_TAG: &str = "<col=ffffff>";
 const SELECTED_COLOR: i32 = 0xffa82f;
@@ -42,6 +47,7 @@ const LIST_CLOSED: i32 = 788;
 const LIST_OPEN: i32 = 773;
 const ARROW: i32 = 16;
 const ROW: i32 = 20;
+const LIST_ICON: [i32; 2] = [13, 13];
 const ROW_SHADES: [i32; 2] = [220, 200];
 
 const TRACK_LEFT: i32 = 2852;
@@ -123,6 +129,7 @@ const WINDOW_BUTTON: [i32; 2] = [80, 26];
 const DIMMED: i32 = 110;
 const YES_COLOR: i32 = 0x0d_c10d;
 const TABLE_ROW: i32 = 18;
+const RIGHT: i32 = 2;
 const STRIPE_SHADE: i32 = 244;
 const COLUMN_GAP: i32 = 8;
 const HEADER_GAP: i32 = 8;
@@ -227,32 +234,18 @@ pub fn scroll_by(notches: i32) -> bool {
     after != before
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Scroll {
-    pub at: i32,
-    pub bar: bool,
-}
-
-pub fn scrolled(height: i32, draw: impl Fn(Scroll) -> Drawing) -> Drawing {
+pub fn scrolled(height: i32, draw: impl Fn(i32) -> Drawing) -> Drawing {
     for scroll in boxes().iter_mut() {
         scroll.child = None;
     }
-    let scroll = Scroll {
-        at: SCROLLED.load(Ordering::Relaxed),
-        bar: SCROLL_ROOM.load(Ordering::Relaxed) > 0,
-    };
+    let scroll = SCROLLED.load(Ordering::Relaxed);
     let mut drawing = draw(scroll);
     let room = (drawing.height - height).max(0);
-    let fits = Scroll {
-        at: scroll.at.min(room),
-        bar: room > 0,
-    };
-    if fits != scroll {
-        drawing = draw(fits);
-        let room = (drawing.height - height).max(0);
-        SCROLLED.store(fits.at.min(room), Ordering::Relaxed);
+    if scroll > room {
+        drawing = draw(room);
+        SCROLLED.store(room, Ordering::Relaxed);
     }
-    SCROLL_ROOM.store((drawing.height - height).max(0), Ordering::Relaxed);
+    SCROLL_ROOM.store(room, Ordering::Relaxed);
     drawing
 }
 
@@ -332,18 +325,6 @@ fn split_at_caret(text: &str, caret: usize, area: Area) -> [&str; 2] {
     ]
 }
 
-fn grouped(value: i32) -> String {
-    let digits = value.unsigned_abs().to_string();
-    let groups: Vec<&str> = digits
-        .as_bytes()
-        .rchunks(3)
-        .rev()
-        .filter_map(|group| std::str::from_utf8(group).ok())
-        .collect();
-    let sign = if value < 0 { "-" } else { "" };
-    format!("{sign}{}", groups.join(","))
-}
-
 #[derive(Clone, Copy)]
 struct Hit<'a> {
     action: &'a str,
@@ -368,7 +349,8 @@ pub struct Panel {
     left: i32,
     width: i32,
     top: i32,
-    scroll: Scroll,
+    scroll: i32,
+    rail: Area,
     lists: i32,
     list: Option<List>,
     boxes: usize,
@@ -389,12 +371,7 @@ pub struct Drawing {
 }
 
 impl Panel {
-    pub fn new(component: i32, first_control: i32, size: [i32; 2], scroll: Scroll) -> Self {
-        let right = if scroll.bar {
-            SCROLL_WIDTH + GAP
-        } else {
-            MARGIN
-        };
+    pub fn new(component: i32, first_control: i32, size: [i32; 2], scroll: i32) -> Self {
         let mut code = Code::default();
         code.int(component).run(op::DELETE_CHILDREN);
         Self {
@@ -405,9 +382,15 @@ impl Panel {
             children: 0,
             size,
             left: MARGIN,
-            width: size[0] - MARGIN - right,
-            top: GAP - scroll.at,
+            width: size[0] - MARGIN - SCROLL_WIDTH - GAP,
+            top: GAP - scroll,
             scroll,
+            rail: Area {
+                left: size[0] - SCROLL_WIDTH - 1,
+                top: 1,
+                width: SCROLL_WIDTH,
+                height: size[1] - 2,
+            },
             lists: 0,
             list: None,
             boxes: 0,
@@ -433,7 +416,10 @@ impl Panel {
     }
 
     fn draw_tooltip(&mut self, over: Area, text: &str) {
-        let lines = wrapped(text, TOOLTIP_LETTERS);
+        let lines: Vec<String> = text
+            .lines()
+            .flat_map(|line| wrapped(line, TOOLTIP_LETTERS))
+            .collect();
         let line = Font::Small.line();
         let height = lines.len() as i32 * line + TOOLTIP_PADDING * 2;
         let above = over.top - GAP - height;
@@ -463,21 +449,13 @@ impl Panel {
     }
 
     pub fn finish(mut self) -> Drawing {
-        let height = self.top + self.scroll.at + GAP;
-        if self.scroll.bar {
-            let [width, view] = self.size;
-            let bar = Area {
-                left: width - SCROLL_WIDTH,
-                top: 0,
-                width: SCROLL_WIDTH,
-                height: view,
-            };
-            let step = |_, notches| {
-                scroll_by(notches);
-            };
-            let drag = |_, at| SCROLLED.store(at, Ordering::Relaxed);
-            self.scroll_bar(bar, height, self.scroll.at, step, drag, 0);
-        }
+        let height = self.top + self.scroll + GAP;
+        let step = |_, notches| {
+            scroll_by(notches);
+        };
+        let drag = |_, at| SCROLLED.store(at, Ordering::Relaxed);
+        let content = height - self.size[1] + self.rail.height;
+        self.scroll_bar(self.rail, content, self.scroll, step, drag, 0);
         if let Some(list) = self.list.take() {
             self.options(list);
         } else if let Some((over, text)) = self.tooltip.take() {
@@ -630,6 +608,44 @@ impl Panel {
 
     pub fn value(&mut self, label: &str, value: &str) {
         self.label(format!("{label}: {VALUE_TAG}{value}"));
+    }
+
+    pub fn unsupported(&mut self) {
+        self.paragraph(Label::new(
+            "The game has changed since this version, so this panel is off until the next update.",
+        ));
+    }
+
+    pub fn item_row(
+        &mut self,
+        item: Option<i32>,
+        left: impl Into<Label>,
+        right: impl Into<Label>,
+        [action, name]: [&str; 2],
+        press: impl Fn() + Send + Sync + 'static,
+    ) {
+        let area = self.take(ITEM_SIZE[1]);
+        if let Some(item) = item {
+            let icon = Area {
+                width: ITEM_SIZE[0],
+                ..area
+            };
+            self.item_icon(icon, [item, 1], op::SET_ITEM_WITHOUT_COUNT);
+        }
+        let indent = ITEM_SIZE[0] + GAP;
+        let text = Area {
+            left: area.left + indent,
+            width: area.width - indent,
+            ..area
+        };
+        self.text(text, &left.into(), false);
+        self.aligned(area, &right.into(), RIGHT);
+        let hit = Hit {
+            action,
+            name,
+            hover: true,
+        };
+        self.hit(area, hit, click(press));
     }
 
     pub fn color_picker(
@@ -793,6 +809,23 @@ impl Panel {
         self.gap(GAP);
     }
 
+    fn button_in(
+        &mut self,
+        area: Area,
+        face: &Face,
+        name: &str,
+        press: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.button_back(area, ButtonStyle::Normal);
+        self.face(area, face);
+        let hit = Hit {
+            action: "Select",
+            name,
+            hover: true,
+        };
+        self.hit(area, hit, click(press));
+    }
+
     fn raised(&mut self, area: Area, sign: Option<Sign>) {
         let size = [area.width, area.height];
         let key = SpriteKey::Raised(size, sign);
@@ -836,14 +869,28 @@ impl Panel {
         selected: usize,
         change: impl Fn(usize) + Send + Sync + 'static,
     ) {
+        let area = self.take(ROW);
+        let options: Vec<_> = options.iter().map(|&option| (option, None)).collect();
+        self.dropdown_in(area, BACKGROUND, name, &options, selected, change);
+        self.gap(GAP);
+    }
+
+    fn dropdown_in(
+        &mut self,
+        area: Area,
+        backing: i32,
+        name: &str,
+        options: &[(&str, Option<i32>)],
+        selected: usize,
+        change: impl Fn(usize) + Send + Sync + 'static,
+    ) {
         let id = self.lists;
         self.lists += 1;
         let open = OPEN_LIST.load(Ordering::Relaxed) == id;
-        let area = self.take(ROW);
-        self.framed(area);
+        self.thin_box(area, backing);
         let arrow = Area {
             left: area.left + area.width - ARROW - 2,
-            top: area.top + 2,
+            top: area.top + (area.height - ARROW) / 2,
             width: ARROW,
             height: ARROW,
         };
@@ -852,8 +899,12 @@ impl Panel {
             width: area.width - ARROW - 4,
             ..area
         };
-        let shown = options.get(selected).copied().unwrap_or_default();
-        self.text(text, &shown.into(), true);
+        let (shown, icon) = options.get(selected).copied().unwrap_or_default();
+        let shown = Face {
+            image: icon.map(|sprite| Image::game(sprite, LIST_ICON)),
+            label: Some(shown.into()),
+        };
+        self.face(text, &shown);
         let hit = Hit {
             action: "Select",
             name,
@@ -867,12 +918,11 @@ impl Panel {
         if open {
             self.list = Some(List {
                 area,
-                options: options.iter().map(|&option| option.into()).collect(),
+                options: options.iter().map(|&(option, _)| option.into()).collect(),
                 selected,
                 change: Arc::new(change),
             });
         }
-        self.gap(GAP);
     }
 
     pub fn slider(
@@ -954,7 +1004,9 @@ impl Panel {
             name: name.to_owned(),
             text: text.to_owned(),
             change: Change::Text(longest, Arc::new(change)),
+            entered: None,
         };
+        self.framed(area);
         self.typed(area, edit, None);
         self.gap(GAP);
     }
@@ -1013,13 +1065,15 @@ impl Panel {
             name: name.to_owned(),
             text: value.to_string(),
             change: Change::Number(range.clone(), change.clone()),
+            entered: None,
         };
         let middle = Area {
             left: whole.left + side,
             width: width - side * 2,
             ..whole
         };
-        self.typed(middle, edit, Some(&grouped(value)));
+        self.framed(middle);
+        self.typed(middle, edit, Some(&grouped(value.into())));
         if steps {
             let right = whole.left + width - STEP_WIDTH;
             for (left, sign, by) in [(whole.left, Sign::Minus, -1), (right, Sign::Plus, 1)] {
@@ -1056,7 +1110,6 @@ impl Panel {
             width: area.width - EDIT_PADDING * 2,
             ..area
         };
-        self.framed(area);
         let child = self.children;
         let hit = Hit {
             action: "Edit",
@@ -1090,7 +1143,7 @@ impl Panel {
         };
         let caret = Area {
             left: 0,
-            top: area.top + (EDIT_HEIGHT - CARET_HEIGHT) / 2,
+            top: area.top + (area.height - CARET_HEIGHT) / 2,
             width: 1,
             height: CARET_HEIGHT,
         };
@@ -1355,7 +1408,7 @@ impl Panel {
             };
             self.hit(area, hit, click(move || change(Picked::Column(index))));
         }
-        let room = self.size[1] - self.top - self.scroll.at - GAP * 2;
+        let room = self.size[1] - self.top - self.scroll - GAP * 2;
         self.boxed("", Some(room), |panel| {
             for (index, row) in rows.iter().enumerate() {
                 let area = panel.take(TABLE_ROW);
@@ -1432,13 +1485,17 @@ impl Panel {
             }
             return;
         }
+        self.item_icon(area, [item.id, item.count], op::SET_ITEM);
+    }
+
+    fn item_icon(&mut self, area: Area, item: [i32; 2], set: i32) {
         if self.outside(area) {
             return;
         }
         self.create(op::GRAPHIC, area);
         self.code
-            .ints(&[item.id, item.count])
-            .run(op::SET_ITEM)
+            .ints(&item)
+            .run(set)
             .int(1)
             .run(op::SET_OUTLINE)
             .int(ITEM_SHADOW)
@@ -1665,12 +1722,14 @@ impl Panel {
     }
 
     fn framed(&mut self, area: Area) {
-        self.tiled(area, BACKGROUND);
-        self.rectangle(area, DARK_LINE, false, 0);
-        self.rectangle(area.inset(1), LIGHT_LINE, false, 0);
+        self.thin_box(area, BACKGROUND);
     }
 
     fn text(&mut self, area: Area, label: &Label, centered: bool) {
+        self.aligned(area, label, centered as i32);
+    }
+
+    fn aligned(&mut self, area: Area, label: &Label, align: i32) {
         if self.outside(area) {
             return;
         }
@@ -1682,7 +1741,7 @@ impl Panel {
             .run(op::SET_FONT)
             .int(label.color)
             .run(op::SET_COLOR)
-            .ints(&[centered as i32, 1, 0])
+            .ints(&[align, 1, 0])
             .run(op::SET_TEXT_ALIGN)
             .int(label.shadow as i32)
             .run(op::SET_TEXT_SHADOW);
@@ -1729,29 +1788,33 @@ impl Panel {
             .run(op::SET_POSITION);
     }
 
+    fn highlight(&mut self, area: Area) {
+        if self.outside(area) {
+            return;
+        }
+        let child = self.children;
+        let pointed = self.pointed.is_some_and(|at| area.contains(at));
+        self.fill(area, WHITE, if pointed { HOVER } else { CLEAR });
+        for (transparency, event) in [(HOVER, op::ON_MOUSE_ENTER), (CLEAR, op::ON_MOUSE_LEAVE)] {
+            self.code
+                .ints(&[HOVER_SCRIPT, self.component, child, transparency, -1])
+                .string("iiii")
+                .run(event);
+        }
+    }
+
     fn hit(&mut self, area: Area, hit: Hit, control: Control) {
         self.last = (!self.outside(area)).then_some(area);
         if self.last.is_none() {
             return;
         }
-        let child = self.children;
-        let pointed = hit.hover && self.pointed.is_some_and(|at| area.contains(at));
-        self.fill(
-            area,
-            if hit.hover { WHITE } else { BLACK },
-            if pointed { HOVER } else { CLEAR },
-        );
+        if hit.hover {
+            self.highlight(area);
+        } else {
+            self.fill(area, BLACK, CLEAR);
+        }
         self.code.int(1).run(op::SET_BLOCKS_CLICKS);
         self.code.name(hit.name).action(hit.action);
-        if hit.hover {
-            for (transparency, event) in [(HOVER, op::ON_MOUSE_ENTER), (CLEAR, op::ON_MOUSE_LEAVE)]
-            {
-                self.code
-                    .ints(&[HOVER_SCRIPT, self.component, child, transparency, -1])
-                    .string("iiii")
-                    .run(event);
-            }
-        }
         self.code
             .on_click(self.first_control + self.controls.len() as i32);
         self.controls.push(control);
@@ -1790,10 +1853,12 @@ fn click(press: impl Fn() + Send + Sync + 'static) -> Control {
 mod tests {
     use super::*;
 
+    const SCROLL_CONTROLS: usize = 3;
+
     static SCROLL: Mutex<()> = Mutex::new(());
 
     fn panel() -> Panel {
-        Panel::new(1, 100, [264, 480], Scroll::default())
+        Panel::new(1, 100, [264, 480], 0)
     }
 
     fn press(drawing: &Drawing, index: usize) {
@@ -1839,15 +1904,18 @@ mod tests {
         };
         close_list();
         let (page, drawing) = draw();
-        assert_eq!((page, drawing.controls.len()), (0, 10));
+        assert_eq!((page, drawing.controls.len()), (0, 10 + SCROLL_CONTROLS));
         for index in 0..10 {
             press(&drawing, index);
         }
         let (page, opened) = draw();
-        assert_eq!((page, opened.controls.len()), (1, 10 + 1 + 2));
-        press(&opened, 12);
+        assert_eq!(
+            (page, opened.controls.len()),
+            (1, 10 + SCROLL_CONTROLS + 1 + 2)
+        );
+        press(&opened, 12 + SCROLL_CONTROLS);
         close_list();
-        assert_eq!(draw().1.controls.len(), 10);
+        assert_eq!(draw().1.controls.len(), 10 + SCROLL_CONTROLS);
         assert_eq!(
             *CALLS.lock().unwrap(),
             [
@@ -1881,7 +1949,7 @@ mod tests {
             let cells = vec![cell.clone(); rows * 5];
             panel.boxed("Items", height, |panel| panel.grid(&cells, |_| {}));
             let bottom = panel.bottom();
-            (panel.finish().controls.len(), bottom)
+            (panel.finish().controls.len() - SCROLL_CONTROLS, bottom)
         };
         assert_eq!(draw(2, Some(200)).0, 10);
         assert!(box_children().is_empty() && !scroll_box(0, 1));
@@ -1951,7 +2019,7 @@ mod tests {
             ANSWERS.lock().unwrap().push(yes)
         });
         let drawing = panel.finish();
-        assert_eq!(drawing.controls.len(), 2);
+        assert_eq!(drawing.controls.len(), 2 + SCROLL_CONTROLS);
         press(&drawing, 0);
         press(&drawing, 1);
         assert_eq!(*ANSWERS.lock().unwrap(), [false, true]);
@@ -2023,10 +2091,6 @@ mod tests {
         assert_eq!(split_at_caret("abcdefgh", 1, area), ["a", "bcd"]);
         assert_eq!(split_at_caret("ab", 1, area), ["a", "b"]);
         assert_eq!(plain("a<b>"), "a<lt>b<gt>");
-        assert_eq!(
-            [0, -999, 1000, -13_034_431].map(grouped),
-            ["0", "-999", "1,000", "-13,034,431"]
-        );
     }
 
     #[test]
@@ -2063,16 +2127,16 @@ mod tests {
             })
         };
         assert!(!scroll_by(1));
-        assert_eq!(draw(3).controls.len(), 18);
+        assert_eq!(draw(3).controls.len(), 18 + SCROLL_CONTROLS);
         let first = draw(60);
-        assert!(first.height > 480 && first.controls.len() < 6 * 14 + 3);
+        assert!(first.height > 480 && first.controls.len() < 6 * 14 + SCROLL_CONTROLS);
         press(&first, first.controls.len() - 1);
         press(&draw(60), 0);
         let last = draw(60);
         assert!(PICKED.load(Ordering::Relaxed) > 200);
         assert_eq!(last.height, first.height);
         assert!(!scroll_by(1) && scroll_by(-1));
-        assert_eq!(draw(3).controls.len(), 18);
+        assert_eq!(draw(3).controls.len(), 18 + SCROLL_CONTROLS);
         assert!(!scroll_by(1));
     }
 

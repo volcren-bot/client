@@ -6,14 +6,12 @@ use std::{
     },
 };
 
-use serde::{Deserialize, Serialize};
+use decode::run_loot::{Doses, Entry, Held, Report};
 
 use crate::{
     Item, ItemChange,
     item_catalog::{Bag, Catalog, Unit},
 };
-
-pub const PREFIX: &str = "\u{1e}LOOT ";
 
 pub const INVENTORY: i32 = 93;
 pub const WORN: i32 = 94;
@@ -99,51 +97,6 @@ pub fn report_banked(banked: Banked) {
     {
         let _ = sender.send(banked);
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Doses {
-    pub per_item: i64,
-    pub drinkable: bool,
-    #[serde(default)]
-    pub empty: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Entry {
-    pub id: i32,
-    pub name: String,
-    pub quantity: i64,
-    #[serde(default)]
-    pub stackable: bool,
-    #[serde(default)]
-    pub doses: Option<Doses>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Held {
-    pub place: String,
-    pub items: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Report {
-    pub items: Vec<Entry>,
-    #[serde(default)]
-    pub unseen: Vec<String>,
-    #[serde(default)]
-    pub held: Vec<Held>,
-}
-
-pub fn line(report: &Report) -> String {
-    format!(
-        "{PREFIX}{}",
-        serde_json::to_string(report).unwrap_or_default()
-    )
-}
-
-pub fn parse(payload: &str) -> Option<Report> {
-    serde_json::from_str(payload).ok()
 }
 
 #[derive(Default)]
@@ -412,7 +365,6 @@ impl State {
                     id,
                     name: catalog.name(id).to_owned(),
                     quantity,
-                    stackable: catalog.is_stackable(id),
                     doses: doses.map(|doses| Doses {
                         per_item: doses.per_item,
                         drinkable: doses.drinkable,
@@ -879,16 +831,5 @@ mod tests {
         player.seen.account = Some("b".into());
         player.carry(&[(WHIP, 1)]).look();
         assert_eq!(player.net(), []);
-    }
-
-    #[test]
-    fn the_line_round_trips() {
-        let mut player = Player::with(&[(PRAYER_4, 1)]);
-        player.carry(&[(COAL, 2)]).look();
-        let report = player.ledger.report().unwrap();
-        let text = line(&report);
-        assert_eq!(parse(text.strip_prefix(PREFIX).unwrap()), Some(report));
-        assert_eq!(parse("[]"), None);
-        assert_eq!(parse(r#"{"items":[]}"#), Some(Report::default()));
     }
 }

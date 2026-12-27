@@ -40,7 +40,7 @@ use windows_sys::{
             SystemInformation::GetLocalTime,
             Threading::{
                 CreateEventW, CreateMutexW, CreateRemoteThread, EVENT_MODIFY_STATE, IsWow64Process,
-                OpenEventW, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_NAME_WIN32,
+                OpenEventW, OpenMutexW, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_NAME_WIN32,
                 PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
                 PROCESS_VM_READ, PROCESS_VM_WRITE, QueryFullProcessImageNameW, ReleaseMutex,
                 SYNCHRONIZATION_ACCESS_RIGHTS, SYNCHRONIZATION_SYNCHRONIZE, SetEvent,
@@ -148,18 +148,13 @@ pub struct RunGuard {
     _held: Handle,
 }
 
-fn run_mutex(pid: u32) -> (Option<Handle>, bool) {
-    let handle = create_mutex(format!("AGENT_SCRIPT_RUN_{pid}"));
-    let held = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    (handle, held)
-}
-
 pub fn hold_run(pid: u32) -> Option<RunGuard> {
-    run_mutex(pid).0.map(|held| RunGuard { _held: held })
+    create_mutex(ipc::run_mutex_name(pid)).map(|held| RunGuard { _held: held })
 }
 
 pub(crate) fn run_active(pid: u32) -> bool {
-    run_mutex(pid).1
+    let name = wide(ipc::run_mutex_name(pid));
+    Handle::new(unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) }).is_some()
 }
 
 struct SlotGuard<'a>(&'a Handle);
@@ -4363,7 +4358,7 @@ pub fn draw_batch(pid: u32, overlays: &[Overlay]) -> Result<(), String> {
         overlay_mode::ON_SERIAL
     };
     let clears = matches!(overlays.first(), Some(Overlay::Clear));
-    with_overlay(pid, mode, !clears, None, |canvas| {
+    with_overlay(pid, mode, !clears, |canvas| {
         for overlay in overlays {
             match *overlay {
                 Overlay::Clear => canvas.clear(),
@@ -4393,7 +4388,7 @@ pub(crate) fn paint_overlay(
     layer: Layer,
     paint: impl FnOnce([i32; 2], &mut dyn FnMut(i32, i32, Rgba)),
 ) -> Result<(), String> {
-    with_overlay(pid, overlay_mode::ON_SERIAL, true, None, |canvas| {
+    with_overlay(pid, overlay_mode::ON_SERIAL, true, |canvas| {
         let size = [canvas.width(), canvas.height()];
         paint(size, &mut |x, y, color| {
             put_layer_pixel(canvas, x, y, color, layer)
@@ -4402,7 +4397,7 @@ pub(crate) fn paint_overlay(
 }
 
 pub fn draw_lines(pid: u32, lines: &[[i32; 4]], color: Rgba, layer: Layer) -> Result<(), String> {
-    with_overlay(pid, overlay_mode::ON_SERIAL, true, None, |canvas| {
+    with_overlay(pid, overlay_mode::ON_SERIAL, true, |canvas| {
         for &line in lines {
             draw_line(canvas, line, color, layer);
         }
@@ -4431,7 +4426,6 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
 }
 
 const STROKE_WIDTH: i32 = 2;
-const LABEL_SHADOW: Rgba = rgba(0, 0, 0, 255);
 const TEXT_COLOR: Rgba = rgba(255, 255, 255, 255);
 const LABEL_SCALE: i32 = 2;
 const NPC_LABEL_DEFAULT_HEIGHT: i32 = 200;
@@ -4440,7 +4434,8 @@ const TEXT_LEFT: i32 = 8;
 const UP_TEXT_HEIGHT: f32 = 20.0;
 const TEXT_MARGIN: i32 = 10;
 const TEXT_PADDING: i32 = 4;
-const TEXT_BACKGROUND: Rgba = rgba(64, 64, 64, 150);
+const TEXT_BACKGROUND: [u8; 4] = [64, 64, 64, 150];
+const OUTLINE_COLOR: [u8; 4] = [0, 255, 255, 255];
 
 const PLAYER_TILE_COLOR: Rgba = rgba(41, 98, 255, 255);
 const LOCAL_PLAYER_TILE_COLOR: Rgba = rgba(0, 184, 212, 255);
@@ -4503,31 +4498,7 @@ struct Plan {
     labels: Vec<Label>,
     texts: Vec<Text>,
     arrows: Vec<Arrow>,
-    rects: Vec<Rect>,
     backdrops: Vec<[i32; 4]>,
-}
-
-struct Rect {
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-    color: Rgba,
-}
-
-fn widget_layer(layer: &str) -> Option<(i32, i32, i32, i32, Rgba)> {
-    let mut parts = layer.strip_prefix("widget:")?.split(',');
-    let mut number = || parts.next()?.parse::<i32>().ok();
-    let (x, y, width, height) = (number()?, number()?, number()?, number()?);
-    let hex = parts.next().filter(|hex| hex.len() == 6)?;
-    let value = u32::from_str_radix(hex, 16).ok()?;
-    parts.next().is_none().then_some((
-        x,
-        y,
-        width,
-        height,
-        rgba((value >> 16) as u8, (value >> 8) as u8, value as u8, 255),
-    ))
 }
 
 struct Stroke {
@@ -4612,6 +4583,21 @@ impl Plan {
             bold: false,
         });
         paths.chain(arrows).chain(labels).collect()
+    }
+
+    fn screen_shapes(self, text_height: i32) -> impl Iterator<Item = Shape> {
+        let backdrops = self.backdrops.into_iter().map(|area| Shape::ScreenFill {
+            points: corners(area),
+            color: TEXT_BACKGROUND,
+        });
+        let texts = self.texts.into_iter().map(move |text| Shape::ScreenLabel {
+            at: [text.x, text.y + text_height],
+            text: text.text,
+            color: [text.color.r, text.color.g, text.color.b, text.color.a],
+            bold: false,
+            centered: false,
+        });
+        backdrops.chain(texts)
     }
 
     fn text(&mut self, x: i32, y: i32, text: String, color: Rgba) {
@@ -4848,29 +4834,39 @@ fn next_frame(pid: u32, after: u32, timeout: Duration) -> Result<Option<u32>, St
     }
 }
 
-pub fn scene_tiles_next_frame(
+pub(crate) fn highlights_next_frame(
     pid: u32,
-    layers: &[&str],
+    options: u32,
     after: u32,
 ) -> Result<Option<u32>, String> {
     let Some(frame) = next_frame(pid, after, FRAME_WAIT)? else {
         return Ok(None);
     };
-    scene_tiles(pid, layers)?;
+    publish_world(pid, world_shapes::VIEW, &highlights(pid, options)?)?;
     Ok(Some(frame))
 }
 
-pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
-    if layers.is_empty() {
-        publish_world(pid, world_shapes::VIEW, &[])?;
-        return draw(pid, &Overlay::Clear);
-    }
-    if let Some(unknown) = layers.iter().find(|layer| {
-        ipc::dev_options::overlay_bit(layer).is_none() && widget_layer(layer).is_none()
-    }) {
-        return Err(format!("unknown tile layer {unknown:?}"));
-    }
-    let on = |name: &str| layers.contains(&name);
+pub fn outline(pid: u32, area: Option<[i32; 4]>) -> Result<(), String> {
+    let shape = area.map(|[x, y, width, height]| Shape::ScreenPath {
+        points: corners([x, y, width, height]),
+        color: OUTLINE_COLOR,
+        width: STROKE_WIDTH as u8,
+        closed: true,
+    });
+    publish_world(pid, world_shapes::INSPECTOR, shape.as_slice())
+}
+
+fn corners([x, y, width, height]: [i32; 4]) -> Vec<[i32; 2]> {
+    vec![
+        [x, y],
+        [x + width, y],
+        [x + width, y + height],
+        [x, y + height],
+    ]
+}
+
+fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
+    let on = |name: &str| ipc::dev_options::overlay_bit(name).is_some_and(|bit| options & bit != 0);
     let font = label_font(pid)?;
     let line_height = font.max_height * LABEL_SCALE + 2;
     let state = game_state(pid)?;
@@ -4887,16 +4883,6 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
 
     let mut plan = Plan::default();
     let (mut npcs, mut players, mut collision) = (Fetched(None), Fetched(None), Fetched(None));
-
-    for (x, y, width, height, color) in layers.iter().filter_map(|layer| widget_layer(layer)) {
-        plan.rects.push(Rect {
-            x,
-            y,
-            width,
-            height,
-            color,
-        });
-    }
 
     if on("grid") {
         let here = here()?;
@@ -5386,58 +5372,15 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
         ]);
     }
 
-    let shapes = match state.position {
+    let mut shapes = match state.position {
         Some(here) => {
             let (base_x, base_y) = scene_origin(&here);
             plan.world_shapes([base_x, base_y])
         }
         None => Vec::new(),
     };
-    publish_world(pid, world_shapes::VIEW, &shapes)?;
-
-    let mut hasher = DefaultHasher::new();
-    for text in &plan.texts {
-        (text.x, text.y, &text.text, text.color).hash(&mut hasher);
-    }
-    for backdrop in &plan.backdrops {
-        backdrop.hash(&mut hasher);
-    }
-    for rect in &plan.rects {
-        (rect.x, rect.y, rect.width, rect.height, rect.color).hash(&mut hasher);
-    }
-
-    with_overlay(
-        pid,
-        overlay_mode::ON_SERIAL,
-        false,
-        Some(hasher.finish()),
-        |canvas| {
-            for rect in &plan.rects {
-                let (left, top, right, bottom) =
-                    (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
-                for line in [
-                    [left, top, right, top],
-                    [right, top, right, bottom],
-                    [right, bottom, left, bottom],
-                    [left, bottom, left, top],
-                ] {
-                    draw_stroke(canvas, line, rect.color, Layer::Ui);
-                }
-            }
-            for &backdrop in &plan.backdrops {
-                fill_rect(canvas, backdrop, TEXT_BACKGROUND, Layer::Ui);
-            }
-            for text in &plan.texts {
-                draw_text(
-                    canvas,
-                    &font,
-                    &text.text,
-                    [text.x, text.y],
-                    (text.color, Layer::Ui),
-                );
-            }
-        },
-    )
+    shapes.extend(plan.screen_shapes(font.max_height * LABEL_SCALE));
+    Ok(shapes)
 }
 
 struct Fetched<T>(Option<T>);
@@ -5459,46 +5402,10 @@ fn collision_at((x1, y1, _, flags): &SceneCollision, x: i32, y: i32) -> u32 {
         .unwrap_or(0)
 }
 
-fn draw_text(
-    canvas: &mut Canvas<'_>,
-    font: &crate::font::Font,
-    text: &str,
-    [left, top]: [i32; 2],
-    (color, layer): (Rgba, Layer),
-) {
-    font.plot(text, left + 1, top + 1, LABEL_SCALE, |x, y| {
-        put_layer_pixel(canvas, x, y, LABEL_SHADOW, layer)
-    });
-    font.plot(text, left, top, LABEL_SCALE, |x, y| {
-        put_layer_pixel(canvas, x, y, color, layer)
-    });
-}
-
-fn fill_rect(
-    canvas: &mut Canvas<'_>,
-    [left, top, rect_width, rect_height]: [i32; 4],
-    color: Rgba,
-    layer: Layer,
-) {
-    for y in top.max(0)..(top + rect_height).min(canvas.height()) {
-        for x in left.max(0)..(left + rect_width).min(canvas.width()) {
-            put_layer_pixel(canvas, x, y, color, layer);
-        }
-    }
-}
-
-fn draw_stroke(canvas: &mut Canvas<'_>, [x1, y1, x2, y2]: [i32; 4], color: Rgba, layer: Layer) {
-    for shift in 0..STROKE_WIDTH {
-        draw_line(canvas, [x1 + shift, y1, x2 + shift, y2], color, layer);
-        draw_line(canvas, [x1, y1 + shift, x2, y2 + shift], color, layer);
-    }
-}
-
 fn with_overlay(
     pid: u32,
     mode: u8,
     keep: bool,
-    hash: Option<u64>,
     paint: impl FnOnce(&mut Canvas<'_>),
 ) -> Result<(), String> {
     let connection = current_connection(pid)?;
@@ -5523,7 +5430,6 @@ fn with_overlay(
             size,
             mode,
             keep,
-            hash,
         },
         paint,
     );

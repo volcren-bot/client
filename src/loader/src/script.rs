@@ -19,6 +19,7 @@ use crate::whitelist::Whitelist;
 
 const STDERR_LINES: usize = 500;
 const MAX_HTTP_IN_FLIGHT: usize = 32;
+const OLD_LOOT_PREFIX: &str = "\u{1e}LOOT ";
 
 pub fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(PoisonError::into_inner)
@@ -110,7 +111,6 @@ pub enum ScriptEvent {
     Exit(injector::form::Exit),
     Breaks(injector::form::BreakPlan),
     Counters(Vec<injector::form::Counter>),
-    Loot(injector::ledger::Report),
     Notify(injector::form::Notification),
     Finished {
         result: Result<(), String>,
@@ -346,6 +346,9 @@ impl Script {
                     lock(&stats).add(experience, gold, &custom);
                     continue;
                 }
+                if line.starts_with(OLD_LOOT_PREFIX) {
+                    continue;
+                }
                 if line == injector::form::PAUSABLE_PREFIX {
                     announced.store(true, Ordering::SeqCst);
                     continue;
@@ -512,12 +515,6 @@ impl Script {
                         }
                     };
                 }
-                if let Some(payload) = line.strip_prefix(injector::ledger::PREFIX) {
-                    return match injector::ledger::parse(payload) {
-                        Some(report) => ScriptEvent::Loot(report),
-                        None => ScriptEvent::Output(format!("Bad loot from the script: {payload}")),
-                    };
-                }
                 if let Some(payload) = line.strip_prefix(injector::form::NOTIFY_PREFIX) {
                     return match injector::form::parse_notification(payload) {
                         Some(notification) => ScriptEvent::Notify(notification),
@@ -667,7 +664,6 @@ mod tests {
                     ScriptEvent::Counters(counters) => {
                         lines.push(format!("counters {}", counters.len()))
                     }
-                    ScriptEvent::Loot(report) => lines.push(format!("loot {}", report.items.len())),
                     ScriptEvent::Notify(notification) => {
                         lines.push(format!("notify {notification:?}"))
                     }

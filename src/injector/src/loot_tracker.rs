@@ -5,14 +5,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+use decode::{plugins::encode, run_loot::Report};
+
 use crate::{
     Item, ItemChange, ItemWatcher,
     config::Value,
     enum_def, every_item_def, game_state,
     item_catalog::Catalog,
     item_containers,
-    ledger::{self, Banked, EXCHANGE, INVENTORY, Ledger, Offer, Report, STORES, Seen},
+    ledger::{self, Banked, EXCHANGE, INVENTORY, Ledger, Offer, STORES, Seen},
     sub_interfaces, varbit, varps, wait_watchers, widget, widget_children,
+    win::PluginsLink,
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(600);
@@ -174,12 +177,12 @@ pub struct LootTracker {
 }
 
 impl LootTracker {
-    pub fn start(pid: u32, report: impl Fn(String) + Send + 'static) -> Self {
+    pub fn start(pid: u32) -> Self {
         let (stop, stopped) = mpsc::channel();
         let banked = ledger::listen_for_banked();
         let thread = std::thread::Builder::new()
             .name("loot".into())
-            .spawn(move || track(pid, &stopped, &banked, report))
+            .spawn(move || track(pid, &stopped, &banked))
             .ok();
         Self {
             stop: Some(stop),
@@ -202,7 +205,7 @@ fn stops_within(stopped: &Receiver<()>, time: Duration) -> bool {
     stopped.recv_timeout(time) != Err(RecvTimeoutError::Timeout)
 }
 
-fn track(pid: u32, stopped: &Receiver<()>, banked: &Receiver<Banked>, report: impl Fn(String)) {
+fn track(pid: u32, stopped: &Receiver<()>, banked: &Receiver<Banked>) {
     let mut tracker = loop {
         match Tracker::new(pid) {
             Ok(tracker) => break tracker,
@@ -215,9 +218,7 @@ fn track(pid: u32, stopped: &Receiver<()>, banked: &Receiver<Banked>, report: im
         for banked in banked.try_iter() {
             tracker.ledger.bank(banked);
         }
-        if let Some(line) = tracker.step(stopping) {
-            report(line);
-        }
+        tracker.step(stopping);
         if stopping {
             return;
         }
@@ -390,6 +391,7 @@ impl Client {
 
 struct Tracker {
     client: Client,
+    agent: PluginsLink,
     ledger: Ledger,
     looked_at: Option<Instant>,
     reported: Option<(Instant, Report)>,
@@ -405,13 +407,14 @@ impl Tracker {
         }
         Ok(Self {
             client,
+            agent: PluginsLink::open(pid)?,
             ledger,
             looked_at: None,
             reported: None,
         })
     }
 
-    fn step(&mut self, stopping: bool) -> Option<String> {
+    fn step(&mut self, stopping: bool) {
         let changed = stopping || self.client.changes_within(STOP_CHECK);
         let due = self.looked_at.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
         if changed || due {
@@ -421,15 +424,22 @@ impl Tracker {
                 self.ledger.observe(&seen);
             }
         }
-        let report = self.ledger.report()?;
+        let Some(report) = self.ledger.report() else {
+            return;
+        };
         let waits = self.reported.as_ref().is_some_and(|(at, last)| {
             *last == report || (!stopping && at.elapsed() < REPORT_EVERY)
         });
         if waits {
-            return None;
+            return;
         }
-        let line = ledger::line(&report);
-        self.reported = Some((Instant::now(), report));
-        Some(line)
+        let sent = self
+            .agent
+            .shared()
+            .run_loot()
+            .publish(std::process::id(), &encode(&report));
+        if sent.is_ok() {
+            self.reported = Some((Instant::now(), report));
+        }
     }
 }

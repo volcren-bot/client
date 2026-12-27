@@ -58,6 +58,7 @@ pub struct Edit {
     pub name: String,
     pub text: String,
     pub change: Change,
+    pub entered: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 struct Field {
@@ -248,6 +249,7 @@ pub fn run(on_edit: impl Fn() -> bool) -> bool {
             _ => None,
         };
         drop(slot);
+        let entered = edit.entered.as_ref().filter(|_| key == Key::Enter);
         match &edit.change {
             Change::Text(_, change) if edit.text != text => change(&edit.text),
             Change::Number(_, change) => {
@@ -259,6 +261,9 @@ pub fn run(on_edit: impl Fn() -> bool) -> bool {
         }
         if leaves {
             stop();
+        }
+        if let Some(entered) = entered {
+            entered();
         }
     }
     used
@@ -309,6 +314,7 @@ mod tests {
             name: "field".into(),
             text: text.into(),
             change,
+            entered: None,
         })
     }
 
@@ -376,6 +382,7 @@ mod tests {
                 MAX_TEXT,
                 Arc::new(|text| SEEN.lock().unwrap().push(text.into())),
             ),
+            entered: Some(Arc::new(|| SEEN.lock().unwrap().push("entered".into()))),
         };
         start(&edit);
         assert!(!on_key(0x42, false, true) && !on_char(0x62));
@@ -390,7 +397,7 @@ mod tests {
         assert!(on_char(0x0d));
         assert!(on_key(0x0d, true, false) && on_char(0x0d));
         assert!(!on_key(0x0d, false, false) && !on_char(0x0d));
-        assert_eq!(*SEEN.lock().unwrap(), ["a"]);
+        assert_eq!(*SEEN.lock().unwrap(), ["a", "entered"]);
     }
 
     #[test]

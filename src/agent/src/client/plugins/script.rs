@@ -27,8 +27,10 @@ pub mod op {
     pub const RETURN: i32 = 21;
     pub const LOAD_LOCAL: i32 = 33;
     pub const STORE_LOCAL: i32 = 34;
-    pub const JOIN: i32 = 37;
+    pub const VARBIT: i32 = 25;
     pub const CALL: i32 = 40;
+    pub const STORE_CLIENT_INT: i32 = 43;
+    pub const STORE_CLIENT_TEXT: i32 = 50;
     pub const CREATE: i32 = 100;
     pub const DELETE: i32 = 101;
     pub const DELETE_CHILDREN: i32 = 102;
@@ -50,6 +52,7 @@ pub mod op {
     pub const SET_SPRITE_SHADOW: i32 = 1117;
     pub const SET_FLIPPED: i32 = 1119;
     pub const SET_ITEM: i32 = 1200;
+    pub const SET_ITEM_WITHOUT_COUNT: i32 = 1205;
     pub const SET_ACTION: i32 = 1300;
     pub const SET_NAME: i32 = 1305;
     pub const ON_MOUSE_ENTER: i32 = 1403;
@@ -63,6 +66,7 @@ pub mod op {
     pub const DIVIDE: i32 = 4003;
     pub const TEXT_WIDTH: i32 = 4109;
     pub const RECORD_FIELD: i32 = 6516;
+    pub const PLAYER_NAME: i32 = 6900;
 }
 
 type TextSlot = [u8; INLINE_TEXT + 1];

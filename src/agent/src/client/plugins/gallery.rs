@@ -8,7 +8,7 @@ use decode::plugins::ButtonStyle;
 use super::{
     controls::{Face, Font, Image, Label, Tabs},
     panel::Panel,
-    Icon, Plugin,
+    Icon, Picture, Plugin,
 };
 
 const FONTS: [Font; 8] = [
@@ -48,8 +48,8 @@ impl Plugin for Gallery {
         "Controls"
     }
 
-    fn icon(&self) -> Icon<'_> {
-        icon()
+    fn icon(&self) -> Picture<'_> {
+        Picture::Own(icon())
     }
 
     fn draw(&self, panel: &mut Panel) {

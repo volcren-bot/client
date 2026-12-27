@@ -386,14 +386,13 @@ pub use win::{
     last_script_run, list_clients, load, loc_model, loc_shown, locs, map_regions, memory_words,
     menu, menu_click, menu_layout, menu_open, menu_shift, movement, nav_plan, npc_actions,
     npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs,
-    packet_layouts, packets, player_hitsplats, player_model, player_overhead_text, player_plane,
-    player_words, players, project, project_from, projectiles, proxy, raw_packet_layouts,
-    reach_route, reach_tiles, scene_collision, scene_route, scene_tiles, scene_tiles_next_frame,
-    screenshot, script_runs, sea_room, sea_route, selected_widget, server_tile, set_proxy,
-    spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc, varc_changes,
-    varp_value, varps, wait_watchers, watch_client, widget, widget_children, widget_dump,
-    widget_model, widget_tree, widget_words, world_debug, world_entities, world_reach, world_route,
-    world_select,
+    outline, packet_layouts, packets, player_hitsplats, player_model, player_overhead_text,
+    player_plane, player_words, players, project, project_from, projectiles, proxy,
+    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, screenshot,
+    script_runs, sea_room, sea_route, selected_widget, server_tile, set_proxy, spot_anims, sprites,
+    sub_interfaces, unload, varbit, varbits_of, varc, varc_changes, varp_value, varps,
+    wait_watchers, watch_client, widget, widget_children, widget_dump, widget_model, widget_tree,
+    widget_words, world_debug, world_entities, world_reach, world_route, world_select,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,7 +443,7 @@ pub fn dll_version(dll: &[u8]) -> String {
     String::from_utf8_lossy(&ipc::build_id(dll)).into_owned()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Client {
     pub pid: u32,
     pub exe: String,

@@ -4,7 +4,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use decode::plugins::{self as wire, Drawing, Entry, Item, Listing};
+use decode::{
+    plugins::{self as wire, Drawing, Entry, Item, Listing},
+    run_loot::Report,
+};
 use ipc::{
     block::Fetch,
     plugins::{self, Plugins, Press, Shown, Text, MAX_PLUGINS},
@@ -28,7 +31,7 @@ use super::{
     super::{agent_log::now_ms, writer::Owner},
     controls::{Face, Font, Label},
     panel::{Panel, Picked},
-    Icon, Plugin,
+    Picture, Plugin,
 };
 
 const HOST_CHECK_MS: u64 = 250;
@@ -45,6 +48,7 @@ struct State {
     next_check: u64,
     listing_sequence: Option<u32>,
     drawing_sequence: Option<u32>,
+    loot_sequence: u32,
     listing: Option<Listing>,
     plugins: Vec<Arc<External>>,
     drawing: Arc<Drawing>,
@@ -102,6 +106,7 @@ impl State {
             next_check: 0,
             listing_sequence: None,
             drawing_sequence: None,
+            loot_sequence: shared.run_loot().sequence(),
             listing: None,
             plugins: Vec::new(),
             drawing: Arc::default(),
@@ -184,6 +189,19 @@ fn externals(listing: &Listing) -> Vec<Arc<External>> {
             })
         })
         .collect()
+}
+
+pub fn run_loot() -> Option<Report> {
+    let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = state.as_mut()?;
+    let Fetch::Changed {
+        sequence, bytes, ..
+    } = state.shared.run_loot().fetch(Some(state.loot_sequence))
+    else {
+        return None;
+    };
+    state.loot_sequence = sequence;
+    wire::decode(&bytes)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -281,8 +299,8 @@ impl Plugin for External {
         &self.entry.name
     }
 
-    fn icon(&self) -> Icon<'_> {
-        &self.entry.icon
+    fn icon(&self) -> Picture<'_> {
+        Picture::Own(&self.entry.icon)
     }
 
     fn draw(&self, panel: &mut Panel) {

@@ -24,7 +24,6 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(45);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Lane {
     Main,
-    Frames,
     Events,
 }
 
@@ -178,7 +177,7 @@ fn send(lane: Lane, location: &Location, helper: &Path, args: &[&str]) -> Result
     result
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Location {
     prefix: PathBuf,
     wine: PathBuf,
@@ -553,20 +552,10 @@ pub fn loc_shown(
     call_ids(target, settings, "loc-shown", &[], ids)
 }
 
-pub fn dev_options(target: &Target, settings: &Settings) -> Result<u32, String> {
-    call_on(Lane::Frames, target, settings, "dev-options", &[])
-}
-
-pub fn scene_tiles_next_frame(
-    target: &Target,
-    settings: &Settings,
-    layers: &[&str],
-    after: u32,
-) -> Result<Option<u32>, String> {
-    let after = after.to_string();
-    let mut rest = vec![after.as_str()];
-    rest.extend_from_slice(layers);
-    call_on(Lane::Frames, target, settings, "tiles-next", &rest)
+pub fn outline(target: &Target, settings: &Settings, area: Option<[i32; 4]>) -> Result<(), String> {
+    let area: Vec<String> = area.iter().flatten().map(i32::to_string).collect();
+    let area: Vec<&str> = area.iter().map(String::as_str).collect();
+    call(target, settings, "outline", &area)
 }
 
 pub fn packets(target: &Target, settings: &Settings, since: u64) -> Result<PacketPage, String> {

@@ -96,7 +96,6 @@ impl MemoryManager {
             offsets_state: offsets_state::PENDING,
             capture_enabled: 0,
             overlay_serial: 0,
-            overlay_hash: 0,
             frame_serial: 0,
             overlay_sizes: [[0; 2]; OVERLAY_SLOTS],
             overlay_writer: 0,

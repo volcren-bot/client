@@ -24,9 +24,6 @@ pub enum Entry {
     Line {
         text: String,
     },
-    Loot {
-        report: injector::ledger::Report,
-    },
     Counters {
         counters: Vec<injector::form::Counter>,
     },
@@ -251,7 +248,6 @@ mod tests {
             .map(|s| match s.entry {
                 Entry::Start { .. } => "start",
                 Entry::Line { .. } => "line",
-                Entry::Loot { .. } => "loot",
                 Entry::Counters { .. } => "counters",
                 Entry::Notify { .. } => "notify",
                 Entry::Paused { .. } => "paused",

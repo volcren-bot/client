@@ -2,7 +2,7 @@ use super::{
     controls::{Face, Font, Image, Label, Tabs},
     developer, overview,
     panel::Panel,
-    renderer, Icon, Plugin,
+    renderer, Icon, Picture, Plugin,
 };
 
 type Page = (&'static str, Icon<'static>, fn(&mut Panel));
@@ -34,8 +34,8 @@ impl Plugin for Volcren {
         "VOLCREN"
     }
 
-    fn icon(&self) -> Icon<'_> {
-        include_bytes!("../../../assets/volcren.bin")
+    fn icon(&self) -> Picture<'_> {
+        Picture::Own(include_bytes!("../../../assets/volcren.bin"))
     }
 
     fn title(&self, panel: &mut Panel) {

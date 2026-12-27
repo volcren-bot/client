@@ -3,17 +3,14 @@ use std::rc::Rc;
 use gpui_kit::SharedString;
 use gpui_kit::component::scroll::ScrollableElement;
 
-use super::shared::{
-    tracker_cell, tracker_heads, tracker_name, tracker_row, tracker_section, tracker_sections,
-};
 use super::*;
 use crate::layouts::{Editing, Kind, Layout};
 use crate::ui::{fields, theme, widgets};
 
 const AMOUNT_WIDTH: f32 = 84.0;
-const LEVEL_WIDTH: f32 = 44.0;
 const OVERVIEW_GAP: Pixels = px(16.0);
-const TRACKER_GAP: Pixels = px(36.0);
+const COUNTERS_GAP: Pixels = px(20.0);
+const COUNTER_PADDING: Pixels = px(6.0);
 
 #[derive(Default)]
 pub(super) struct Ui {
@@ -314,15 +311,9 @@ impl LoaderApp {
                     .gap(OVERVIEW_GAP)
                     .child(self.render_run_overview(run_id))
                     .when(!waiting, |this| {
-                        this.child(
-                            div()
-                                .mt(TRACKER_GAP - OVERVIEW_GAP)
-                                .flex()
-                                .flex_col()
-                                .gap(TRACKER_GAP)
-                                .child(self.render_experience())
-                                .child(self.render_loot())
-                                .children(self.render_counters()),
+                        this.children(
+                            self.render_counters()
+                                .map(|counters| counters.mt(COUNTERS_GAP)),
                         )
                     })
                     .into_any_element(),
@@ -519,12 +510,8 @@ impl LoaderApp {
             ToolsTab::Prayer => {
                 let level = self
                     .run()
-                    .and_then(|r| {
-                        r.xp.rows(r.whole_seconds())
-                            .into_iter()
-                            .find(|row| row.name == "Prayer")
-                    })
-                    .and_then(|row| u32::try_from(row.level).ok());
+                    .and_then(|r| r.xp.level("Prayer"))
+                    .and_then(|level| u32::try_from(level).ok());
                 let with = layout_with(cx, run_id);
                 let on_read = layout_read(cx, Kind::Prayer);
                 let saved = &mut self.layouts;
@@ -586,87 +573,62 @@ impl LoaderApp {
         shown
     }
 
-    fn render_experience(&mut self) -> Div {
-        use crate::xp::{duration, thousands};
-        let Some(run) = self.run().filter(|r| !r.xp.is_empty()) else {
-            return widgets::weak("Waiting for the first read of the client's skills.");
-        };
-        let time = run.whole_seconds();
-        let total = run.xp.total();
-        let skills = run.xp.rows(time);
-        let skill_rows = skills
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let picture = crate::xp::skill_sprite(&row.name)
-                    .and_then(|sprite| self.icons.image(crate::icons::Key::Sprite(sprite)));
-                tracker_row(("skill", index), index)
-                    .child(crate::icons::skill(picture))
-                    .child(tracker_name(row.name))
-                    .child(tracker_cell(AMOUNT_WIDTH, thousands(row.gained)))
-                    .child(tracker_cell(
-                        AMOUNT_WIDTH,
-                        row.per_hour.map_or_else(|| "-".into(), thousands),
-                    ))
-                    .child(tracker_cell(LEVEL_WIDTH, row.level.to_string()))
-                    .child(
-                        tracker_cell(
-                            AMOUNT_WIDTH,
-                            row.to_level.map_or_else(|| "-".into(), duration),
-                        )
-                        .text_color(theme::FG_DARK),
-                    )
-            })
-            .collect();
-        self.wake_for_icons();
-        let skill_heads = tracker_heads()
-            .child(tracker_name("Skill"))
-            .child(tracker_cell(AMOUNT_WIDTH, "Gained"))
-            .child(tracker_cell(AMOUNT_WIDTH, "XP/hr"))
-            .child(tracker_cell(LEVEL_WIDTH, "Level"))
-            .child(tracker_cell(AMOUNT_WIDTH, "To level"));
-        tracker_sections().child(tracker_section(
-            format!("Experience · {} · {} xp", duration(time), thousands(total)),
-            theme::BLUE,
-            "No experience gained yet.",
-            skill_heads,
-            skill_rows,
-        ))
-    }
-
     fn render_counters(&self) -> Option<Div> {
         use crate::counters::number;
         let run = self.run()?;
         let counters = run.counters.rows(run.whole_seconds());
-        (!counters.is_empty()).then(|| {
-            let ratios = counters.iter().any(|row| row.ratio.is_some());
-            let heads = tracker_heads()
-                .child(tracker_name("Counter"))
-                .child(tracker_cell(AMOUNT_WIDTH, "Total"))
-                .child(tracker_cell(AMOUNT_WIDTH, "Per hour"))
-                .when(ratios, |this| this.child(tracker_name("")));
-            let rows = counters
-                .into_iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    tracker_row(("counter", index), index)
-                        .child(tracker_name(row.label))
-                        .child(tracker_cell(AMOUNT_WIDTH, number(row.total)))
-                        .child(tracker_cell(
-                            AMOUNT_WIDTH,
-                            row.per_hour.map_or_else(|| "-".into(), number),
-                        ))
-                        .when(ratios, |this| {
-                            this.child(
-                                tracker_name(row.ratio.unwrap_or_default())
-                                    .text_right()
-                                    .text_color(theme::FG_DARK),
-                            )
-                        })
-                })
-                .collect();
-            tracker_sections().child(tracker_section("Counters", theme::PURPLE, "", heads, rows))
-        })
+        if counters.is_empty() {
+            return None;
+        }
+        let ratios = counters.iter().any(|row| row.ratio.is_some());
+        let name = |text: String| div().flex_1().min_w_0().truncate().child(text);
+        let amount = |text: String| {
+            div()
+                .flex_none()
+                .w(px(AMOUNT_WIDTH))
+                .text_right()
+                .child(text)
+        };
+        let line = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::ITEM_GAP)
+                .px(COUNTER_PADDING)
+        };
+        let heads = line()
+            .text_color(theme::COMMENT)
+            .child(name("Counter".into()))
+            .child(amount("Total".into()))
+            .child(amount("Per hour".into()))
+            .when(ratios, |this| this.child(name(String::new())));
+        let rows = counters.into_iter().enumerate().map(|(index, row)| {
+            let per_hour = row.per_hour.map_or_else(|| "-".into(), number);
+            widgets::striped(
+                line()
+                    .id(("counter", index))
+                    .min_h(theme::row_height())
+                    .child(name(row.label))
+                    .child(amount(number(row.total)))
+                    .child(amount(per_hour))
+                    .when(ratios, |this| {
+                        this.child(
+                            name(row.ratio.unwrap_or_default())
+                                .text_right()
+                                .text_color(theme::FG_DARK),
+                        )
+                    }),
+                index,
+            )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::LINE_GAP)
+                .child(widgets::strong("Counters").text_color(theme::PURPLE))
+                .child(div().flex().flex_col().child(heads).children(rows)),
+        )
     }
 
     fn render_breaks(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -902,25 +864,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("run-stats", |app| {
             let id = fakes::running(app, RunPage::Overview);
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
-            let skill = |name: &str, level, xp| crate::xp::SkillXp {
-                name: name.into(),
-                level,
-                xp,
-            };
             run.started = Instant::now() - Duration::from_secs(5400);
-            run.loot = Some(fakes::loot_report());
-            run.xp.update(vec![
-                skill("Fishing", 76, 1_336_443),
-                skill("Prayer", 70, 737_627),
-                skill("Agility", 60, 273_742),
-                skill("Construction", 50, 101_333),
-            ]);
-            run.xp.update(vec![
-                skill("Fishing", 77, 1_480_000),
-                skill("Prayer", 70, 739_000),
-                skill("Agility", 60, 281_100),
-                skill("Construction", 50, 101_900),
-            ]);
             run.counters.update(vec![
                 injector::form::Counter {
                     id: "fish".into(),
@@ -947,34 +891,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                     percent_of: None,
                 },
             ]);
-        }),
-        ("run-loot-tracker", |app| {
-            let id = fakes::running(app, RunPage::Overview);
-            app.prices
-                .finish(Instant::now(), Ok(Arc::new(fakes::prices())));
-            let run = run_in(&mut app.runs, Some(id)).expect("just added");
-            run.started = Instant::now() - Duration::from_secs(5400);
-            run.loot = Some(fakes::loot_report());
-        }),
-        ("run-loot-tracker-ended", |app| {
-            let id = fakes::running(app, RunPage::Overview);
-            app.prices
-                .finish(Instant::now(), Ok(Arc::new(fakes::prices())));
-            let run = run_in(&mut app.runs, Some(id)).expect("just added");
-            run.started = Instant::now() - Duration::from_secs(5400);
-            run.loot = Some(fakes::loot_report());
-            run.script.as_mut().expect("just added").finish_now();
-        }),
-        ("run-loot-tracker-empty", |app| {
-            let id = fakes::running(app, RunPage::Overview);
-            let run = run_in(&mut app.runs, Some(id)).expect("just added");
-            run.loot = Some(injector::ledger::Report {
-                unseen: vec!["bank".into(), "looting bag".into()],
-                ..Default::default()
-            });
-        }),
-        ("run-loot-tracker-waiting", |app| {
-            fakes::running(app, RunPage::Overview);
         }),
         ("run-breaks", |app| {
             let id = fakes::running(app, RunPage::Tools(ToolsTab::Breaks));
@@ -1045,70 +961,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
 #[cfg(test)]
 mod fakes {
     use super::*;
-
-    pub(super) fn prices() -> crate::loot::Prices {
-        let mapping = serde_json::json!([
-            { "id": 2434, "name": "Prayer potion(4)" },
-            { "id": 385, "name": "Shark" },
-            { "id": 11286, "name": "Draconic visage" },
-            { "id": 560, "name": "Death rune" },
-            { "id": 11978, "name": "Amulet of glory(6)" },
-            { "id": 1704, "name": "Amulet of glory" },
-            { "id": 536, "name": "Dragon bones" },
-        ]);
-        let latest = serde_json::json!({ "data": {
-            "2434": { "high": 9812, "low": 9700 },
-            "385": { "high": 812, "low": 798 },
-            "11286": { "high": 2_950_000, "low": 2_880_500 },
-            "560": { "high": 141, "low": 139 },
-            "11978": { "high": 18_400, "low": 18_000 },
-            "1704": { "high": 12_100, "low": 11_900 },
-            "536": { "high": 2_310, "low": 2_290 },
-        } });
-        crate::loot::Prices::parse(&mapping.to_string(), &latest.to_string()).unwrap()
-    }
-
-    pub(super) fn loot_report() -> injector::ledger::Report {
-        use injector::ledger::{Doses, Entry, Held, Report};
-        let item = |id: i32, name: &str, quantity: i64, stackable: bool| Entry {
-            id,
-            name: name.into(),
-            quantity,
-            stackable,
-            doses: None,
-        };
-        Report {
-            items: vec![
-                item(995, "Coins", 184_213, true),
-                item(11286, "Draconic visage", 1, false),
-                item(536, "Dragon bones", 212, false),
-                item(6570, "Fire cape", 1, false),
-                item(385, "Shark", -64, false),
-                item(560, "Death rune", -3410, true),
-                Entry {
-                    doses: Some(Doses {
-                        per_item: 4,
-                        drinkable: true,
-                        empty: None,
-                    }),
-                    ..item(2434, "Prayer potion(4)", -37, false)
-                },
-                Entry {
-                    doses: Some(Doses {
-                        per_item: 6,
-                        drinkable: false,
-                        empty: Some(1704),
-                    }),
-                    ..item(11978, "Amulet of glory(6)", -1, false)
-                },
-            ],
-            unseen: Vec::new(),
-            held: vec![Held {
-                place: "gravestone".into(),
-                items: 12,
-            }],
-        }
-    }
 
     pub(super) fn form_spec() -> serde_json::Value {
         serde_json::json!({

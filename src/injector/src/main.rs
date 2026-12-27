@@ -396,15 +396,13 @@ fn dispatch(args: &[&str]) -> String {
         ["varc", pid, id] => checked(args, "varc command", || {
             Some(injector::varc(num(pid)?, num(id)?))
         }),
-        ["tiles-next", pid, after, layers @ ..] => checked(args, "tiles-next command", || {
-            Some(injector::scene_tiles_next_frame(
+        ["outline", pid] => with_pid(pid, |pid| injector::outline(pid, None)),
+        ["outline", pid, area @ ..] => checked(args, "outline command", || {
+            Some(injector::outline(
                 num(pid)?,
-                layers,
-                num(after)?,
+                Some(nums(area)?.try_into().ok()?),
             ))
         }),
-        ["dev-options", pid] => with_pid(pid, injector::dev_options),
-        ["tiles", pid, layers @ ..] => with_pid(pid, |pid| injector::scene_tiles(pid, layers)),
         ["npcs", pid] => with_pid(pid, injector::npcs),
         ["projectiles", pid] => with_pid(pid, injector::projectiles),
         ["spot-anims", pid] => with_pid(pid, injector::spot_anims),
@@ -508,7 +506,7 @@ fn run() -> ExitCode {
             "       injector proxy <pid> [off | <host> <port> [username [password]]] | proxy-version"
         );
         eprintln!(
-            "       injector container <pid> <id> | containers <pid> | widget-tree <pid> | widget-words <pid> <group> <child> <index|-1> <count> | widget-dump <pid> <count> | item-names <pid> <id>... | item-ids <pid> <name>... | npc-actions <pid> <id>... | loc-shown <pid> <id>... | item-icons <pid> <id[:quantity[:1]]>... | sprites <pid> <id>... | item-stackable <pid> <id>... | item-families <pid> <id>... | varc <pid> <id> | npcs <pid> | tiles <pid> [layer]... | npc-model <pid> <index> | spot-anims <pid> | packets <pid> <since> | scripts <pid> <since> | varc-changes <pid> <since> | item-changes <pid> <since> [wait ms] (u64 max: only the position) | locs <pid> | house <pid> | loc-model <pid> <kind> <scene x> <scene y> <id> | ground-items <pid> | chat <pid> | players <pid> | world-select <pid> | selected <pid>"
+            "       injector container <pid> <id> | containers <pid> | widget-tree <pid> | widget-words <pid> <group> <child> <index|-1> <count> | widget-dump <pid> <count> | item-names <pid> <id>... | item-ids <pid> <name>... | npc-actions <pid> <id>... | loc-shown <pid> <id>... | item-icons <pid> <id[:quantity[:1]]>... | sprites <pid> <id>... | item-stackable <pid> <id>... | item-families <pid> <id>... | varc <pid> <id> | npcs <pid> | outline <pid> [<x> <y> <width> <height>] | npc-model <pid> <index> | spot-anims <pid> | packets <pid> <since> | scripts <pid> <since> | varc-changes <pid> <since> | item-changes <pid> <since> [wait ms] (u64 max: only the position) | locs <pid> | house <pid> | loc-model <pid> <kind> <scene x> <scene y> <id> | ground-items <pid> | chat <pid> | players <pid> | world-select <pid> | selected <pid>"
         );
         eprintln!(
             "       injector move <pid> <x> <y> | click <pid> left|right|middle <x> <y> | type <pid> <text> [hold ms]"
@@ -749,7 +747,6 @@ fn run_script(args: &[&str]) -> ExitCode {
             }
         }
     }
-    let from_loader = first.starts_with(form::SCRIPT_PREFIX);
     let source = match first
         .strip_prefix(form::SCRIPT_PREFIX)
         .map(|len| len.trim().parse::<usize>())
@@ -848,11 +845,7 @@ fn run_script(args: &[&str]) -> ExitCode {
         let _ = out.flush();
     };
     #[cfg(windows)]
-    let loot = pid
-        .filter(|_| from_loader)
-        .map(|pid| injector::loot_tracker::LootTracker::start(pid, print));
-    #[cfg(not(windows))]
-    let _ = from_loader;
+    let loot = pid.map(injector::loot_tracker::LootTracker::start);
     let result = injector::sandbox::run_with_modules(
         &name,
         &source,

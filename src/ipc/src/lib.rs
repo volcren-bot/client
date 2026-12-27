@@ -23,7 +23,11 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 90;
+pub fn run_mutex_name(pid: u32) -> String {
+    format!("AGENT_SCRIPT_RUN_{pid}")
+}
+
+pub const PROTOCOL_VERSION: u8 = 91;
 
 pub const MOUSE_UNSEEN: i32 = i32::MIN;
 
@@ -129,7 +133,6 @@ pub mod input {
     pub const CACHE_MESSAGE: u32 = 0x0400 + 13;
     pub const ACT_MESSAGE: u32 = 0x0400 + 14;
     pub const SYNTHETIC: u64 = 1 << 40;
-    pub const SWITCH_CLICK: u64 = 1 << 41;
     pub const SYNTHETIC_KEY: isize = 1 << 25;
     pub const MOUSE_FIRST: u32 = 0x0200;
     pub const MOUSE_LAST: u32 = 0x020e;
@@ -207,7 +210,6 @@ pub struct Header {
     pub offsets_state: u8,
     pub capture_enabled: u8,
     pub overlay_serial: u32,
-    pub overlay_hash: u64,
     pub frame_serial: u32,
     pub overlay_sizes: [[i32; 2]; OVERLAY_SLOTS],
     pub overlay_writer: u32,
@@ -280,7 +282,6 @@ pub struct OverlayPaint {
     pub size: [i32; 2],
     pub mode: u8,
     pub keep: bool,
-    pub hash: Option<u64>,
 }
 
 impl<'a> Mapped<'a, AgentData> {
@@ -313,7 +314,6 @@ impl<'a> Mapped<'a, AgentData> {
             size: [width, height],
             mode,
             keep,
-            hash,
         } = request;
         if !image_fits(width, height) {
             return;
@@ -322,17 +322,10 @@ impl<'a> Mapped<'a, AgentData> {
         unsafe {
             let header = addr_of_mut!((*this).header);
             let serial_at = addr_of_mut!((*header).overlay_serial);
-            let hash_at = addr_of_mut!((*header).overlay_hash);
             let mode_at = addr_of_mut!((*header).overlay_mode);
             let writer_at = addr_of_mut!((*header).overlay_writer);
             let sizes_at = addr_of_mut!((*header).overlay_sizes).cast::<[i32; 2]>();
             let own = writer_at.read_unaligned() == writer;
-
-            let hash = hash.map(|h| (h ^ (width as u64) << 32 ^ height as u64) | 1);
-            if own && hash.is_some_and(|h| hash_at.read_unaligned() == h) && mode_at.read() == mode
-            {
-                return;
-            }
 
             let serial = serial_at.read_unaligned();
             let shown_slot = serial as usize % OVERLAY_SLOTS;
@@ -355,7 +348,6 @@ impl<'a> Mapped<'a, AgentData> {
             paint(&mut canvas);
             sizes_at.add(back_slot).write_unaligned([width, height]);
             fence(Ordering::Release);
-            hash_at.write_unaligned(hash.unwrap_or(0));
             writer_at.write_unaligned(writer);
             serial_at.write_unaligned(serial.wrapping_add(1));
             mode_at.write(mode);
@@ -433,12 +425,11 @@ mod tests {
         assert_eq!(core::mem::offset_of!(Header, offsets_state), 38);
         assert_eq!(core::mem::offset_of!(Header, capture_enabled), 39);
         assert_eq!(core::mem::offset_of!(Header, overlay_serial), 40);
-        assert_eq!(core::mem::offset_of!(Header, overlay_hash), 44);
-        assert_eq!(core::mem::offset_of!(Header, frame_serial), 52);
-        assert_eq!(core::mem::offset_of!(Header, overlay_sizes), 56);
-        assert_eq!(core::mem::offset_of!(Header, overlay_writer), 72);
-        assert_eq!(core::mem::offset_of!(Header, dev_options), 76);
-        assert_eq!(HEADER_SIZE, PREAMBLE_SIZE + 28 + 3 + 4 + 8 + 4 + 16 + 4 + 4);
+        assert_eq!(core::mem::offset_of!(Header, frame_serial), 44);
+        assert_eq!(core::mem::offset_of!(Header, overlay_sizes), 48);
+        assert_eq!(core::mem::offset_of!(Header, overlay_writer), 64);
+        assert_eq!(core::mem::offset_of!(Header, dev_options), 68);
+        assert_eq!(HEADER_SIZE, PREAMBLE_SIZE + 28 + 3 + 4 + 4 + 16 + 4 + 4);
     }
 
     #[test]
@@ -455,13 +446,12 @@ mod tests {
         unsafe { alloc::boxed::Box::new_zeroed().assume_init() }
     }
 
-    fn painting(size: [i32; 2], keep: bool, hash: Option<u64>) -> OverlayPaint {
+    fn painting(size: [i32; 2], keep: bool) -> OverlayPaint {
         OverlayPaint {
             writer: 7,
             size,
             mode: overlay_mode::ON_SERIAL,
             keep,
-            hash,
         }
     }
 
@@ -469,28 +459,16 @@ mod tests {
     fn a_painter_keeps_its_shown_pixels_across_a_resize() {
         let mut data = agent_data();
         let mapped = unsafe { Mapped::attach(NonNull::from(&mut *data)) };
-        mapped.paint_overlay(painting([4, 3], false, None), |canvas| {
+        mapped.paint_overlay(painting([4, 3], false), |canvas| {
             canvas.put(1, 2, [1, 2, 3, 4]);
             canvas.put(4, 0, [9; 4]);
         });
-        mapped.paint_overlay(painting([2, 5], true, None), |_| {});
+        mapped.paint_overlay(painting([2, 5], true), |_| {});
         assert_eq!(data.overlays[1][16..20], [0; 4]);
         assert_eq!(data.overlays[0][20..24], [1, 2, 3, 4]);
         assert_eq!({ data.header.overlay_sizes }, [[2, 5], [4, 3]]);
         assert_eq!({ data.header.overlay_serial }, 2);
         assert_eq!({ data.header.overlay_writer }, 7);
-    }
-
-    #[test]
-    fn an_unchanged_hash_skips_the_paint() {
-        let mut data = agent_data();
-        let mapped = unsafe { Mapped::attach(NonNull::from(&mut *data)) };
-        mapped.paint_overlay(painting([4, 3], false, Some(5)), |_| {});
-        mapped.paint_overlay(painting([4, 3], false, Some(5)), |canvas| {
-            canvas.put(0, 0, [1; 4])
-        });
-        assert_eq!({ data.header.overlay_serial }, 1);
-        assert_eq!(data.overlays[0][..4], [0; 4]);
     }
 
     #[test]

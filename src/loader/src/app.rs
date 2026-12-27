@@ -47,10 +47,9 @@ mod dialogs;
 mod editor;
 mod feedback_page;
 mod inbox_page;
-mod loot_page;
 mod nav;
+mod outline;
 mod output;
-mod overlays;
 mod plugins;
 mod queue_page;
 mod run_page;
@@ -68,7 +67,6 @@ use shared::*;
 
 enum Event {
     Scanned(Scan),
-    Prices(Result<Arc<crate::loot::Prices>, String>),
     Loaded {
         pid: u32,
         result: Result<LoadReport, String>,
@@ -112,7 +110,7 @@ enum Event {
         set: bool,
         result: Result<injector::ProxyStatus, String>,
     },
-    OverlaysFailed {
+    OutlineFailed {
         pid: u32,
         error: String,
     },
@@ -330,10 +328,9 @@ struct Run {
     finished: Option<(Result<(), String>, bool)>,
     antiban_sent: injector::antiban::Config,
     log: Log,
-    xp: crate::xp::XpTracker,
+    xp: crate::xp::Skills,
     breaks: crate::breaks::BreaksTracker,
     counters: crate::counters::CountersTracker,
-    loot: Option<injector::ledger::Report>,
     started: Instant,
     ended: Option<Instant>,
     names: Vec<String>,
@@ -378,7 +375,6 @@ impl Run {
             xp: Default::default(),
             breaks: Default::default(),
             counters: Default::default(),
-            loot: None,
             started: now,
             ended: None,
             names: Vec::new(),
@@ -1311,7 +1307,7 @@ pub struct LoaderApp {
     ui_font: crate::ui::theme::UiFont,
     dev: Inspectors,
     parked_dev: HashMap<u32, Inspectors>,
-    overlays: HashMap<u32, overlays::Overlays>,
+    outline: outline::Outline,
     api: Api,
     auth: Auth,
     store: Store,
@@ -1352,7 +1348,6 @@ pub struct LoaderApp {
     inbox: inbox_page::Inbox,
     gpu: Option<String>,
     icons: crate::icons::Icons,
-    prices: crate::earnings::PriceFeed,
     layouts: crate::layouts::Layouts,
     layouts_unreadable: bool,
     known_items: crate::layouts::Known,
@@ -1448,7 +1443,7 @@ impl LoaderApp {
             ui_font: storage.get(UI_FONT_KEY).unwrap_or_default(),
             dev: Inspectors::new(None),
             parked_dev: HashMap::new(),
-            overlays: HashMap::new(),
+            outline: outline::Outline::new(tx.clone(), wake.clone()),
             api: Api::new(config.clone()),
             auth: Auth::Restoring,
             store: Store::default(),
@@ -1492,7 +1487,6 @@ impl LoaderApp {
             followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
-            prices: Default::default(),
             layouts,
             layouts_unreadable: layouts_unreadable.is_some(),
             known_items: Default::default(),
@@ -2162,11 +2156,6 @@ impl LoaderApp {
                 Entry::Line { text } => {
                     if let Some(run) = self.agent_run(&file) {
                         run.info(text);
-                    }
-                }
-                Entry::Loot { report } => {
-                    if let Some(run) = self.agent_run(&file) {
-                        run.loot = Some(report);
                     }
                 }
                 Entry::Counters { counters } => {
@@ -2925,12 +2914,6 @@ impl LoaderApp {
         });
     }
 
-    fn poll_prices(&mut self) {
-        if self.prices.start(Instant::now()) {
-            self.api_job(|_| Event::Prices(crate::loot::prices()));
-        }
-    }
-
     fn scan(&mut self) {
         self.scanning = true;
         self.last_scan = Instant::now();
@@ -3066,7 +3049,7 @@ impl LoaderApp {
         while let Ok(event) = self.rx.try_recv() {
             if !matches!(
                 event,
-                Event::OverlaysFailed { .. }
+                Event::OutlineFailed { .. }
                     | Event::XpState { .. }
                     | Event::AccountName(_)
                     | Event::HouseRead { .. }
@@ -3130,8 +3113,8 @@ impl LoaderApp {
                     }
                     self.scan();
                 }
-                Event::OverlaysFailed { pid, error } => {
-                    self.error(format!("Overlays in {pid} failed: {error}"));
+                Event::OutlineFailed { pid, error } => {
+                    self.error(format!("Outlining the widget in {pid} failed: {error}"));
                 }
                 Event::Restored(result) => match result {
                     Ok(Some(me)) => self.signed_in(me),
@@ -3406,7 +3389,6 @@ impl LoaderApp {
                     ids,
                     error,
                 } => self.icons.finish(Instant::now(), pictures, ids, error),
-                Event::Prices(result) => self.prices.finish(Instant::now(), result),
                 Event::LayoutRead { run, kind, result } => {
                     if let Some(editors) = editors_of(&mut self.runs, Some(run)) {
                         match kind {
@@ -3660,7 +3642,6 @@ impl LoaderApp {
                     ScriptEvent::Counters(counters) => {
                         run.counters.update(counters);
                     }
-                    ScriptEvent::Loot(report) => run.loot = Some(report),
                     ScriptEvent::Notify(notification) => {
                         let (event, sent) =
                             run.take_notification(notification, &self.notifier.settings);
@@ -4467,7 +4448,6 @@ impl LoaderApp {
         self.poll_script_log();
         self.poll_inventory();
         self.poll_icons();
-        self.poll_prices();
         self.poll_widget_mouse();
         self.poll_proxy();
         self.read_plugins();
@@ -4482,7 +4462,7 @@ impl LoaderApp {
         self.drive_xp();
         self.rescan_when_due();
         self.watch_agent_runs();
-        self.paint_overlays();
+        self.outline_inspected_widget();
         self.receive_layouts();
         self.poll_inbox();
         for failure in self.notifier.poll() {
@@ -4519,7 +4499,6 @@ impl LoaderApp {
     }
 
     pub fn on_exit(&mut self) {
-        self.stop_overlays();
         if let Some(terminal) = &mut self.terminal {
             terminal.close();
         }

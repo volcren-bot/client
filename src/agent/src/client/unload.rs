@@ -44,6 +44,7 @@ pub unsafe fn unload(events: &[HANDLE]) {
     agent_log!("Unloading.");
     super::cursor::CURSOR.save();
     super::input_block::BLOCK.save();
+    super::plugins::LOOT_CHOICES.save();
     super::proxy::stop();
     super::hider::stop();
     super::drawn::stop();
