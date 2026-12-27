@@ -165,6 +165,8 @@ function Npcs.clickbox(npc: Npc): Clickbox?
 
 The on-screen [Clickbox](clickbox.md) of the NPC, or nil when not drawn.
 
+The client draws only one of the 1×1 characters standing on a tile, but the mouse on that one lists the options of all of them. So `hover`, `click`, `interact` and `approach` aim at whoever is drawn on a hidden NPC's tile, you included, and click only what the menu says is this NPC's. This function still returns nil then, which tells whether the NPC itself is shown.
+
 Example:
 
 ```luau

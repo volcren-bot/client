@@ -34,6 +34,7 @@ export type Clickbox = {
 	box: { bottom: Quad, top: Quad }?,
 	triangles: { Polygon }?,
 	anchor: Point?,
+	stand_in: boolean?,
 }
 
 export type Aim = (lead_ms: number?) -> Clickbox?
@@ -779,7 +780,7 @@ local function act_once(
 		box = clickbox()
 	end
 	local view = Toplevel.viewport()
-	if box == nil or view == nil or Clickbox.target(box, what) == nil then
+	if box == nil or box.stand_in or view == nil or Clickbox.target(box, what) == nil then
 		return "unusable", nil
 	end
 	local before = Minimenu.clicked()
@@ -1029,15 +1030,10 @@ function Clickbox.approach(
 		local to, within = goal()
 		return to ~= nil and Walker.plain_walk(to, within)
 	end
-	local under = #candidates > 0
-		and math.floor(at.x) == me.x
-		and math.floor(at.y) == me.y
-		and not stands_on(candidates, me)
 	local close = stands_on(candidates, me) or Walker.distance(me, at) <= near
-	local pick_now = not under
-		and if #candidates > 0
-			then (close or aimable(clickbox, what)) and ready()
-			else close or (aimable(clickbox, what) and ready())
+	local pick_now = if #candidates > 0
+		then (close or aimable(clickbox, what)) and ready()
+		else close or (aimable(clickbox, what) and ready())
 	if not pick_now then
 		stand = stand_goal(candidates, me)
 		local last_try: number? = nil

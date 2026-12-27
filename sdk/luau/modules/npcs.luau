@@ -9,6 +9,7 @@ local Geometry = require("@volcren/geometry")
 type Point = Geometry.Point
 local Clickbox = require("@volcren/clickbox")
 local Mouse = require("@volcren/mouse")
+local Players = require("@volcren/players")
 local Projection = require("@volcren/projection")
 local SafeSpot = require("@volcren/safespot")
 local SettingsSide = require("@volcren/settings_side")
@@ -139,9 +140,43 @@ function Npcs.projected(npc: Npc, at: Tile): Clickbox?
 	return Clickbox.from_cuboid(cuboid)
 end
 
+local function drawn_on_tile(npc: Npc): Clickbox?
+	local now = Npcs.refresh(npc)
+	if now == nil then
+		return nil
+	end
+	for _, player in ipairs(Players.find() or {}) do
+		local box = if player.x == now.x and player.y == now.y then Players.clickbox(player) else nil
+		if box then
+			return box
+		end
+	end
+	for _, other in ipairs(npcs() or {}) do
+		local shares = other.index ~= now.index and other.view == now.view and other.x == now.x and other.y == now.y
+		local box = if shares then Npcs.clickbox(other) else nil
+		if box then
+			return box
+		end
+	end
+	return nil
+end
+
+local function menu_clickbox(npc: Npc): Clickbox?
+	local own = Npcs.clickbox(npc)
+	if own then
+		return own
+	end
+	local cover = drawn_on_tile(npc)
+	if cover == nil then
+		return Npcs.clickbox(npc)
+	end
+	cover.stand_in = true
+	return cover
+end
+
 local function clickbox_of(npc: Npc): Clickbox.Aim
 	return Clickbox.walking(function()
-		return Npcs.clickbox(npc)
+		return menu_clickbox(npc)
 	end, function()
 		local now = Npcs.refresh(npc)
 		return if now then { x = now.local_x, y = now.local_y, world_view = now.view } else nil
