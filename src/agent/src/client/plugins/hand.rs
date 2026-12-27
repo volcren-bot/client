@@ -22,6 +22,7 @@ pub static USER: Hand = Hand::new();
 pub static SCRIPT: Hand = Hand::new();
 static SCRIPT_PRESSED: AtomicBool = AtomicBool::new(false);
 static APART: AtomicBool = AtomicBool::new(false);
+static GRABBED: AtomicBool = AtomicBool::new(false);
 static PRESS: Mutex<Option<Press>> = Mutex::new(None);
 
 struct Press {
@@ -37,7 +38,7 @@ pub fn packed([x, y]: [i32; 2]) -> u32 {
     (y as u16 as u32) << 16 | x as u16 as u32
 }
 
-fn unpacked(at: u32) -> [i32; 2] {
+pub fn unpacked(at: u32) -> [i32; 2] {
     [at as i16 as i32, (at >> 16) as i16 as i32]
 }
 
@@ -120,6 +121,19 @@ pub fn on_user(message: u32, wparam: usize, at: u32, blocked: bool, now: u64) {
     }
 }
 
+pub fn grabs(message: u32, wparam: usize, starts: impl FnOnce() -> bool) -> bool {
+    if is_press(message) {
+        let grabbed = starts();
+        GRABBED.store(grabbed, Ordering::Relaxed);
+        return grabbed;
+    }
+    let let_go = message == WM_MOUSEMOVE && wparam & LEFT_BUTTON == 0;
+    if let_go || message == WM_LBUTTONUP {
+        return GRABBED.swap(false, Ordering::Relaxed) && !let_go;
+    }
+    GRABBED.load(Ordering::Relaxed)
+}
+
 pub fn client_presser() -> &'static Hand {
     if SCRIPT_PRESSED.load(Ordering::Relaxed) {
         &SCRIPT
@@ -140,6 +154,23 @@ pub fn apart() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grab_lasts_from_the_press_to_the_release() {
+        assert!(!grabs(WM_LBUTTONDOWN, 1, || false));
+        assert!(!grabs(WM_MOUSEMOVE, 1, || true));
+        assert!(!grabs(WM_LBUTTONUP, 0, || true));
+
+        assert!(grabs(WM_LBUTTONDOWN, 1, || true));
+        assert!(grabs(WM_MOUSEMOVE, 1, || false));
+        assert!(grabs(WM_MOUSEWHEEL, 1, || false));
+        assert!(grabs(WM_LBUTTONUP, 0, || false));
+        assert!(!grabs(WM_MOUSEMOVE, 0, || false));
+
+        assert!(grabs(WM_LBUTTONDOWN, 1, || true));
+        assert!(!grabs(WM_MOUSEMOVE, 0, || false));
+        assert!(!grabs(WM_MOUSEMOVE, 1, || false));
+    }
 
     #[test]
     fn the_users_mouse_stays_apart_from_the_scripts() {

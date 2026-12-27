@@ -6,6 +6,7 @@ use super::script::{op, Code};
 
 pub const WHEEL_SCRIPT: i32 = 36;
 const SCROLL_SCRIPT: i32 = 37;
+const THUMB: i32 = 1;
 const ARROW: i32 = 16;
 const ARROW_STEP: i32 = 4;
 const SMALLEST_THUMB: i32 = 10;
@@ -96,10 +97,19 @@ pub fn drag(bar: &ScrollBar, y: i32, now: u64) -> Option<Code> {
     let held = held.as_mut().filter(|held| now >= held.next)?;
     held.next = now + REPEAT_MS;
     let target = target(bar, held.grip, y).filter(|&target| target != bar.scroll)?;
-    let mut code = Code::default();
-    code.ints(&[bar.bar, bar.layer, target, 1])
+    Some(scroll_to(bar, target))
+}
+
+fn scroll_to(bar: &ScrollBar, target: i32) -> Code {
+    let mut scroll = Code::default();
+    scroll
+        .ints(&[bar.bar, bar.layer, target, 1])
         .op(op::CALL, SCROLL_SCRIPT);
-    Some(code)
+    let mut code = Code::default();
+    code.ints(&[bar.bar, THUMB])
+        .run(op::FIND)
+        .when_equal(1, scroll);
+    code
 }
 
 pub fn wheel(bar: &ScrollBar, notches: i32) -> Code {

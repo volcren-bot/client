@@ -222,6 +222,9 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     if switch_click || mouse && synthetic && BLOCK.get() != Block::Never {
         release_user_buttons(hwnd);
     }
+    if real && super::plugins::keeps_user_drag(msg, wparam.0, lparam.0 as u32) {
+        return LRESULT(0);
+    }
     let Some(wparam) = filter_mouse(msg, wparam) else {
         super::plugins::on_user_mouse(msg, wparam.0, lparam.0 as u32, true);
         if super::plugins::is_press(msg) {

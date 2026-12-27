@@ -42,7 +42,7 @@ use super::{
     built_in,
     controls::{Click, Control, Drag},
     external, game_scroll,
-    hand::{self, inside, is_press, packed, Hand, SCRIPT, USER},
+    hand::{self, inside, is_press, packed, unpacked, Hand, SCRIPT, USER},
     mount,
     panel::{
         box_children, close_list, scroll_box, scroll_by, scroll_to_top, scrolled, Drawing, Panel,
@@ -929,6 +929,37 @@ pub fn on_user_mouse(message: u32, wparam: usize, at: u32, blocked: bool) {
         typing::on_mouse_down();
     }
     hand::on_user(message, wparam, at, blocked, now_ms());
+}
+
+pub fn keeps_user_drag(message: u32, wparam: usize, at: u32) -> bool {
+    let kept = hand::grabs(message, wparam, || {
+        !switching() && !REMOVING.load(Ordering::Relaxed) && draggable_at(unpacked(at))
+    });
+    if kept {
+        on_user_mouse(message, wparam, at, true);
+    }
+    kept
+}
+
+fn draggable_at(at: [i32; 2]) -> bool {
+    if !shown() {
+        return false;
+    }
+    if open_plugin().is_none() {
+        return game_scroll_bar_at(at).is_some_and(|(_, on_bar)| on_bar);
+    }
+    control_at(at).is_some_and(|index| {
+        STRIP
+            .get()
+            .and_then(|strip| strip.drawn.lock().ok())
+            .is_some_and(|drawn| {
+                let control = drawn
+                    .panel
+                    .as_ref()
+                    .and_then(|panel| panel.controls.get(index));
+                matches!(control, Some(Control::Drag(_) | Control::Hold(_)))
+            })
+    })
 }
 
 fn control_at(at: [i32; 2]) -> Option<usize> {
