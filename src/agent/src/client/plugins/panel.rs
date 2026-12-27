@@ -423,14 +423,20 @@ impl Panel {
         let line = Font::Small.line();
         let height = lines.len() as i32 * line + TOOLTIP_PADDING * 2;
         let above = over.top - GAP - height;
+        let letters = lines.iter().map(String::len).max().unwrap_or(0) as i32;
+        let wanted = letters * LETTER + TOOLTIP_PADDING * 2;
+        let width = wanted.max(over.width).min(self.width);
         let area = Area {
+            left: (over.left + (over.width - width) / 2)
+                .min(self.left + self.width - width)
+                .max(self.left),
+            width,
             top: if above >= 0 {
                 above
             } else {
                 over.top + over.height + GAP
             },
             height,
-            ..over
         };
         self.fill(area, TOOLTIP_COLOR, 0);
         self.rectangle(area, BLACK, false, 0);

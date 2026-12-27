@@ -138,6 +138,39 @@ impl Code {
     pub fn on_click(&mut self, script: i32) -> &mut Self {
         self.int(script).string("").run(op::ON_CLICK)
     }
+
+    fn created(&self, at: usize) -> Option<[i32; 2]> {
+        match self.0.get(at.checked_sub(4)?..=at)? {
+            [(op::INT, Value::Int(component)), _, (op::INT, Value::Int(slot)), _, (op::CREATE, _)] => {
+                Some([*component, *slot])
+            }
+            _ => None,
+        }
+    }
+
+    pub fn text_changes(&self, to: &Self) -> Option<Self> {
+        if self.0.len() != to.0.len() {
+            return None;
+        }
+        let mut changes = Self::default();
+        let mut child = None;
+        for (at, (before, after)) in self.0.iter().zip(&to.0).enumerate() {
+            child = to.created(at).or(child);
+            if before == after {
+                continue;
+            }
+            let ((op::STRING, _), (op::STRING, Value::Text(text))) = (before, after) else {
+                return None;
+            };
+            if to.0.get(at + 1)?.0 != op::SET_TEXT {
+                return None;
+            }
+            let mut set = Self::default();
+            set.string(text).run(op::SET_TEXT);
+            changes.ints(&child?).run(op::FIND).when_equal(1, set);
+        }
+        Some(changes)
+    }
 }
 
 fn read_all<const SIZE: usize, T>(
@@ -365,6 +398,32 @@ mod tests {
             Script::read(alone.pair.as_ref()[1]).unwrap().ops,
             [op::INT, op::STRING, op::RETURN]
         );
+    }
+
+    #[test]
+    fn only_changed_texts_are_set_again() {
+        let drawn = |texts: [&str; 2], color: i32, name: &str| {
+            let mut code = Code::default();
+            for (slot, text) in (0..).zip(texts) {
+                code.create(9, op::TEXT, slot)
+                    .string(text)
+                    .run(op::SET_TEXT)
+                    .int(color)
+                    .run(op::SET_COLOR);
+            }
+            code.name(name);
+            code
+        };
+        let before = drawn(["Session", "00:01"], 5, "a");
+        let mut set = Code::default();
+        set.string("00:02").run(op::SET_TEXT);
+        let mut wanted = Code::default();
+        wanted.ints(&[9, 1]).run(op::FIND).when_equal(1, set);
+        let changes = |after: Code| before.text_changes(&after);
+        assert_eq!(changes(drawn(["Session", "00:02"], 5, "a")), Some(wanted));
+        assert_eq!(changes(drawn(["Session", "00:02"], 6, "a")), None);
+        assert_eq!(changes(drawn(["Session", "00:01"], 5, "b")), None);
+        assert_eq!(changes(Code::default()), None);
     }
 
     #[test]

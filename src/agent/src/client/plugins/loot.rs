@@ -21,7 +21,8 @@ use super::{
 const SLOT: i32 = 1;
 const RECORDED_SCRIPTS: std::ops::RangeInclusive<i32> = 7191..=7198;
 const ROWS_PER_ASK: usize = 100;
-const MOST_SOURCES: i32 = 100;
+const ENTRIES: std::ops::RangeInclusive<i32> = 10..=200;
+const OPEN_AT_FIRST: usize = 10;
 const SETTLE_MS: u64 = 700;
 const WORK_GAP: u32 = 6;
 const WORK_TIME: Duration = Duration::from_millis(4);
@@ -107,11 +108,13 @@ const OFF: &str = "off";
 static PAGE: Tabs = Tabs::new();
 pub static CHOICES: Saved<Choices> = Saved::new();
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choices {
     alchemy: bool,
     by_kill: bool,
     show_ignored: bool,
+    show_empty: bool,
+    entries: i32,
 }
 
 impl Stored for Choices {
@@ -120,17 +123,25 @@ impl Stored for Choices {
         alchemy: false,
         by_kill: false,
         show_ignored: false,
+        show_empty: false,
+        entries: *ENTRIES.start(),
     };
 
     fn to_text(self) -> String {
-        [self.alchemy, self.by_kill, self.show_ignored]
-            .map(|on| if on { ON } else { OFF })
-            .join(" ")
-            + "\n"
+        let switches = [
+            self.alchemy,
+            self.by_kill,
+            self.show_ignored,
+            self.show_empty,
+        ]
+        .map(|on| if on { ON } else { OFF });
+        format!("{} {}\n", switches.join(" "), self.entries)
     }
 
     fn from_text(text: &str) -> Option<Self> {
-        let choices: Option<Vec<bool>> = text
+        let (switches, entries) = text.trim().rsplit_once(' ')?;
+        let entries = entries.parse().ok()?;
+        let choices: Option<Vec<bool>> = switches
             .split_whitespace()
             .map(|word| match word {
                 ON => Some(true),
@@ -138,11 +149,13 @@ impl Stored for Choices {
                 _ => None,
             })
             .collect();
-        let [alchemy, by_kill, show_ignored] = choices?.try_into().ok()?;
-        Some(Self {
+        let [alchemy, by_kill, show_ignored, show_empty] = choices?.try_into().ok()?;
+        ENTRIES.contains(&entries).then_some(Self {
             alchemy,
             by_kill,
             show_ignored,
+            show_empty,
+            entries,
         })
     }
 }
@@ -216,7 +229,7 @@ struct State {
     kept: HashMap<Group, Kept>,
     reading: Option<Reading>,
     sources: Option<Arc<Vec<Source>>>,
-    closed: HashSet<Group>,
+    opened: HashMap<Group, bool>,
     selected: Option<(Group, i32)>,
     clearing: bool,
     lists: Option<[Vec<String>; 2]>,
@@ -244,15 +257,48 @@ impl State {
         self.stale = Some(0);
     }
 
-    fn unread(&self) -> Option<&Heading> {
-        self.headings.iter().find(|heading| {
-            let kept = self.kept.get(&heading.group);
-            kept.is_none_or(|kept| kept.kills != heading.kills)
-        })
+    fn left_out(&self, heading: &Heading, choices: Choices) -> bool {
+        let shows = |id| {
+            let info = self.infos.get(id);
+            info.is_some_and(|info| {
+                choices.show_ignored || !contains(&self.ignored.items, &info.name)
+            })
+        };
+        let kept = self.kept.get(&heading.group);
+        !choices.show_empty && kept.is_some_and(|kept| !kept.items.iter().any(|[id, _]| shows(id)))
+    }
+
+    fn unread(&self, choices: Choices) -> Option<&Heading> {
+        let mut room = choices.entries;
+        self.headings
+            .iter()
+            .take_while(|heading| {
+                let fits = room > 0;
+                room -= i32::from(!self.left_out(heading, choices));
+                fits
+            })
+            .find(|heading| {
+                let kept = self.kept.get(&heading.group);
+                kept.is_none_or(|kept| kept.kills != heading.kills)
+            })
+    }
+
+    fn open(&self) -> HashSet<Group> {
+        let show_ignored = CHOICES.get().show_ignored;
+        let sources = self.sources.iter().flat_map(|sources| sources.iter());
+        open_groups(
+            sources.filter(|source| show_ignored || !source.ignored),
+            &self.opened,
+        )
     }
 
     fn arrange(&mut self) {
-        let sources = self.headings.iter().map(|heading| {
+        let choices = CHOICES.get();
+        let listed = self.headings.iter();
+        let listed = listed
+            .filter(|heading| !self.left_out(heading, choices))
+            .take(choices.entries as usize);
+        let sources = listed.map(|heading| {
             let kept = self.kept.get(&heading.group);
             Source {
                 group: heading.group.clone(),
@@ -301,6 +347,20 @@ impl Source {
             .map(|item| item.worth(alchemy))
             .sum()
     }
+}
+
+fn open_groups<'a>(
+    shown: impl Iterator<Item = &'a Source>,
+    opened: &HashMap<Group, bool>,
+) -> HashSet<Group> {
+    shown
+        .enumerate()
+        .filter(|(index, source)| {
+            let picked = opened.get(&source.group).copied();
+            picked.unwrap_or(*index < OPEN_AT_FIRST)
+        })
+        .map(|(_, source)| source.group.clone())
+        .collect()
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -364,11 +424,25 @@ fn contains(list: &[String], name: &str) -> bool {
     list.iter().any(|entry| entry.eq_ignore_ascii_case(name))
 }
 
-fn headings(game: &Game, by_kill: bool, known: &mut HashMap<i32, String>) -> Option<Vec<Heading>> {
-    if by_kill {
-        let most = number(game, |code| {
-            code.run(MOST_KILLS);
-        })?;
+fn headings(
+    game: &Game,
+    choices: Choices,
+    known: &mut HashMap<i32, String>,
+) -> Option<Vec<Heading>> {
+    let command = if choices.by_kill {
+        MOST_KILLS
+    } else {
+        SOURCE_COUNT
+    };
+    let recorded = number(game, |code| {
+        code.run(command);
+    })?;
+    let most = if choices.show_empty {
+        recorded.min(choices.entries)
+    } else {
+        recorded
+    };
+    if choices.by_kill {
         let ids = queried(game, most, BY_KILL)?;
         let names = source_texts(game, &ids, KILL_SOURCE)?;
         let kills = ids.into_iter().zip(names);
@@ -382,10 +456,7 @@ fn headings(game: &Game, by_kill: bool, known: &mut HashMap<i32, String>) -> Opt
                 .collect(),
         );
     }
-    let count = number(game, |code| {
-        code.run(SOURCE_COUNT);
-    })?;
-    let ids = queried(game, count.min(MOST_SOURCES), BY_SOURCE)?;
+    let ids = queried(game, most, BY_SOURCE)?;
     let new: Vec<i32> = ids
         .iter()
         .copied()
@@ -476,7 +547,7 @@ fn read_item(game: &Game, reading: &Reading) -> Option<[i32; 2]> {
 
 fn read_step(game: &Game, state: &mut State) -> Option<()> {
     let Some(mut reading) = state.reading.take() else {
-        let heading = state.unread()?.clone();
+        let heading = state.unread(CHOICES.get())?.clone();
         state.reading = Some(start_reading(game, heading)?);
         return Some(());
     };
@@ -501,7 +572,7 @@ fn refresh(game: &Game, state: &mut State) -> Option<()> {
         items: texts(game, IGNORED_ITEMS)?,
         sources: texts(game, IGNORED_SOURCES)?,
     };
-    state.headings = headings(game, CHOICES.get().by_kill, &mut state.names)?;
+    state.headings = headings(game, CHOICES.get(), &mut state.names)?;
     let headings = &state.headings;
     state.reading = state
         .reading
@@ -716,7 +787,7 @@ fn draw_chosen(panel: &mut Panel, source: &Source, item: &Loot) {
 }
 
 fn draw_source(panel: &mut Panel, source: &Source, view: &View) {
-    let closed = view.closed.contains(&source.group);
+    let open = view.open.contains(&source.group);
     let title = match source.group {
         Group::Source(_) => {
             let kills = format!(" x {}", grouped(source.kills.into()));
@@ -729,19 +800,16 @@ fn draw_source(panel: &mut Panel, source: &Source, view: &View) {
         gp(source.worth(view.choices.alchemy, view.choices.show_ignored))
     });
     let group = source.group.clone();
-    let action = if closed { "Expand" } else { "Collapse" };
+    let action = if open { "Collapse" } else { "Expand" };
     panel.source_head(
         [&title, &worth],
         [action, &source.name],
         source.ignored,
         move || {
-            let mut state = state();
-            if !state.closed.remove(&group) {
-                state.closed.insert(group.clone());
-            }
+            state().opened.insert(group.clone(), !open);
         },
     );
-    let Some(items) = source.items.as_ref().filter(|_| !closed) else {
+    let Some(items) = source.items.as_ref().filter(|_| open) else {
         return;
     };
     let items: Vec<&Loot> = items
@@ -899,10 +967,15 @@ fn draw_run_notes(panel: &mut Panel, report: &Report) {
 struct View {
     tracker_off: bool,
     sources: Option<Arc<Vec<Source>>>,
-    closed: HashSet<Group>,
+    open: HashSet<Group>,
     selected: Option<(Group, i32)>,
     choices: Choices,
     clearing: bool,
+}
+
+fn choose(change: impl FnOnce(&mut Choices)) {
+    CHOICES.change(change);
+    state().stale = Some(0);
 }
 
 fn group_by_kill(by_kill: bool) {
@@ -914,13 +987,10 @@ fn group_by_kill(by_kill: bool) {
 
 fn flip_closed() {
     let mut state = state();
-    let groups = state.headings.iter().map(|heading| heading.group.clone());
-    let groups: HashSet<Group> = groups.collect();
-    state.closed = if state.closed.is_superset(&groups) {
-        HashSet::new()
-    } else {
-        groups
-    };
+    let open = state.open().is_empty();
+    let sources = state.sources.clone().unwrap_or_default();
+    let groups = sources.iter().map(|source| source.group.clone());
+    state.opened = groups.map(|group| (group, open)).collect();
 }
 
 fn draw_summary(panel: &mut Panel, shown: &[&Source], view: &View) {
@@ -941,10 +1011,7 @@ fn draw_summary(panel: &mut Panel, shown: &[&Source], view: &View) {
     } else {
         (ALCHEMY_ICON, "High Alchemy value")
     };
-    let all_closed = shown
-        .iter()
-        .all(|source| view.closed.contains(&source.group));
-    let closed = if all_closed {
+    let closed = if view.open.is_empty() {
         (EXPAND_ICON, "Expand all")
     } else {
         (COLLAPSE_ICON, "Collapse all")
@@ -971,7 +1038,7 @@ fn draw_summary(panel: &mut Panel, shown: &[&Source], view: &View) {
             }),
             button(closed, flip_closed),
             button(ignored, || {
-                CHOICES.change(|choices| choices.show_ignored = !choices.show_ignored)
+                choose(|choices| choices.show_ignored = !choices.show_ignored)
             }),
         ],
     );
@@ -983,7 +1050,7 @@ fn draw_loot(panel: &mut Panel) {
         View {
             tracker_off: state.tracker_off,
             sources: state.sources.clone(),
-            closed: state.closed.clone(),
+            open: state.open(),
             selected: state.selected.clone(),
             choices: CHOICES.get(),
             clearing: state.clearing,
@@ -1110,8 +1177,16 @@ fn draw_settings(panel: &mut Panel) {
         |picked| group_by_kill(picked == 1),
     );
     panel.gap(4);
+    panel.spinner("Recent entries", ENTRIES, choices.entries, |entries| {
+        choose(|choices| choices.entries = entries)
+    });
+    panel.gap(4);
     panel.checkbox("Show ignored loot", choices.show_ignored, |on| {
-        CHOICES.change(|choices| choices.show_ignored = on)
+        choose(|choices| choices.show_ignored = on)
+    });
+    panel.gap(4);
+    panel.checkbox("Hide entries without loot", !choices.show_empty, |on| {
+        choose(|choices| choices.show_empty = !on)
     });
 }
 
@@ -1211,11 +1286,83 @@ mod tests {
     fn choices_survive_a_save() {
         let choices = Choices {
             by_kill: true,
+            entries: 200,
             ..Choices::DEFAULT
         };
         assert_eq!(Choices::from_text(&choices.to_text()), Some(choices));
-        assert_eq!(Choices::from_text("on off"), None);
-        assert_eq!(Choices::from_text("on off maybe"), None);
+        for text in [
+            "on off on 10",
+            "on off on maybe 10",
+            "on off on off 9",
+            "on off on off 201",
+        ] {
+            assert_eq!(Choices::from_text(text), None);
+        }
+    }
+
+    #[test]
+    fn entries_without_loot_take_no_place_among_the_latest() {
+        let heading = |id| Heading {
+            group: Group::Kill(id),
+            name: String::new(),
+            kills: 1,
+        };
+        let mut state = State {
+            headings: (0..5).map(heading).collect(),
+            infos: HashMap::from([(7, item(7, 1, false).info)]),
+            ..State::default()
+        };
+        let choices = Choices {
+            entries: 2,
+            ..Choices::DEFAULT
+        };
+        let next = |state: &State, choices| {
+            let unread = state.unread(choices)?;
+            Some(unread.group.clone())
+        };
+        let mut read = |id, items: &[[i32; 2]]| {
+            let items = items.to_vec();
+            state.kept.insert(Group::Kill(id), Kept { kills: 1, items });
+        };
+        read(0, &[]);
+        read(1, &[[7, 1]]);
+        read(2, &[]);
+        assert_eq!(next(&state, choices), Some(Group::Kill(3)));
+        let all = Choices {
+            show_empty: true,
+            ..choices
+        };
+        assert_eq!(next(&state, all), None);
+        state.ignored.items.push("coins".into());
+        assert!(state.left_out(&state.headings[1], choices));
+        let ignored = Choices {
+            show_ignored: true,
+            ..choices
+        };
+        assert!(!state.left_out(&state.headings[1], ignored));
+    }
+
+    #[test]
+    fn the_first_entries_are_open_until_picked_otherwise() {
+        let sources: Vec<Source> = (0..12)
+            .map(|id| Source {
+                group: Group::Kill(id),
+                name: String::new(),
+                kills: 1,
+                items: None,
+                ignored: false,
+            })
+            .collect();
+        let open = |opened: &[(i32, bool)]| {
+            let opened = opened.iter().map(|&(id, open)| (Group::Kill(id), open));
+            open_groups(sources.iter(), &opened.collect())
+        };
+        let groups = |ids: &[i32]| ids.iter().copied().map(Group::Kill).collect::<HashSet<_>>();
+        assert_eq!(open(&[]), groups(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]));
+        assert_eq!(
+            open(&[(0, false), (11, true)]),
+            groups(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 11])
+        );
     }
 
     #[test]

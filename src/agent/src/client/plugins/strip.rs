@@ -817,24 +817,35 @@ pub fn on_script(id: i32) {
     }
 }
 
-fn panel_changed(strip: &Strip, game: &Game) -> bool {
+fn refresh_panel(strip: &Strip, game: &Game, redraw: &impl Fn(i32)) {
     let now = now_ms();
     let settled = PRESSED_AT.load(Ordering::Relaxed) + CLICK_SETTLE_MS;
     let Some(plugin) = open_plugin().filter(|_| !REMOVING.load(Ordering::Relaxed)) else {
-        return false;
+        return;
     };
     if now < NEXT_REFRESH.load(Ordering::Relaxed).max(settled) {
         plugin.work(game);
-        return false;
+        return;
     }
     NEXT_REFRESH.store(now + REFRESH_INTERVAL_MS, Ordering::Relaxed);
     plugin.update(game);
-    let code = panel().code;
-    let changed = strip
-        .drawn
-        .lock()
-        .is_ok_and(|drawn| drawn.panel.as_ref().map(|panel| &panel.code) != Some(&code));
-    changed && shown()
+    let drawing = panel();
+    let Ok(mut drawn) = strip.drawn.lock() else {
+        return;
+    };
+    let before = drawn.panel.as_ref().map(|panel| &panel.code);
+    if before == Some(&drawing.code) || !shown() {
+        return;
+    }
+    let changes = before.and_then(|before| before.text_changes(&drawing.code));
+    if changes.is_some() {
+        drawn.panel = Some(drawing);
+    }
+    drop(drawn);
+    match changes {
+        Some(changes) => game.run(changes),
+        None => redraw(PANEL_SCRIPT),
+    }
 }
 
 fn follow_external(redraw: &impl Fn(i32)) {
@@ -901,9 +912,7 @@ fn work_for_plugins(strip: &Strip, redraw: &impl Fn(i32)) {
     if game::work(&game) {
         NEXT_REFRESH.store(0, Ordering::Relaxed);
     }
-    if panel_changed(strip, &game) {
-        redraw(PANEL_SCRIPT);
-    }
+    refresh_panel(strip, &game, redraw);
 }
 
 unsafe fn add(redraw: &impl Fn(i32)) {
