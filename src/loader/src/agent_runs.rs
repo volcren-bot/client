@@ -24,6 +24,9 @@ pub enum Entry {
     Line {
         text: String,
     },
+    Loot {
+        report: decode::run_loot::Report,
+    },
     Counters {
         counters: Vec<injector::form::Counter>,
     },
@@ -248,6 +251,7 @@ mod tests {
             .map(|s| match s.entry {
                 Entry::Start { .. } => "start",
                 Entry::Line { .. } => "line",
+                Entry::Loot { .. } => "loot",
                 Entry::Counters { .. } => "counters",
                 Entry::Notify { .. } => "notify",
                 Entry::Paused { .. } => "paused",
@@ -307,6 +311,35 @@ mod tests {
         watcher.rewind(&live);
         assert_eq!(kinds(&watcher.scan(&dir)), ["start", "line", "end"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_loot_report_reaches_the_window_unchanged() {
+        use decode::run_loot::{Doses, Entry as Item, Held, Report};
+        let sent = Report {
+            items: vec![Item {
+                id: 2434,
+                name: "Prayer potion(4)".into(),
+                quantity: -37,
+                doses: Some(Doses {
+                    per_item: 4,
+                    drinkable: true,
+                    empty: None,
+                }),
+            }],
+            unseen: vec!["bank".into()],
+            held: vec![Held {
+                place: "gravestone".into(),
+                items: 12,
+            }],
+        };
+        let text = line(&Entry::Loot {
+            report: sent.clone(),
+        });
+        let Entry::Loot { report } = serde_json::from_str(&text).unwrap() else {
+            panic!("not loot: {text}");
+        };
+        assert_eq!(report, sent);
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod app;
 mod approval;
 mod breaks;
 mod counters;
+mod earnings;
 #[cfg(test)]
 mod fake_api;
 mod feedback;

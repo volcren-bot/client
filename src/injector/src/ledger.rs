@@ -13,6 +13,8 @@ use crate::{
     item_catalog::{Bag, Catalog, Unit},
 };
 
+pub const PREFIX: &str = "\u{1e}LOOT ";
+
 pub const INVENTORY: i32 = 93;
 pub const WORN: i32 = 94;
 pub const BANK: i32 = 95;
@@ -97,6 +99,17 @@ pub fn report_banked(banked: Banked) {
     {
         let _ = sender.send(banked);
     }
+}
+
+pub fn line(report: &Report) -> String {
+    format!(
+        "{PREFIX}{}",
+        serde_json::to_string(report).unwrap_or_default()
+    )
+}
+
+pub fn parse(payload: &str) -> Option<Report> {
+    serde_json::from_str(payload).ok()
 }
 
 #[derive(Default)]
@@ -831,5 +844,21 @@ mod tests {
         player.seen.account = Some("b".into());
         player.carry(&[(WHIP, 1)]).look();
         assert_eq!(player.net(), []);
+    }
+
+    #[test]
+    fn the_line_round_trips() {
+        let mut player = Player::with(&[(PRAYER_4, 1)]);
+        player.carry(&[(COAL, 2)]).look();
+        let report = player.ledger.report().unwrap();
+        let text = line(&report);
+        assert_eq!(parse(text.strip_prefix(PREFIX).unwrap()), Some(report));
+        assert_eq!(parse("[]"), None);
+    }
+
+    #[test]
+    fn lines_of_older_releases_still_parse() {
+        let old = r#"{"items":[{"id":995,"name":"Coins","quantity":5,"stackable":true,"doses":null}],"unseen":[],"held":[]}"#;
+        assert_eq!(parse(old).unwrap().items[0].quantity, 5);
     }
 }

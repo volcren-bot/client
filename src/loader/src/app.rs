@@ -47,6 +47,7 @@ mod dialogs;
 mod editor;
 mod feedback_page;
 mod inbox_page;
+mod loot_page;
 mod nav;
 mod outline;
 mod output;
@@ -67,6 +68,7 @@ use shared::*;
 
 enum Event {
     Scanned(Scan),
+    Prices(Result<Arc<crate::loot::Prices>, String>),
     Loaded {
         pid: u32,
         result: Result<LoadReport, String>,
@@ -328,9 +330,10 @@ struct Run {
     finished: Option<(Result<(), String>, bool)>,
     antiban_sent: injector::antiban::Config,
     log: Log,
-    xp: crate::xp::Skills,
+    xp: crate::xp::XpTracker,
     breaks: crate::breaks::BreaksTracker,
     counters: crate::counters::CountersTracker,
+    loot: Option<decode::run_loot::Report>,
     started: Instant,
     ended: Option<Instant>,
     names: Vec<String>,
@@ -375,6 +378,7 @@ impl Run {
             xp: Default::default(),
             breaks: Default::default(),
             counters: Default::default(),
+            loot: None,
             started: now,
             ended: None,
             names: Vec::new(),
@@ -1291,6 +1295,7 @@ pub struct LoaderApp {
     runs: Vec<Run>,
     active_run: Option<u64>,
     next_run: u64,
+    followed_runs: u64,
     start_prompt: Option<StartPrompt>,
     reload_prompt: Option<ReloadPrompt>,
     remembered_forms: HashMap<String, serde_json::Map<String, serde_json::Value>>,
@@ -1348,6 +1353,7 @@ pub struct LoaderApp {
     inbox: inbox_page::Inbox,
     gpu: Option<String>,
     icons: crate::icons::Icons,
+    prices: crate::earnings::PriceFeed,
     layouts: crate::layouts::Layouts,
     layouts_unreadable: bool,
     known_items: crate::layouts::Known,
@@ -1468,6 +1474,7 @@ impl LoaderApp {
             runs: Vec::new(),
             active_run: None,
             next_run: 1,
+            followed_runs: 1,
             start_prompt: None,
             update: None,
             update_state: UpdateState::Offered,
@@ -1487,6 +1494,7 @@ impl LoaderApp {
             followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
+            prices: Default::default(),
             layouts,
             layouts_unreadable: layouts_unreadable.is_some(),
             known_items: Default::default(),
@@ -2156,6 +2164,11 @@ impl LoaderApp {
                 Entry::Line { text } => {
                     if let Some(run) = self.agent_run(&file) {
                         run.info(text);
+                    }
+                }
+                Entry::Loot { report } => {
+                    if let Some(run) = self.agent_run(&file) {
+                        run.loot = Some(report);
                     }
                 }
                 Entry::Counters { counters } => {
@@ -2914,6 +2927,12 @@ impl LoaderApp {
         });
     }
 
+    fn poll_prices(&mut self) {
+        if self.prices.start(Instant::now()) {
+            self.api_job(|_| Event::Prices(crate::loot::prices()));
+        }
+    }
+
     fn scan(&mut self) {
         self.scanning = true;
         self.last_scan = Instant::now();
@@ -3389,6 +3408,7 @@ impl LoaderApp {
                     ids,
                     error,
                 } => self.icons.finish(Instant::now(), pictures, ids, error),
+                Event::Prices(result) => self.prices.finish(Instant::now(), result),
                 Event::LayoutRead { run, kind, result } => {
                     if let Some(editors) = editors_of(&mut self.runs, Some(run)) {
                         match kind {
@@ -3642,6 +3662,7 @@ impl LoaderApp {
                     ScriptEvent::Counters(counters) => {
                         run.counters.update(counters);
                     }
+                    ScriptEvent::Loot(report) => run.loot = Some(report),
                     ScriptEvent::Notify(notification) => {
                         let (event, sent) =
                             run.take_notification(notification, &self.notifier.settings);
@@ -4448,6 +4469,7 @@ impl LoaderApp {
         self.poll_script_log();
         self.poll_inventory();
         self.poll_icons();
+        self.poll_prices();
         self.poll_widget_mouse();
         self.poll_proxy();
         self.read_plugins();
@@ -4462,6 +4484,7 @@ impl LoaderApp {
         self.drive_xp();
         self.rescan_when_due();
         self.watch_agent_runs();
+        self.follow_new_run();
         self.outline_inspected_widget();
         self.receive_layouts();
         self.poll_inbox();

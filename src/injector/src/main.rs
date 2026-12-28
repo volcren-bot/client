@@ -747,6 +747,7 @@ fn run_script(args: &[&str]) -> ExitCode {
             }
         }
     }
+    let from_loader = first.starts_with(form::SCRIPT_PREFIX);
     let source = match first
         .strip_prefix(form::SCRIPT_PREFIX)
         .map(|len| len.trim().parse::<usize>())
@@ -845,7 +846,15 @@ fn run_script(args: &[&str]) -> ExitCode {
         let _ = out.flush();
     };
     #[cfg(windows)]
-    let loot = pid.map(injector::loot_tracker::LootTracker::start);
+    let loot = pid.map(|pid| {
+        injector::loot_tracker::LootTracker::start(pid, move |line| {
+            if from_loader {
+                print(line);
+            }
+        })
+    });
+    #[cfg(not(windows))]
+    let _ = from_loader;
     let result = injector::sandbox::run_with_modules(
         &name,
         &source,

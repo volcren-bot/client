@@ -462,6 +462,10 @@ impl Prices {
         self.ids.contains_key(&name.trim().to_lowercase())
     }
 
+    pub fn of_item(&self, id: i32) -> Option<u64> {
+        self.prices.get(&id).copied()
+    }
+
     fn price(&self, name: &str) -> Option<u64> {
         let id = self.ids.get(&name.trim().to_lowercase())?;
         self.prices.get(id).copied()

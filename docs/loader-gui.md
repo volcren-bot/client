@@ -18,6 +18,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `update.rs`, `update/` | Signed manifest, Linux archive, Windows MSI |
 | `backend/` | `Settings` and the platform facade: `native.rs` (Windows, the `injector` lib), `wine.rs` (Linux helper) |
 | `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs`, `approval.rs` | `loader mcp` ([mcp.md](mcp.md)), the run records the window reads and the window that approves spending credits |
+| `earnings.rs`, `app/loot_page.rs` | The loot tracker on a run's `running/` page: pricing a run's `LOOT` report ([injector-and-sandbox.md](injector-and-sandbox.md)) |
 | `app/outline.rs` | The outline of the widget selected in the widget inspector |
 | `log_view.rs`, `vars.rs`, `script_log.rs`, `inventory.rs`, `widgets.rs`, `packets.rs` | Development inspectors |
 | `fake_api.rs`, `flow_tests.rs` | Test API and flow tests |
@@ -25,8 +26,8 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 ## Threads and frame independence
 
 - The window draws no frames while minimised or on a hidden workspace, so nothing billing-critical runs in `tick`, and nothing a run depends on waits for a frame.
-- `LoaderApp::work` (events, script events and their notifications, queues, xp, the widget outline, the inbox, the 30 s autosave) runs on every wake of the wake loop, drawn or not, and again at the start of every render, so a click acts on the next frame. `LoaderApp::tick` adds the inspector polls, which only matter on screen, so they run only when the window draws. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every pass asks again for what it still needs.
-- Anything that redraws the window also redraws the script's counters, hovering included, so their rates divide by the run's clock in whole seconds and hold still between seconds.
+- `LoaderApp::work` (events, script events and their notifications, queues, xp, the widget outline, the inbox, the 30 s autosave) runs on every wake of the wake loop, drawn or not, and again at the start of every render, so a click acts on the next frame. `LoaderApp::tick` adds the inspector polls and loot-tracker prices, which only matter on screen, so they run only when the window draws. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every pass asks again for what it still needs.
+- Anything that redraws the window also redraws the trackers, hovering included, so their rates divide by the run's clock in whole seconds and hold still between seconds.
 - Each store run has its own thread (`session::keep`): heartbeat every `heartbeat_seconds` (clamped 10 to 120), stats from `report_stats`, stop when the server ends the session or after `GIVE_UP_AFTER` (4 min) without a successful beat, before the server's 5 min timeout.
 - PIN, lamp and `http_request` are answered on the script's output thread, since a script blocks until answered. Nothing a script asks for waits for the window.
 - All `Api` calls block and run on `api_job` threads.
@@ -77,10 +78,11 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Agent runs
 
-- `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl`. The window polls the folder every second and shows each record as a run of its client; its log, state, script counters and notifications work (the record carries the script's `counters` and `notify` lines). The window can't restart it, since only the agent's process owns the script, but it can stop, pause and resume it and push settings changes: it appends commands to `<record>.control` beside the record, and the agent's process applies them as it polls the script and writes a `paused` entry once a pause or resume took. The record's start entry carries the settings spec and the values the run started with, so the window's settings tab shows them.
+- `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl`. The window polls the folder every second and shows each record as a run of its client; its log, state, trackers, script counters and notifications work (the record carries the script's `counters` and `notify` lines). The window can't restart it, since only the agent's process owns the script, but it can stop, pause and resume it and push settings changes: it appends commands to `<record>.control` beside the record, and the agent's process applies them as it polls the script and writes a `paused` entry once a pause or resume took. The record's start entry carries the settings spec and the values the run started with, so the window's settings tab shows them.
 - A record without an end is live while its client's lock is held (`script::client_held`); when the lock is free, the run is marked ended.
 - On start the window skips records that ended before it opened. Records are deleted after 24 h without writes.
 - A record started with `history: false` is shown only while live, so an agent's many short snippets don't fill the history. The file stays, since `run_output` points to it.
+- A finished run's page moves on to the next run that starts on its client, wherever it was started (`follow_new_run`). `history: false` runs and the queue's log-out are passed over, or they would replace the results the user is reading.
 
 ## UI mechanisms
 

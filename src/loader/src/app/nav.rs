@@ -100,7 +100,29 @@ impl LoaderApp {
 
     pub(super) fn select_client(&mut self, pid: u32) {
         self.focus_client = Some(pid);
-        self.go(Page::Client(pid), None);
+        let running = self.runs_on(pid).filter(|r| r.is_running()).last();
+        match running.map(|r| r.id) {
+            Some(id) => self.go(Page::Run(RunPage::Overview), Some(id)),
+            None => self.go(Page::Client(pid), None),
+        }
+    }
+
+    pub(super) fn follow_new_run(&mut self) {
+        let new = std::mem::replace(&mut self.followed_runs, self.next_run)..self.next_run;
+        if !matches!(self.page, Page::Run(_)) {
+            return;
+        }
+        let Some(pid) = self.run().filter(|r| !r.is_live()).and_then(Run::pid) else {
+            return;
+        };
+        let started = self
+            .runs_on(pid)
+            .filter(|r| new.contains(&r.id) && r.is_running() && r.history && r.notify)
+            .last()
+            .map(|r| r.id);
+        if started.is_some() {
+            self.go(Page::Run(RunPage::Overview), started);
+        }
     }
 
     pub(super) fn selected_client(&self) -> Option<u32> {
@@ -274,6 +296,63 @@ mod tests {
         assert_eq!(app.client_state(4120), ClientState::Failed);
         assert!(app.page_shown(Page::Queue(4120)));
         assert_eq!(app.client_state(5388), ClientState::Unloaded);
+    }
+
+    #[gpui_kit::test]
+    fn selecting_a_client_opens_its_running_script(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let ended = ended_run(&mut app, None);
+        app.select_client(4120);
+        assert_eq!(app.page, Page::Client(4120));
+
+        fake_run(&mut app, 4120, "Fisher", running(false), None, 3);
+        let live = app.runs.last().unwrap().id;
+        app.active_run = Some(ended);
+        app.select_client(5388);
+        assert_eq!(app.page, Page::Client(5388));
+        app.select_client(4120);
+        assert_eq!(app.page, Page::Run(RunPage::Overview));
+        assert_eq!(app.active_run, Some(live));
+    }
+
+    #[gpui_kit::test]
+    fn a_finished_run_s_page_moves_on_to_the_next_run_of_its_client(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let start = |app: &mut LoaderApp, pid| {
+            fake_run(app, pid, "Fisher", running(false), None, 0);
+            app.runs.last().unwrap().id
+        };
+        let overview = Page::Run(RunPage::Overview);
+        let ended = ended_run(&mut app, None);
+        app.go(overview, Some(ended));
+        app.follow_new_run();
+        assert_eq!(app.active_run, Some(ended));
+
+        start(&mut app, 5388);
+        app.follow_new_run();
+        assert_eq!(app.active_run, Some(ended), "another client's run");
+
+        start(&mut app, 4120);
+        app.runs.last_mut().unwrap().history = false;
+        app.follow_new_run();
+        assert_eq!(app.active_run, Some(ended), "a short snippet");
+
+        let next = start(&mut app, 4120);
+        app.follow_new_run();
+        assert_eq!((app.page, app.active_run), (overview, Some(next)));
+
+        start(&mut app, 4120);
+        app.follow_new_run();
+        assert_eq!(app.active_run, Some(next), "the shown run is still going");
+
+        app.go(overview, Some(ended));
+        app.follow_new_run();
+        assert_eq!(app.active_run, Some(ended), "reopened by the user");
+
+        app.go(Page::History, None);
+        start(&mut app, 4120);
+        app.follow_new_run();
+        assert_eq!(app.page, Page::History);
     }
 
     #[gpui_kit::test]
