@@ -28,7 +28,7 @@ use super::{
     },
     raised::Sign,
     run_xp, runs,
-    script::{op, Built, Code, Script, Shared},
+    script::{op, Built, Code, Script, Shared, TOOLTIP_SCRIPT},
     settings_link, typing, Icon, Picture, Plugin,
 };
 use decode::{
@@ -430,6 +430,9 @@ unsafe fn prepare() -> Result<Option<Strip>, String> {
     ) else {
         return Ok(None);
     };
+    if load(TOOLTIP_SCRIPT, 0xecd4_6d6d_4c87_7017)?.is_none() {
+        return Ok(None);
+    }
     if !entries.ends_at(ENTRIES_END) {
         return Err("the entries script doesn't end in a return".into());
     }

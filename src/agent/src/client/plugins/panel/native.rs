@@ -166,7 +166,7 @@ impl Panel {
             hover: false,
         };
         self.hit(head, nothing, click(|| {}));
-        if head.contains(self.mouse) {
+        if self.pointed.is_some_and(|at| head.contains(at)) {
             self.tooltip = None;
         }
         (self.left, self.width, self.top) = (EDGE, width - EDGE * 2, EDGE);
@@ -401,7 +401,7 @@ impl Panel {
             hover: true,
         };
         self.hit(area, hit, click(button.press));
-        self.tooltip(button.name);
+        self.explain_apart(area, button.name);
     }
 
     pub fn source_head(
@@ -505,14 +505,7 @@ impl Panel {
             } else {
                 self.highlight(place);
             }
-            if place.contains(self.mouse) && !self.outside(place) {
-                let row = Area {
-                    left: area.left,
-                    width: area.width,
-                    ..place
-                };
-                self.tooltip = Some((row, slot.about.clone()));
-            }
+            self.explain(place, &slot.about);
         }
     }
 
@@ -544,7 +537,7 @@ impl Panel {
                     width: ENTRY,
                     height: ENTRY,
                 };
-                self.entry(body, icon, [ENTRY, ENTRY_TEXT], entry);
+                self.entry(icon, [ENTRY, ENTRY_TEXT], entry);
             }
             let room = body.width - TOTALS_INDENT * 2 - TOTALS_WIDTH;
             for (index, entry) in (0..).zip(totals) {
@@ -556,7 +549,7 @@ impl Panel {
                     width: TOTALS_ICON,
                     height: TOTALS,
                 };
-                self.entry(body, icon, [TOTALS, TOTALS_ICON], entry);
+                self.entry(icon, [TOTALS, TOTALS_ICON], entry);
             }
         }
         self.thin_box(head, BACKING);
@@ -577,14 +570,11 @@ impl Panel {
         self.gap(SECTION_GAP);
     }
 
-    fn entry(&mut self, body: Area, icon: Area, [text_left, text_width]: [i32; 2], entry: &Entry) {
+    fn entry(&mut self, icon: Area, [text_left, text_width]: [i32; 2], entry: &Entry) {
         self.image(icon, entry.sprite);
         let text = Self::slice(icon, text_left, text_width);
         self.text(text, &Label::new(entry.text.as_str()).color(GOLD), true);
         let whole = Self::slice(icon, 0, text_left + text_width);
-        if whole.contains(self.mouse) && !self.outside(whole) {
-            let row = Self::slice(icon, body.left - icon.left, body.width);
-            self.tooltip = Some((row, entry.about.clone()));
-        }
+        self.explain(whole, &entry.about);
     }
 }

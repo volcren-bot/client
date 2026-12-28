@@ -21,6 +21,21 @@ pub fn short(value: i64) -> String {
     format!("{tenths}{sign}")
 }
 
+pub fn compact(value: i64, decimals: u32) -> String {
+    let (unit, sign) = match value {
+        ..1000 => return value.to_string(),
+        1000..1_000_000 => (1000, "K"),
+        1_000_000..1_000_000_000 => (1_000_000, "M"),
+        _ => (1_000_000_000, "B"),
+    };
+    let rest = value % unit / (unit / 10_i64.pow(decimals));
+    if rest == 0 {
+        return format!("{}{sign}", value / unit);
+    }
+    let digits = decimals as usize;
+    format!("{}.{rest:0digits$}{sign}", value / unit)
+}
+
 pub fn tracked(value: i64) -> String {
     match value {
         ..0 => "0".into(),
@@ -92,5 +107,13 @@ mod tests {
             ["0", "38,290", "322.52k", "1,723.0k", "12.345M", "99.999M"]
         );
         assert_eq!([557, 12_345, 2_500_000].map(scored), ["557", "12K", "2M"]);
+        assert_eq!(
+            [999, 1_005, 1_050, 1_500, 2_000_000, 1_234_567_890].map(|value| compact(value, 2)),
+            ["999", "1K", "1.05K", "1.50K", "2M", "1.23B"]
+        );
+        assert_eq!(
+            [1_050, 1_250].map(|value| compact(value, 1)),
+            ["1K", "1.2K"]
+        );
     }
 }

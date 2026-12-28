@@ -69,6 +69,9 @@ pub mod op {
     pub const PLAYER_NAME: i32 = 6900;
 }
 
+pub const TOOLTIP_SCRIPT: i32 = 6663;
+const NO_COMPONENT: i32 = -1;
+
 type TextSlot = [u8; INLINE_TEXT + 1];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +140,23 @@ impl Code {
 
     pub fn on_click(&mut self, script: i32) -> &mut Self {
         self.int(script).string("").run(op::ON_CLICK)
+    }
+
+    pub fn game_tooltip(&mut self, text: &str) -> &mut Self {
+        self.int(TOOLTIP_SCRIPT)
+            .string(&text.replace('\n', "<br>"))
+            .string("")
+            .ints(&[0, 0, NO_COMPONENT, NO_COMPONENT, 0, 0, 0, 1])
+            .string("ssiiIIiiii")
+            .run(op::ON_MOUSE_OVER)
+    }
+
+    #[cfg(test)]
+    pub fn count(&self, kind: i32) -> usize {
+        let creates = (0..self.0.len()).filter(|&at| self.created(at).is_some());
+        creates
+            .filter(|&at| self.0[at - 3] == (op::INT, Value::Int(kind)))
+            .count()
     }
 
     fn created(&self, at: usize) -> Option<[i32; 2]> {

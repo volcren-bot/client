@@ -9,7 +9,7 @@ use decode::{plugins::Cell, run_loot::Report};
 use super::{
     super::saved::{Saved, Stored},
     controls::{Face, Font, Label, Tabs},
-    format::{duration, grouped, short, shortened},
+    format::{compact, duration, grouped, short, shortened},
     game::{later, Ask, Game},
     panel::{Amount, IconButton, Panel, Slot},
     run_loot::{self, Row},
@@ -734,6 +734,25 @@ fn gp(value: i64) -> String {
     format!("{} gp", short(value))
 }
 
+fn hint(item: &Loot) -> String {
+    let count = i64::from(item.count);
+    let worth = |each: i32, decimals| match i64::from(each) {
+        each @ 1.. => format!(
+            "{} ({} ea)",
+            compact(each * count, decimals),
+            compact(each, 2)
+        ),
+        _ => "N/A".into(),
+    };
+    format!(
+        "{} x {}\nGE: {}\nHA: {}",
+        item.info.name,
+        compact(count, 2),
+        worth(item.info.exchange, 1),
+        worth(item.info.alchemy, 2)
+    )
+}
+
 fn about(item: &Loot) -> String {
     let count = i64::from(item.count);
     let worth = |each: i32| match i64::from(each) {
@@ -831,7 +850,7 @@ fn draw_source(panel: &mut Panel, source: &Source, view: &View) {
                 color: None,
             },
             ignored: item.ignored,
-            about: about(item),
+            about: hint(item),
         })
         .collect();
     let chosen = view

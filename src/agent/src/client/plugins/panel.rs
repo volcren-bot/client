@@ -107,9 +107,10 @@ const COUNT_HEIGHT: i32 = 12;
 
 const PARAGRAPH_LETTERS: usize = 44;
 
-const TOOLTIP_COLOR: i32 = 0xff_ffa0;
-const TOOLTIP_LETTERS: usize = 40;
-const TOOLTIP_PADDING: i32 = 4;
+const TOOLTIP_LETTERS: usize = 32;
+const TOOLTIP_LINE: i32 = 14;
+const TOOLTIP_PADDING: i32 = 3;
+const TOOLTIP_SHADE: i32 = 64;
 
 const MARGIN: i32 = 8;
 const GAP: i32 = 4;
@@ -358,7 +359,6 @@ pub struct Panel {
     measured: Option<Vec<i32>>,
     areas: Vec<Area>,
     pointed: Option<[i32; 2]>,
-    mouse: [i32; 2],
     last: Option<Area>,
     tooltip: Option<(Area, String)>,
 }
@@ -398,7 +398,6 @@ impl Panel {
             measured: None,
             areas: Vec::new(),
             pointed: None,
-            mouse: [-1; 2],
             last: None,
             tooltip: None,
         }
@@ -406,11 +405,25 @@ impl Panel {
 
     pub fn point(&mut self, mouse: Option<[i32; 2]>, apart: bool) {
         self.pointed = mouse.filter(|_| apart);
-        self.mouse = mouse.unwrap_or([-1; 2]);
     }
 
     pub fn tooltip(&mut self, text: &str) {
-        if let Some(area) = self.last.filter(|area| area.contains(self.mouse)) {
+        if let Some(area) = self.last {
+            self.explain(area, text);
+        }
+    }
+
+    fn explain(&mut self, area: Area, text: &str) {
+        if self.outside(area) {
+            return;
+        }
+        self.fill(area, BLACK, CLEAR);
+        self.code.game_tooltip(text);
+        self.explain_apart(area, text);
+    }
+
+    fn explain_apart(&mut self, area: Area, text: &str) {
+        if !self.outside(area) && self.pointed.is_some_and(|at| area.contains(at)) {
             self.tooltip = Some((area, text.to_owned()));
         }
     }
@@ -420,38 +433,27 @@ impl Panel {
             .lines()
             .flat_map(|line| wrapped(line, TOOLTIP_LETTERS))
             .collect();
-        let line = Font::Small.line();
-        let height = lines.len() as i32 * line + TOOLTIP_PADDING * 2;
+        let height = lines.len() as i32 * TOOLTIP_LINE + TOOLTIP_PADDING * 2;
+        let below = over.top + over.height + GAP;
         let above = over.top - GAP - height;
         let letters = lines.iter().map(String::len).max().unwrap_or(0) as i32;
-        let wanted = letters * LETTER + TOOLTIP_PADDING * 2;
-        let width = wanted.max(over.width).min(self.width);
+        let width = (letters * LETTER + TOOLTIP_PADDING * 2).min(self.width);
         let area = Area {
-            left: (over.left + (over.width - width) / 2)
-                .min(self.left + self.width - width)
-                .max(self.left),
+            left: over.left.min(self.left + self.width - width).max(self.left),
             width,
-            top: if above >= 0 {
-                above
+            top: if below + height <= self.size[1] {
+                below
             } else {
-                over.top + over.height + GAP
+                above
             },
             height,
         };
-        self.fill(area, TOOLTIP_COLOR, 0);
-        self.rectangle(area, BLACK, false, 0);
-        for (index, words) in (0..).zip(lines) {
-            let row = Area {
-                top: area.top + TOOLTIP_PADDING + index * line,
-                height: line,
-                ..area
-            };
-            let label = Label::new(words)
-                .font(Font::Small)
-                .color(BLACK)
-                .shadow(false);
-            self.text(row, &label, true);
-        }
+        self.rectangle(area, DARK_LINE, false, TOOLTIP_SHADE);
+        self.rectangle(area.inset(1), LIGHT_LINE, false, TOOLTIP_SHADE);
+        self.tiled(area.inset(2), BACKGROUND);
+        self.code.int(TOOLTIP_SHADE).run(op::SET_TRANSPARENCY);
+        let label = Label::new(lines.join("<br>")).color(WHITE);
+        self.text(area.inset(TOOLTIP_PADDING), &label, false);
     }
 
     pub fn finish(mut self) -> Drawing {
@@ -1994,25 +1996,23 @@ mod tests {
     }
 
     #[test]
-    fn a_tooltip_shows_only_under_the_mouse() {
-        let draw = |at, tooltip: Option<&str>| {
+    fn we_draw_a_tooltip_only_under_a_mouse_the_game_cannot_see() {
+        let draw = |at, apart| {
             let mut panel = panel();
-            panel.point(at, false);
+            panel.point(at, apart);
             panel.checkbox("one", false, |_| {});
-            if let Some(tooltip) = tooltip {
-                panel.tooltip(tooltip);
-            }
+            panel.tooltip("careful");
             panel.checkbox("two", false, |_| {});
             panel.finish()
         };
-        let plain = draw(None, None);
+        let plain = draw(None, true);
         let [first, second] = [0, 1].map(|index: usize| plain.areas[index]);
         let on = |area: Area| Some([area.left, area.top]);
-        assert_eq!(draw(None, Some("careful")).code, plain.code);
-        assert_eq!(draw(on(second), Some("careful")).code, plain.code);
-        assert_eq!(draw(on(first), None).code, plain.code);
-        let shown = draw(on(first), Some("careful"));
-        assert_ne!(shown.code, plain.code);
+        let kinds = |drawing: &Drawing| drawing.code.count(op::TEXT);
+        assert_eq!(draw(on(first), false).code, plain.code);
+        assert_eq!(kinds(&draw(on(second), true)), kinds(&plain));
+        let shown = draw(on(first), true);
+        assert_eq!(kinds(&shown), kinds(&plain) + 1);
         assert_eq!(shown.controls.len(), plain.controls.len());
     }
 
