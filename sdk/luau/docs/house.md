@@ -6,7 +6,7 @@ The player's house. Its layout is the player's choice, so nothing here assumes a
 local House = require("@volcren/house")
 ```
 
-The transport data treats the whole house as one tile, `House.TILE`: every way in arrives there and every way out leaves from there (see `Transports.house`). From anywhere you can read the house's town, the Portal Nexus teleports and its left-click, and the jewellery box's left-click. The box's tier, mounted pieces, the pool, the altar and the armour stand only show inside: until `House.survey` sees them in a run, the account's House tab in the loader says which are built (`House.SAVED`). Struck-through box places only show in the box. The spellbook altar is `OccultAltar`.
+The transport data treats the whole house as one tile, `House.TILE`: every way in arrives there and every way out leaves from there (see `Transports.house`). From anywhere you can read the house's town, the Portal Nexus teleports and its left-click, and the jewellery box's left-click. The box's tier, mounted pieces, the pool, the altar and the armour stand only show inside: until `House.survey` sees them in a run, the account's House tab in the loader says which are built (`House.SAVED`). Struck-through box places only show in the box. [Spellbook](spellbook.md) uses the altar.
 
 ## Constants
 
@@ -40,7 +40,7 @@ House.POOL_OPTION = "Drink"
 House.POOL_RUN_BELOW = 80
 House.POOLS = { { name = "ornate", restores = { ... } }, ... }
 House.SAVED_BOX_TIERS = { fancy = "fancy_box", ornate = "ornate_box" }
-House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "spirit_tree", "pool", "occult_altar", "armour_stand" }
+House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "spirit_tree", "pool", "ancient_altar", "lunar_altar", "dark_altar", "occult_altar", "armour_stand" }
 ```
 - `TILE`: the data's stand-in tile for the house. `EXIT_PORTAL`/`EXIT_OPTION`: the exit portal loc and its option.
 - `STAIRS`, `CLIMB_UP`, `CLIMB_DOWN`: staircase name and options. `PLANES`, `SIZE`: floors and scene size searched.
@@ -176,7 +176,7 @@ print(House.reach("Portal Nexus") ~= nil)
 
 ## House.FURNITURE
 
-Name parts per furniture kind: `nexus`, `box`, `glory`, `cape`, `talisman`, `digsite`, `fairy_ring`, `spirit_tree`, `pool`, `occult_altar`, `armour_stand`. A Spiritual Fairy Tree counts as both fairy ring and spirit tree.
+Name parts per furniture kind: `nexus`, `box`, `glory`, `cape`, `talisman`, `digsite`, `fairy_ring`, `spirit_tree`, `pool`, `ancient_altar`, `lunar_altar`, `dark_altar`, `occult_altar`, `armour_stand`. A Spiritual Fairy Tree counts as both fairy ring and spirit tree.
 
 ## House.survey
 
@@ -451,6 +451,21 @@ Example:
 local House = require("@volcren/house")
 
 print(House.refresh())
+```
+
+## House.enter
+
+Definition:
+```luau
+function House.enter(): boolean
+```
+Travels into the house by the best way from here. True once inside, also when already in a house.
+
+Example:
+```luau
+local House = require("@volcren/house")
+
+print(House.enter())
 ```
 
 ## House.leave

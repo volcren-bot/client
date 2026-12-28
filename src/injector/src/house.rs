@@ -27,6 +27,9 @@ pub const PIECES: &[(&str, &str, &[&str])] = &[
         &["Spirit tree", "Spiritual Fairy Tree"],
     ),
     ("pool", "Restoration pool", &["Pool of"]),
+    ("ancient_altar", "Ancient altar", &["Ancient Altar"]),
+    ("lunar_altar", "Lunar altar", &["Lunar Altar"]),
+    ("dark_altar", "Dark altar", &["Dark Altar"]),
     ("occult_altar", "Occult altar", &["Altar of the Occult"]),
     (
         "armour_stand",
@@ -87,6 +90,49 @@ impl BoxTier {
             pieces.push(BOX.to_owned());
             pieces.extend(tier.marker().map(str::to_owned));
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Altar {
+    Ancient,
+    Lunar,
+    Dark,
+    Occult,
+}
+
+impl Altar {
+    pub const ALL: [Self; 4] = [Self::Ancient, Self::Lunar, Self::Dark, Self::Occult];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ancient => "Ancient",
+            Self::Lunar => "Lunar",
+            Self::Dark => "Dark",
+            Self::Occult => "Occult",
+        }
+    }
+
+    fn piece(self) -> &'static str {
+        match self {
+            Self::Ancient => "ancient_altar",
+            Self::Lunar => "lunar_altar",
+            Self::Dark => "dark_altar",
+            Self::Occult => "occult_altar",
+        }
+    }
+
+    pub fn of_piece(piece: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|altar| altar.piece() == piece)
+    }
+
+    pub fn saved(pieces: &[String]) -> Option<Self> {
+        pieces.iter().find_map(|piece| Self::of_piece(piece))
+    }
+
+    pub fn save(pieces: &mut Vec<String>, altar: Option<Self>) {
+        pieces.retain(|piece| Self::of_piece(piece).is_none());
+        pieces.extend(altar.map(|altar| altar.piece().to_owned()));
     }
 }
 
@@ -157,6 +203,7 @@ mod tests {
             loc(2, "Spiritual Fairy Tree"),
             loc(3, "Ornate pool of Rejuvenation"),
             loc(4, "Armour repair stand"),
+            loc(5, "Dark Altar"),
         ];
         let read = survey(true, &locs);
         assert!(read.inside);
@@ -166,12 +213,14 @@ mod tests {
                 "fairy_ring",
                 "spirit_tree",
                 "pool",
+                "dark_altar",
                 "armour_stand",
                 "box",
                 "ornate_box"
             ]
         );
         assert_eq!(BoxTier::saved(&read.pieces), Some(BoxTier::Ornate));
+        assert_eq!(Altar::saved(&read.pieces), Some(Altar::Dark));
         assert_eq!(
             survey(false, &locs),
             Survey {
@@ -180,6 +229,20 @@ mod tests {
             }
         );
         assert!(!survey(true, &locs[1..]).inside);
+    }
+
+    #[test]
+    fn a_house_has_one_altar() {
+        for altar in Altar::ALL {
+            assert!(PIECES.iter().any(|(kind, _, _)| *kind == altar.piece()));
+        }
+        let mut pieces = vec!["pool".to_owned(), "occult_altar".to_owned()];
+        assert_eq!(Altar::saved(&pieces), Some(Altar::Occult));
+        Altar::save(&mut pieces, Some(Altar::Lunar));
+        assert_eq!(pieces, ["pool", "lunar_altar"]);
+        Altar::save(&mut pieces, None);
+        assert_eq!(pieces, ["pool"]);
+        assert_eq!(Altar::saved(&pieces), None);
     }
 
     #[test]

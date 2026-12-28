@@ -351,6 +351,12 @@ impl Accounts {
         });
     }
 
+    pub fn set_house_altar(&mut self, index: usize, altar: Option<injector::house::Altar>) {
+        self.change_saved(index, |entry| {
+            injector::house::Altar::save(&mut entry.house, altar)
+        });
+    }
+
     pub fn set_house(&mut self, index: usize, pieces: Vec<String>) {
         self.change_saved(index, |entry| entry.house = pieces.clone());
     }

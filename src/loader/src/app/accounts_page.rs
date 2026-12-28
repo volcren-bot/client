@@ -1,7 +1,7 @@
 use gpui_kit::component::Sizable;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement;
-use injector::house::{BOX, BoxTier, PIECES};
+use injector::house::{Altar, BOX, BoxTier, PIECES};
 
 use super::*;
 use crate::ui::{theme, widgets};
@@ -224,7 +224,7 @@ impl LoaderApp {
         };
         let pieces = PIECES
             .iter()
-            .filter(|(kind, _, _)| *kind != BOX)
+            .filter(|(kind, _, _)| *kind != BOX && Altar::of_piece(kind).is_none())
             .map(|&(kind, label, _)| {
                 let accounts = self.accounts.clone();
                 Checkbox::new(kind)
@@ -260,33 +260,50 @@ impl LoaderApp {
                     .items_center()
                     .gap(theme::ITEM_GAP)
                     .child("Jewellery box")
-                    .child(self.box_tier_combo(index, entry, cx)),
+                    .child(Self::house_combo(
+                        "house-box",
+                        &BoxTier::ALL,
+                        BoxTier::saved(&entry.house),
+                        BoxTier::label,
+                        move |accounts, tier| accounts.set_house_box(index, tier),
+                        cx,
+                    ))
+                    .child("Spellbook altar")
+                    .child(Self::house_combo(
+                        "house-altar",
+                        &Altar::ALL,
+                        Altar::saved(&entry.house),
+                        Altar::label,
+                        move |accounts, altar| accounts.set_house_altar(index, altar),
+                        cx,
+                    )),
             )
             .child(div().mt(px(6.0)).child(shared::two_columns(pieces)))
     }
 
-    fn box_tier_combo(
-        &self,
-        index: usize,
-        entry: &crate::accounts::Entry,
+    fn house_combo<T: Copy + PartialEq + 'static>(
+        id: &'static str,
+        all: &[T],
+        chosen: Option<T>,
+        label: fn(T) -> &'static str,
+        save: impl Fn(&mut crate::accounts::Accounts, Option<T>) + Copy + 'static,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let chosen = BoxTier::saved(&entry.house);
-        let label = |tier: Option<BoxTier>| tier.map_or("None", BoxTier::label);
+    ) -> AnyElement {
+        let shown = |choice: Option<T>| choice.map_or("None", label);
         let choices = std::iter::once(None)
-            .chain(BoxTier::ALL.map(Some))
-            .map(|tier| {
+            .chain(all.iter().copied().map(Some))
+            .map(|choice| {
                 let app = cx.entity().downgrade();
-                widgets::Choice::new(label(tier), tier == chosen, move |_, cx| {
+                widgets::Choice::new(shown(choice), choice == chosen, move |_, cx| {
                     app.update(cx, |app, cx| {
-                        crate::script::write(&app.accounts).set_house_box(index, tier);
+                        save(&mut crate::script::write(&app.accounts), choice);
                         cx.notify();
                     })
                     .ok();
                 })
             })
             .collect();
-        widgets::combo("house-box", label(chosen), choices)
+        widgets::combo(id, shown(chosen), choices).into_any_element()
     }
 
     fn render_account_transports(
@@ -405,7 +422,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             saved(app);
             crate::accounts::snapshot_account(
                 &app.accounts,
-                &["glory", "pool", "box", "fancy_box"],
+                &["glory", "pool", "box", "fancy_box", "occult_altar"],
                 &[],
             );
             app.page = Page::Account(0, AccountTab::House);

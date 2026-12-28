@@ -271,23 +271,6 @@ local function take_off_broken(): boolean
 	return true
 end
 
-local function enter_house(): boolean
-	for _ = 1, Walker.TRANSPORT_HOPS do
-		if House.inside() then
-			return true
-		end
-		local here = Walker.here()
-		if here == nil then
-			return false
-		end
-		local used, failed = Transports.travel(here, House.TILE)
-		if not used and not failed then
-			break
-		end
-	end
-	return House.inside()
-end
-
 local function walk_to(tile: Host.NavTile): boolean
 	local options: Walker.WalkOptions = { near = Repair.NEAR, plane = tile.plane }
 	local ok, reached = pcall(Walker.walk, { x = tile.x, y = tile.y }, options)
@@ -433,7 +416,7 @@ end
 
 local function repair_at(target: Target, home: Host.NavTile, repaired: Repaired): (string?, boolean)
 	if target.npc == nil then
-		local inside = enter_house()
+		local inside = House.enter()
 		if inside then
 			House.survey()
 		end

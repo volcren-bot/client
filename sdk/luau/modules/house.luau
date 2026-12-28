@@ -144,6 +144,9 @@ House.FURNITURE = {
 	fairy_ring = { "Fairy ring", "Spiritual Fairy Tree" },
 	spirit_tree = { "Spirit tree", "Spiritual Fairy Tree" },
 	pool = { "Pool of" },
+	ancient_altar = { "Ancient Altar" },
+	lunar_altar = { "Lunar Altar" },
+	dark_altar = { "Dark Altar" },
 	occult_altar = { "Altar of the Occult" },
 	armour_stand = { "Armour repair stand" },
 } :: { [string]: { string } }
@@ -157,6 +160,9 @@ House.SAVED = {
 	"fairy_ring",
 	"spirit_tree",
 	"pool",
+	"ancient_altar",
+	"lunar_altar",
+	"dark_altar",
 	"occult_altar",
 	"armour_stand",
 }
@@ -684,6 +690,24 @@ function House.refresh(): (boolean, string?)
 		return false, `the pool didn't restore {table.concat(needed, ", ")}`
 	end
 	return true, nil
+end
+
+function House.enter(): boolean
+	local Transports, Walker = lib("@volcren/transports"), lib("@volcren/walker")
+	for _ = 1, Walker.TRANSPORT_HOPS do
+		if House.inside() then
+			return true
+		end
+		local here = Walker.here()
+		if here == nil then
+			return false
+		end
+		local used, failed = Transports.travel(here, House.TILE)
+		if not used and not failed then
+			break
+		end
+	end
+	return House.inside()
 end
 
 function House.leave(): boolean

@@ -4124,6 +4124,81 @@ print('ok')
     }
 
     #[test]
+    fn a_spellbook_is_swapped_at_the_quickest_altar_that_works() {
+        let (lines, result) = run_lines(
+            r#"
+local Handoff = require('@volcren/handoff')
+local House = require('@volcren/house')
+local Magic = require('@volcren/magic')
+local Npcs = require('@volcren/npcs')
+local Objects = require('@volcren/objects')
+local Quests = require('@volcren/quests')
+local Spellbook = require('@volcren/spellbook')
+local Transports = require('@volcren/transports')
+local Walker = require('@volcren/walker')
+Spellbook.SWAP_TIMEOUT_MS = 20
+Spellbook.POLL_MS = 5
+Spellbook.STILL_MS = 0
+Transports.settle = function() end
+local book, built, inside, used, done, house_cost = 'standard', {}, false, {}, true, 10
+Handoff.settle = function() return true end
+Quests.is_complete = function() return done end
+Magic.spellbook = function() return book end
+Magic.is_spellbook = function(wanted) return book == wanted end
+Walker.here = function() return { x = 1, y = 1, plane = 0 } end
+Walker.walk = function() return true end
+House.seen = function(kind) return built[kind] == true end
+House.inside = function() return inside end
+House.enter = function() inside = true return true end
+House.survey = function() end
+House.reach = function(names) return { name = names[1] } end
+Transports.costs = function(_, goals)
+    local costs = {}
+    for i, goal in goals do costs[i] = if goal == House.TILE then house_cost else 100 + i end
+    return costs
+end
+local gives = { ['Ancient Altar'] = 'ancient', ['Lunar Altar'] = 'lunar', ['Dark Altar'] = 'arceuus', Astral = 'lunar', Pyramid = 'ancient', Tyss = 'arceuus' }
+local broken = {}
+local function click(name, option)
+    table.insert(used, `{name}:{option}`)
+    if not broken[name] then book = if book == gives[name] then 'standard' else gives[name] end
+    return true
+end
+Objects.nearest = function(id) return { name = if id == 34771 then 'Astral' else 'Pyramid' } end
+Objects.approach = function(altar, option) return click(altar.name, option) end
+Npcs.nearest = function(name) return { name = name } end
+Npcs.approach = function(npc, option) return click(npc.name, option) end
+local function swap(wanted, path)
+    used = {}
+    local ok, why = Spellbook.swap(wanted)
+    assert(table.concat(used, ' ') == path, `{wanted}: {table.concat(used, ' ')}`)
+    return ok, why
+end
+built = { lunar_altar = true }
+assert(swap('lunar', 'Lunar Altar:Venerate') and book == 'lunar')
+assert(swap('lunar', ''), 'already on it')
+assert(swap('standard', 'Lunar Altar:Venerate') and book == 'standard', 'the same altar gives the standard book back')
+book = 'ancient'
+assert(swap('standard', 'Lunar Altar:Venerate Lunar Altar:Venerate') and book == 'standard', 'by way of its own book')
+assert(swap('arceuus', 'Tyss:Spellbook') and book == 'arceuus', 'the house cannot give it')
+book, inside, built, house_cost = 'standard', false, { ancient_altar = true }, math.huge
+assert(swap('ancient', 'Pyramid:Pray-at') and book == 'ancient', 'no way into the house')
+book, house_cost, broken = 'standard', 10, { ['Ancient Altar'] = true }
+assert(swap('ancient', 'Ancient Altar:Venerate Pyramid:Pray-at') and book == 'ancient', 'the next best when one fails')
+book, broken = 'standard', { ['Ancient Altar'] = true, Pyramid = true }
+local ok, why = swap('ancient', 'Ancient Altar:Venerate Pyramid:Pray-at')
+assert(not ok and why ~= nil, 'and it says so when none works')
+done = false
+ok, why = swap('lunar', '')
+assert(not ok and string.find(why, 'Lunar Diplomacy') ~= nil, 'not unlocked')
+print('ok')
+"#,
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
     fn deposit_different_leaves_what_the_bank_refuses_and_banks_the_rest() {
         let (lines, result) = run_lines(
             r#"

@@ -35,6 +35,7 @@
 - [Safespot](safespot.md)
 - [Sailing](sailing.md)
 - [Snapshot](snapshot.md)
+- [Spellbook](spellbook.md)
 - [Transports](transports.md)
 - [Varbits](varbits.md)
 - [Varps](varps.md)
