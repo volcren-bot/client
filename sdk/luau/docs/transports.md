@@ -611,9 +611,11 @@ local Transports = require("@volcren/transports")
 
 Definition:
 ```luau
-function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ Withdrawal }?, string?)
+function Transports.withdrawals(from: Tile, goal: Tile | { Tile }, options: Options?): ({ Withdrawal }?, string?)
 ```
 What to take out of the open bank so that a walk from `from` to `goal` can use the best way there, as `{ id, quantity }` in the order first needed; empty when what is held already does, or walking is best. Nil and why when the bank isn't open or can't be read.
+
+With a list of goals it plans each leg from the goal before, and what one leg uses up isn't there for the next, so `{ shop, here }` covers a trip there and back.
 
 It plans like `Walker.walk`, hop by hop up to `Walker.TRANSPORT_HOPS` with `Walker.PREFER_HOUSE` unless `options` says otherwise, calling `Transports.choose` with `options.held` set to everything in the inventory, worn, in the rune pouch and in the bank.
 

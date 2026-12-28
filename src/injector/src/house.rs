@@ -28,6 +28,11 @@ pub const PIECES: &[(&str, &str, &[&str])] = &[
     ),
     ("pool", "Restoration pool", &["Pool of"]),
     ("occult_altar", "Occult altar", &["Altar of the Occult"]),
+    (
+        "armour_stand",
+        "Armour repair stand",
+        &["Armour repair stand"],
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,12 +156,20 @@ mod tests {
             loc(1, "Ornate Jewellery Box"),
             loc(2, "Spiritual Fairy Tree"),
             loc(3, "Ornate pool of Rejuvenation"),
+            loc(4, "Armour repair stand"),
         ];
         let read = survey(true, &locs);
         assert!(read.inside);
         assert_eq!(
             read.pieces,
-            ["fairy_ring", "spirit_tree", "pool", "box", "ornate_box"]
+            [
+                "fairy_ring",
+                "spirit_tree",
+                "pool",
+                "armour_stand",
+                "box",
+                "ornate_box"
+            ]
         );
         assert_eq!(BoxTier::saved(&read.pieces), Some(BoxTier::Ornate));
         assert_eq!(

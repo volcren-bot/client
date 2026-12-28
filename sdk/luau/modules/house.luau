@@ -145,9 +145,21 @@ House.FURNITURE = {
 	spirit_tree = { "Spirit tree", "Spiritual Fairy Tree" },
 	pool = { "Pool of" },
 	occult_altar = { "Altar of the Occult" },
+	armour_stand = { "Armour repair stand" },
 } :: { [string]: { string } }
 House.SAVED_BOX_TIERS = { fancy = "fancy_box", ornate = "ornate_box" } :: { [BoxTier]: string }
-House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "spirit_tree", "pool", "occult_altar" }
+House.SAVED = {
+	"box",
+	"glory",
+	"cape",
+	"talisman",
+	"digsite",
+	"fairy_ring",
+	"spirit_tree",
+	"pool",
+	"occult_altar",
+	"armour_stand",
+}
 
 export type Furniture = "nexus" | "box" | "glory" | "cape" | "talisman" | "digsite"
 

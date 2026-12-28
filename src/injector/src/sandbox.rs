@@ -3976,6 +3976,61 @@ assert(Randoms.handle() == false and stage.talked == 1, 'then there is nothing l
     }
 
     #[test]
+    fn the_repair_task_runs_only_when_something_held_or_worn_is_broken() {
+        let (lines, result) = run_lines(
+            r#"
+local Host = require('@volcren/host')
+local Inventory = require('@volcren/inventory')
+local Item = require('@volcren/item')
+local Repair = require('@volcren/repair')
+local Tasks = require('@volcren/antiban_tasks')
+local names = {
+    [4728] = "Guthan's platebody",
+    [4920] = "Guthan's platebody 0",
+    [4921] = "Guthan's platebody 0",
+    [4917] = "Guthan's platebody 75",
+    [29049] = 'Eclipse Moon chestplate (broken)',
+    [20445] = 'Fire cape (broken)',
+    [7431] = 'Fungicide spray 0',
+}
+Item.name = function(id) return names[id] end
+Host.item_stackable = function(ids)
+    local known = {}
+    for i, id in ids do known[i] = id == 4921 end
+    return known
+end
+local held, worn = {}, {}
+local function stack(id) return { slot = 0, id = id, quantity = 1, name = names[id] } end
+Inventory.items = function() return held end
+Host.item_container = function() return worn end
+local runs, answer = 0, true
+Repair.run = function() runs += 1 return answer, if answer then nil else 'no way there' end
+for _, id in { 4728, 4917, 4921, 20445, 7431 } do
+    held = { stack(id) }
+    Tasks.repair_gear()
+    assert(runs == 0, `{names[id]} ({id}) needs no repair`)
+end
+held = { stack(4920) }
+Tasks.repair_gear()
+assert(runs == 1, 'a broken piece held')
+held, worn = {}, { stack(29049) }
+Tasks.repair_gear()
+assert(runs == 2, 'or worn')
+assert(Repair.broken()[1].repaired == 'Eclipse Moon chestplate')
+answer = false
+Tasks.repair_gear()
+assert(runs == 3, 'a failed repair does not stop the script')
+Repair.run = function() error(Repair.NO_MONEY, 0) end
+local ok, why = pcall(Tasks.repair_gear)
+assert(not ok and why == Repair.NO_MONEY, 'but no money does')
+print('ok')
+"#,
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
     fn deposit_different_leaves_what_the_bank_refuses_and_banks_the_rest() {
         let (lines, result) = run_lines(
             r#"
@@ -4785,6 +4840,27 @@ items = T.withdrawals(home, far) :: any
 assert(#items == 1 and items[1].id == 563 and items[1].quantity == 1, 'the worn staff covers the air')
 stage.bank = {}
 assert(#(T.withdrawals(home, far) :: any) == 0, 'nothing in the bank helps')
+"#,
+        );
+    }
+
+    #[test]
+    fn withdrawals_for_several_stops_use_up_what_each_leg_takes() {
+        chooser_test(
+            r#"
+local Bankmain = require('@volcren/bankmain')
+local Runepouch = require('@volcren/runepouch')
+Bankmain.is_open = function() return true end
+Runepouch.held = function() return false end
+stage.rows = {
+    row('teleportation_spells', 'Far Teleport', nil, tile(3805, 3000), { items = 'LAW_RUNE=1' }),
+    row('teleportation_spells', 'Home Teleport', nil, home, { items = 'LAW_RUNE=1' }),
+}
+stage.inventory = { { id = 563, quantity = 1, slot = 0 } }
+stage.bank = { { id = 563, quantity = 5, slot = 0 } }
+assert(#(T.withdrawals(home, far) :: any) == 0, 'the rune held covers one way')
+local items = T.withdrawals(home, { far, home }) :: any
+assert(#items == 1 and items[1].id == 563 and items[1].quantity == 1, 'and the way back takes another')
 "#,
         );
     }

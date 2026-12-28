@@ -1,6 +1,6 @@
 # AntibanTasks
 
-Ready-made antiban tasks to register with [Antiban](antiban.md). Tasks taking `async` queue their input and return at once when it is `true`; the next blocking input or minimenu read cancels what is still queued. Tasks that can't read what they need (camera, tab, interface) log and do nothing. Each task does nothing while the user has it off on the loader's `antiban/` page (`Antiban.task_on` with its function name; `swivel_near_box` counts as `swivel`, composite tasks only pick, and `apply_zoom_range`, `apply_pitch_range` and `handle_randoms` can't be turned off), and `random_tiny` picks only tasks that are on. The ids are listed in `injector::antiban::TASK_GROUPS`, and a test fails when one isn't checked here. Loading this module sets `Camera.face_task = Tasks.adjust_camera`.
+Ready-made antiban tasks to register with [Antiban](antiban.md). Tasks taking `async` queue their input and return at once when it is `true`; the next blocking input or minimenu read cancels what is still queued. Tasks that can't read what they need (camera, tab, interface) log and do nothing. Each task does nothing while the user has it off on the loader's `antiban/` page (`Antiban.task_on` with its function name; `swivel_near_box` counts as `swivel`, composite tasks only pick, and `apply_zoom_range`, `apply_pitch_range`, `handle_randoms` and `repair_gear` can't be turned off), and `random_tiny` picks only tasks that are on. The ids are listed in `injector::antiban::TASK_GROUPS`, and a test fails when one isn't checked here. Loading this module sets `Camera.face_task = Tasks.adjust_camera`.
 
 ```luau
 local Tasks = require("@volcren/antiban_tasks")
@@ -46,7 +46,7 @@ Definition:
 Tasks.WALKING_TASKS: { [string]: (async: boolean?) -> () }
 ```
 
-The subset of `TASKS` safe while walking: no make, deposit, skill-hover or random-event tasks.
+The subset of `TASKS` safe while walking: no make, deposit, skill-hover, random-event or repair tasks.
 
 Example:
 
@@ -680,4 +680,22 @@ Example:
 
 ```luau
 Antiban.add_task(Tasks.handle_randoms, 30 * Antiban.SECOND, 0.33)
+```
+
+## Tasks.repair_gear
+
+Definition:
+
+```luau
+function Tasks.repair_gear()
+```
+
+Repairs the gear with [`Repair.run`](repair.md#repairrun) when something in the inventory or worn is broken ([`Repair.broken`](repair.md#repairbroken)); otherwise it only reads the two containers. Blocks for the whole trip, a minute or two, and spends the account's coins.
+
+It leaves the player at a bank, not where the task started, so register it only in a script that finds its own way back, and call `do_antiban` only where leaving is safe, never in the middle of a fight. It interrupts the script, so it isn't in `WALKING_TASKS`. A failed repair is logged and tried again at the next interval, but no money or no inventory space for it stops the script.
+
+Example:
+
+```luau
+Antiban.add_task(Tasks.repair_gear, 5 * Antiban.MINUTE)
 ```

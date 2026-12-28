@@ -16,6 +16,7 @@ local Npcs = require("@volcren/npcs")
 local Players = require("@volcren/players")
 local Random = require("@volcren/random")
 local Randoms = require("@volcren/randoms")
+local Repair = require("@volcren/repair")
 local SidePanels = require("@volcren/side_panels")
 local Stats = require("@volcren/stats")
 local Toplevel = require("@volcren/toplevel")
@@ -897,8 +898,21 @@ function Tasks.handle_randoms()
 	Randoms.handle()
 end
 
+function Tasks.repair_gear()
+	local broken = #Repair.broken()
+	if broken == 0 then
+		return
+	end
+	Log.log("Antiban", `Repairing gear, {broken} broken`)
+	local repaired, why = Repair.run()
+	if not repaired then
+		Log.log("Antiban", `The gear wasn't repaired: {why}`)
+	end
+end
+
 Tasks.TASKS = {
 	HandleRandoms = Tasks.handle_randoms,
+	RepairGear = Tasks.repair_gear,
 	HoverSkills = Tasks.hover_skills,
 	SmallRandomMouse = Tasks.small_random_mouse,
 	LargeRandomMouse = Tasks.large_random_mouse,

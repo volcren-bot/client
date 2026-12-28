@@ -30,6 +30,7 @@
 - [PrayerFlick](prayer_flick.md)
 - [PrayerLayout](prayer_layout.md)
 - [Quests](quests.md)
+- [Repair](repair.md)
 - [Safespot](safespot.md)
 - [Sailing](sailing.md)
 - [Transports](transports.md)

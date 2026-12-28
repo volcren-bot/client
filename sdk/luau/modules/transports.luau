@@ -2525,7 +2525,7 @@ local function walk_climbs(from: Tile, to: Tile, ways: Gated): { Transport }
 	return found
 end
 
-function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ Withdrawal }?, string?)
+function Transports.withdrawals(from: Tile, goal: Tile | { Tile }, options: Options?): ({ Withdrawal }?, string?)
 	if not lib("@volcren/bankmain").is_open() then
 		return nil, "the bank isn't open"
 	end
@@ -2569,34 +2569,38 @@ function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ W
 		end
 		return tokens
 	end
+	local stops: { Tile } = if (goal :: any).x ~= nil then { goal :: Tile } else goal :: { Tile }
 	local at: Tile = from
-	for _ = 1, Walker.TRANSPORT_HOPS do
-		local pool = table.clone(have)
-		for id, n in bank do
-			pool[id] = (pool[id] or 0) + n
-		end
-		opts.held = pool
-		local choice = Transports.choose(at, goal, opts)
-		local walk_to = if choice == nil then goal else choice.transport.origin
-		if walk_to ~= nil then
-			for _, climb in walk_climbs(at, walk_to :: Tile, gated(opts.shortcuts, pool)) do
-				take(parse_items(climb.items))
+	for _, stop in ipairs(stops) do
+		for _ = 1, Walker.TRANSPORT_HOPS do
+			local pool = table.clone(have)
+			for id, n in bank do
+				pool[id] = (pool[id] or 0) + n
 			end
-		end
-		if choice == nil then
-			break
-		end
-		for _, alternatives in owed(choice) do
-			local tokens = take(alternatives)
-			if tokens ~= nil and (choice.kind == "spell" or choice.transport.consumable) then
-				use_up(tokens, have, worn)
+			opts.held = pool
+			local choice = Transports.choose(at, stop, opts)
+			local walk_to = if choice == nil then stop else choice.transport.origin
+			if walk_to ~= nil then
+				for _, climb in walk_climbs(at, walk_to :: Tile, gated(opts.shortcuts, pool)) do
+					take(parse_items(climb.items))
+				end
 			end
+			if choice == nil then
+				break
+			end
+			for _, alternatives in owed(choice) do
+				local tokens = take(alternatives)
+				if tokens ~= nil and (choice.kind == "spell" or choice.transport.consumable) then
+					use_up(tokens, have, worn)
+				end
+			end
+			local to = choice.transport.destination
+			if to == nil then
+				break
+			end
+			at = to
 		end
-		local to = choice.transport.destination
-		if to == nil then
-			break
-		end
-		at = to
+		at = stop
 	end
 	return taken, nil
 end
