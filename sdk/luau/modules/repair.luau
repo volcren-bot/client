@@ -7,13 +7,12 @@ local Handoff = require("@volcren/handoff")
 local Host = require("@volcren/host")
 local House = require("@volcren/house")
 local Inventory = require("@volcren/inventory")
-local InventoryLayout = require("@volcren/inventory_layout")
 local Item = require("@volcren/item")
-local LayoutItem = require("@volcren/layout_item")
 local Log = require("@volcren/log")
 local Npcs = require("@volcren/npcs")
 local Objects = require("@volcren/objects")
 local Runepouch = require("@volcren/runepouch")
+local Snapshot = require("@volcren/snapshot")
 local Stats = require("@volcren/stats")
 local Transports = require("@volcren/transports")
 local Walker = require("@volcren/walker")
@@ -25,7 +24,7 @@ local Repair = {}
 export type Piece = { id: number, name: string, repaired: string, broken: boolean, cost: number }
 export type Repairer = { name: string, x: number, y: number, plane: number }
 type Target = { npc: Repairer?, tile: Host.NavTile }
-type Repaired = { [number]: { id: number, count: number } }
+type Repaired = Snapshot.Changed
 type Counts = { [number]: number }
 
 Repair.STAND = "Armour repair stand"
@@ -198,41 +197,6 @@ local function choose_target(home: Host.NavTile): Target?
 	return nearest_npc(home, held)
 end
 
-local function is_note(id: number): boolean
-	local known = Host.item_stackable({ id, id - 1 })
-	return known ~= nil and known[1] == true and known[2] == false and Item.name(id) == Item.name(id - 1)
-end
-
-local function keeps(id: number): boolean
-	local name = Item.name(id)
-	return Repair.piece(id) ~= nil
-		or name == Repair.COINS
-		or (name ~= nil and table.find(Runepouch.POUCHES, name) ~= nil)
-		or is_note(id)
-end
-
-local function make_room(needed: number)
-	local copies: Counts = {}
-	local ids: { number } = {}
-	for _, item in ipairs(Inventory.items() or {}) do
-		if item.id > 0 and not keeps(item.id) then
-			if copies[item.id] == nil then
-				table.insert(ids, item.id)
-			end
-			copies[item.id] = (copies[item.id] or 0) + 1
-		end
-	end
-	table.sort(ids, function(a: number, b: number): boolean
-		return if copies[a] ~= copies[b] then copies[a] > copies[b] else a < b
-	end)
-	for _, id in ipairs(ids) do
-		if (Inventory.free_slots() or 0) >= needed then
-			return
-		end
-		Bankmain.deposit(id)
-	end
-end
-
 local function new_slots(items: { Transports.Withdrawal }): number
 	local slots = 0
 	for _, item in ipairs(items) do
@@ -263,7 +227,9 @@ local function pack(
 		if (Inventory.free_slots() or 0) >= needed then
 			break
 		end
-		make_room(needed)
+		Snapshot.make_room(needed, function(id: number): boolean
+			return Repair.piece(id) ~= nil
+		end)
 		if (Inventory.free_slots() or 0) < needed then
 			return `{Repair.NO_ROOM}: couldn't free {needed} inventory slots`, true
 		end
@@ -485,72 +451,6 @@ local function repair_at(target: Target, home: Host.NavTile, repaired: Repaired)
 	return repair_held(target, repaired)
 end
 
-local function swap_repaired(slots: { any }, repaired: Repaired)
-	for _, slot in ipairs(slots) do
-		local entry = if slot.id then repaired[slot.id] else nil
-		if entry and entry.count > 0 then
-			entry.count -= 1
-			slot.id = entry.id
-			slot.ids = { entry.id }
-			slot.name = Item.name(entry.id) or slot.name
-		end
-	end
-end
-
-local function owned(item: LayoutItem.Wanted): number
-	local items = LayoutItem.items(item)
-	return (Bankmain.count_ex(items) or 0) + (Inventory.count_ex(items) or 0)
-end
-
-local function with_fewer_charges(slot: InventoryLayout.Slot)
-	local top = tonumber(string.match(slot.name, "%((%d+)%)$"))
-	if top == nil then
-		return
-	end
-	local doses: { number } = {}
-	for dose = top, 1, -1 do
-		table.insert(doses, dose)
-	end
-	slot.doses = doses
-end
-
-local function fit_to_supplies(layout: InventoryLayout.Layout)
-	local slots: { InventoryLayout.Slot } = {}
-	local used: Counts = {}
-	for _, slot in ipairs(layout.slots) do
-		local taken = used[slot.id] or 0
-		used[slot.id] = taken + 1
-		if slot.stackable then
-			slot.min = math.min(slot.min, owned(slot))
-		elseif owned(slot) <= taken then
-			with_fewer_charges(slot)
-		end
-		if owned(slot) > (if slot.stackable then 0 else taken) then
-			table.insert(slots, slot)
-		else
-			Log.log("Repair", `{slot.name} was used up on the way and isn't in the bank`)
-		end
-	end
-	layout.slots = slots
-	local pouch = layout.pouch
-	if pouch == nil then
-		return
-	end
-	local held: Counts = {}
-	for _, rune in ipairs(Runepouch.runes() or {}) do
-		held[rune.id] = rune.quantity
-	end
-	local runes: { InventoryLayout.Rune } = {}
-	for _, rune in ipairs(pouch) do
-		rune.min = math.min(rune.min, owned(rune) + (held[rune.id] or 0))
-		if rune.min > 0 then
-			rune.max = rune.min
-			table.insert(runes, rune)
-		end
-	end
-	layout.pouch = runes
-end
-
 local function leave_off_broken(equipment: EquipmentLayout.Layout)
 	for _, slot in ipairs(equipment.slots) do
 		local id = slot.id
@@ -564,43 +464,13 @@ local function leave_off_broken(equipment: EquipmentLayout.Layout)
 	end
 end
 
-local function restore(inventory: InventoryLayout.Layout, equipment: EquipmentLayout.Layout): string?
-	if not Bankmain.open() then
-		return "couldn't open the bank to put everything back"
-	end
-	leave_off_broken(equipment)
-	if EquipmentLayout.matches(equipment) ~= true then
-		if not EquipmentLayout.prepare(equipment) then
-			return "couldn't put the equipment back on"
-		end
-		if not Bankmain.open() then
-			return "couldn't open the bank to put everything back"
-		end
-	end
-	fit_to_supplies(inventory)
-	if not InventoryLayout.withdraw(inventory) then
-		local short = InventoryLayout.short_of(inventory) or {}
-		return `couldn't put the inventory back: {if #short > 0
-			then table.concat(short, ", ")
-			else "a withdrawal failed"}`
-	end
-	if not Bankmain.close() then
-		return "couldn't close the bank"
-	end
-	if not InventoryLayout.reorder(inventory) then
-		return "couldn't put the inventory back in order"
-	end
-	return nil
-end
-
 function Repair.run(): (boolean, string?)
 	local settled, unsettled = Handoff.settle()
 	if not settled then
 		return false, unsettled
 	end
-	local inventory = InventoryLayout.from_client("Before the repair")
-	local equipment = EquipmentLayout.from_client("Before the repair")
-	if inventory == nil or equipment == nil then
+	local snapshot = Snapshot.take("Before the repair")
+	if snapshot == nil then
 		return false, "couldn't read the inventory and worn items"
 	end
 	if not Bankmain.open() then
@@ -649,9 +519,9 @@ function Repair.run(): (boolean, string?)
 	if not walk_to(home) then
 		return false, `{if failure then `{failure}, and ` else ""}couldn't get back to the bank at {home.x}, {home.y}`
 	end
-	swap_repaired(equipment.slots, repaired)
-	swap_repaired(inventory.slots, repaired)
-	local unrestored = restore(inventory, equipment)
+	Snapshot.swap(snapshot, repaired)
+	leave_off_broken(snapshot.equipment)
+	local unrestored = Snapshot.restore(snapshot)
 	if fatal then
 		error(failure, 0)
 	end

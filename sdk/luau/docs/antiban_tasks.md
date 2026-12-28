@@ -1,6 +1,6 @@
 # AntibanTasks
 
-Ready-made antiban tasks to register with [Antiban](antiban.md). Tasks taking `async` queue their input and return at once when it is `true`; the next blocking input or minimenu read cancels what is still queued. Tasks that can't read what they need (camera, tab, interface) log and do nothing. Each task does nothing while the user has it off on the loader's `antiban/` page (`Antiban.task_on` with its function name; `swivel_near_box` counts as `swivel`, composite tasks only pick, and `apply_zoom_range`, `apply_pitch_range`, `handle_randoms` and `repair_gear` can't be turned off), and `random_tiny` picks only tasks that are on. The ids are listed in `injector::antiban::TASK_GROUPS`, and a test fails when one isn't checked here. Loading this module sets `Camera.face_task = Tasks.adjust_camera`.
+Ready-made antiban tasks to register with [Antiban](antiban.md). Tasks taking `async` queue their input and return at once when it is `true`; the next blocking input or minimenu read cancels what is still queued. Tasks that can't read what they need (camera, tab, interface) log and do nothing. Each task does nothing while the user has it off on the loader's `antiban/` page (`Antiban.task_on` with its function name; `swivel_near_box` counts as `swivel`, composite tasks only pick, and `apply_zoom_range`, `apply_pitch_range`, `handle_randoms`, `repair_gear` and `recharge_gear` can't be turned off), and `random_tiny` picks only tasks that are on. The ids are listed in `injector::antiban::TASK_GROUPS`, and a test fails when one isn't checked here. Loading this module sets `Camera.face_task = Tasks.adjust_camera`.
 
 ```luau
 local Tasks = require("@volcren/antiban_tasks")
@@ -46,7 +46,7 @@ Definition:
 Tasks.WALKING_TASKS: { [string]: (async: boolean?) -> () }
 ```
 
-The subset of `TASKS` safe while walking: no make, deposit, skill-hover, random-event or repair tasks.
+The subset of `TASKS` safe while walking: no make, deposit, skill-hover, random-event, repair or recharge tasks.
 
 Example:
 
@@ -698,4 +698,23 @@ Example:
 
 ```luau
 Antiban.add_task(Tasks.repair_gear, 5 * Antiban.MINUTE)
+```
+
+## Tasks.recharge_gear
+
+Definition:
+
+```luau
+function Tasks.recharge_gear()
+```
+
+Recharges the held and worn items that are low with [`Recharge.run`](recharge.md#rechargerun). Set [`Recharge.below`, `Recharge.to` and `Recharge.items`](recharge.md#settings) at startup. Every run clicks "Check" on each item it looks at, so give it a long interval.
+
+Like `repair_gear`, it ends at a bank, blocks for about half a minute plus the walk, and isn't in `WALKING_TASKS`: call `do_antiban` only where leaving is safe. A failure is logged and tried again at the next interval, but running out of supplies or inventory space stops the script.
+
+Example:
+
+```luau
+Recharge.items = { "Trident of the Swamp", "Uncharged toxic trident" }
+Antiban.add_task(Tasks.recharge_gear, 30 * Antiban.MINUTE)
 ```

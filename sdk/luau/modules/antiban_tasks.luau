@@ -16,6 +16,7 @@ local Npcs = require("@volcren/npcs")
 local Players = require("@volcren/players")
 local Random = require("@volcren/random")
 local Randoms = require("@volcren/randoms")
+local Recharge = require("@volcren/recharge")
 local Repair = require("@volcren/repair")
 local SidePanels = require("@volcren/side_panels")
 local Stats = require("@volcren/stats")
@@ -910,9 +911,22 @@ function Tasks.repair_gear()
 	end
 end
 
+function Tasks.recharge_gear()
+	local low = Recharge.low()
+	if #low == 0 then
+		return
+	end
+	Log.log("Antiban", `Recharging gear, {#low} low`)
+	local recharged, why = Recharge.run(low)
+	if not recharged then
+		Log.log("Antiban", `The gear wasn't recharged: {why}`)
+	end
+end
+
 Tasks.TASKS = {
 	HandleRandoms = Tasks.handle_randoms,
 	RepairGear = Tasks.repair_gear,
+	RechargeGear = Tasks.recharge_gear,
 	HoverSkills = Tasks.hover_skills,
 	SmallRandomMouse = Tasks.small_random_mouse,
 	LargeRandomMouse = Tasks.large_random_mouse,

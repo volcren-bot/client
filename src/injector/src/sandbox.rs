@@ -4031,6 +4031,99 @@ print('ok')
     }
 
     #[test]
+    fn a_check_message_tells_the_charges() {
+        let (lines, result) = run_lines(
+            r#"
+local Recharge = require('@volcren/recharge')
+local told = {
+    ['Your Trident of the Swamp has 2,036 charges.'] = 2036,
+    ['Your Uncharged trident has no charges.'] = 0,
+    ['Your warped sceptre has 1 charge remaining.'] = 1,
+    ['The Eye of Ayak has been charged with demon tears. It currently has 7,231 charges.'] = 7231,
+    ['Darts: Amethyst dart x 4,621. Scales: 4,704 (28.7%).'] = 4704,
+    ['Your ring currently has 4,256 recoil charges remaining. The recoil effect is currently disabled.'] = 4256,
+    ['Your chainmace has 272 charges left powering it.'] = 272,
+    ['The ash sanctifier has no charges. It can be charged with death runes.'] = 0,
+}
+for text, charges in told do
+    assert(Recharge.parse(text) == charges, `{text}: {Recharge.parse(text)}`)
+end
+assert(Recharge.parse('Nothing interesting happens.') == nil)
+local darts = Recharge.darts('Darts: Amethyst dart x 4,621. Scales: 4,704 (28.7%).')
+assert(darts.name == 'Amethyst dart' and darts.count == 4621)
+local none = Recharge.darts('Darts: None. Scales: 4,704 (28.7%).')
+assert(none.name == nil and none.count == 0)
+assert(Recharge.darts('Your warped sceptre has 1 charge remaining.') == nil, 'takes no darts')
+print('ok')
+"#,
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
+    fn the_recharge_task_runs_only_for_items_that_are_low() {
+        let (lines, result) = run_lines(
+            r#"
+local Host = require('@volcren/host')
+local Inventory = require('@volcren/inventory')
+local Item = require('@volcren/item')
+local Recharge = require('@volcren/recharge')
+local Tasks = require('@volcren/antiban_tasks')
+local Toplevel = require('@volcren/toplevel')
+local names = {
+    [22323] = 'Sanguinesti staff',
+    [22481] = 'Sanguinesti staff (uncharged)',
+    [24780] = 'Amulet of blood fury',
+    [22486] = 'Scythe of Vitur (uncharged)',
+    [4151] = 'Abyssal whip',
+}
+Item.name = function(id) return names[id] end
+Host.item_params = function(ids)
+    local found = {}
+    for i, id in ids do found[i] = if id == 22323 or id == 24780 then { [Recharge.PARAM] = 1 } else {} end
+    return found
+end
+Toplevel.escape_clear = function() return true end
+local held, worn, left, darts = {}, {}, 3000, nil
+local function stack(id) return { slot = 0, id = id, quantity = 1, name = names[id] } end
+Inventory.items = function() return held end
+Host.item_container = function() return worn end
+Recharge.charges = function() return left, darts end
+local runs = 0
+Recharge.run = function(low) runs += 1 assert(#low == 1) return true, nil end
+held = { stack(22323), stack(4151), stack(22486) }
+Tasks.recharge_gear()
+assert(runs == 0, 'enough charges, or not something it can charge')
+left = 249
+Tasks.recharge_gear()
+assert(runs == 1, 'low')
+left, darts = 3000, { name = 'Amethyst dart', count = 249 }
+Tasks.recharge_gear()
+assert(runs == 2, 'few darts')
+left, darts, runs = 249, nil, 1
+held, worn = {}, { stack(22481) }
+Tasks.recharge_gear()
+assert(runs == 2, 'uncharged and worn')
+worn = { stack(24780) }
+Tasks.recharge_gear()
+assert(runs == 2, 'skipped')
+worn = { stack(22323) }
+Recharge.items = { 'Trident of the Swamp' }
+Tasks.recharge_gear()
+assert(runs == 2, 'not one of the items asked for')
+Recharge.items = { 'Sanguinesti staff' }
+Recharge.run = function() error(Recharge.NO_SUPPLIES, 0) end
+local ok, why = pcall(Tasks.recharge_gear)
+assert(not ok and why == Recharge.NO_SUPPLIES, 'no supplies stops the script')
+print('ok')
+"#,
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
     fn deposit_different_leaves_what_the_bank_refuses_and_banks_the_rest() {
         let (lines, result) = run_lines(
             r#"
