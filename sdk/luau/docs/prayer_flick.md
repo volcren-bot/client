@@ -68,11 +68,13 @@ Definition:
 export type TabOptions = {
 	defence: ((tick: number) -> Prayer.PrayerRef?)?,
 	attack: (Prayer.PrayerRef | { Prayer.PrayerRef })?,
+	late: ((on: boolean) -> boolean)?,
 	interrupt: (() -> boolean)?,
 }
 ```
 - `defence`: the protection prayer that has to be on for the attacks of that tick, nil for none. Asked once a tick, about the next one. Left out, the protection prayers aren't touched.
 - `attack`: the prayers that are on only for your own attacks. Left out, they aren't touched.
+- `late`: asked each time an offensive prayer is about to be turned on or off (`on`); returning true makes that click one tick late, for deliberate mistakes.
 - `interrupt`: as in `Options`; the prayers stay as they are.
 
 ## PrayerFlick.wait_while

@@ -26,6 +26,7 @@ export type Options = {
 export type TabOptions = {
 	defence: ((tick: number) -> Prayer.PrayerRef?)?,
 	attack: (Prayer.PrayerRef | { Prayer.PrayerRef })?,
+	late: ((on: boolean) -> boolean)?,
 	interrupt: (() -> boolean)?,
 }
 export type Range = { mode: number, min: number, max: number }
@@ -468,6 +469,7 @@ type Tab = {
 	protection: { Prayer.Info },
 	guard: Prayer.Info?,
 	queue: { Toggle },
+	held: { [string]: boolean },
 }
 
 local clicked: { [string]: { prayer: Prayer.Info, on: boolean, at: number } } = {}
@@ -542,8 +544,16 @@ local function plan_tab(tab: Tab, tick: number, options: TabOptions)
 	end
 	local swinging = paused or needed(tick + 1, true, false)
 	for _, p in ipairs(tab.attack) do
-		if shows(p) ~= swinging then
-			table.insert(if swinging then tab.queue else offs, { prayer = p, on = swinging })
+		local held = tab.held[p.key]
+		tab.held[p.key] = nil
+		local wanted = swinging or held == true
+		if shows(p) == wanted then
+			continue
+		end
+		if held == nil and not paused and options.late and options.late(wanted) then
+			tab.held[p.key] = wanted
+		else
+			table.insert(if wanted then tab.queue else offs, { prayer = p, on = wanted })
 		end
 	end
 	table.move(offs, 1, #offs, #tab.queue + 1, tab.queue)
@@ -614,6 +624,7 @@ function PrayerFlick.tab_while(condition: () -> boolean, options: TabOptions): b
 		protection = infos(PrayerFlick.PROTECTION :: any),
 		guard = nil,
 		queue = {},
+		held = {},
 	}
 	table.clear(clicked)
 	begin()

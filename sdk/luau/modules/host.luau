@@ -578,6 +578,7 @@ export type Npc = {
 	server_x: number,
 	server_y: number,
 	animation: number,
+	pose: number,
 	interacting_npc: number,
 	interacting_player: number,
 	dead: boolean,
