@@ -580,6 +580,7 @@ export type Npc = {
 	animation: number,
 	interacting_npc: number,
 	interacting_player: number,
+	dead: boolean,
 	head_icons: { HeadIcon },
 }
 

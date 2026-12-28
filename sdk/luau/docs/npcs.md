@@ -1,6 +1,6 @@
 # Npcs
 
-Finding and interacting with NPCs. An `Npc` has `index`, `id`, `name`, world `x`, `y`, scene `local_x`, `local_y` and `head_icons`. Names match case-insensitively with colour tags stripped. NPCs that transform via a varbit or varp carry their base definition's name, often empty (e.g. Priestess Zul-Gwenwynig, id 2124): find those by id.
+Finding and interacting with NPCs. An `Npc` has `index`, `id`, `name`, world `x`, `y`, scene `local_x`, `local_y`, `head_icons` and `dead`: true from the hit that empties its hitpoints bar, so while its death animation plays. `find` and `refresh` still return a dying NPC; `nearest` and any `Attack` pick skip it. Names match case-insensitively with colour tags stripped. NPCs that transform via a varbit or varp carry their base definition's name, often empty (e.g. Priestess Zul-Gwenwynig, id 2124): find those by id.
 
 ```luau
 local Npcs = require("@volcren/npcs")
@@ -115,7 +115,7 @@ Definition:
 function Npcs.nearest(what: (string | number)?, from: Tile): Npc?
 ```
 
-The matching NPC closest to `from`, or nil.
+The matching living NPC closest to `from`, or nil.
 
 Example:
 
@@ -282,7 +282,7 @@ Definition:
 function Npcs.interact(npc: Npc, option: string | { string }, walk_timeout_ms: (number | false)?, spam: number?): boolean
 ```
 
-Picks `option` (or the first available of a list) on this NPC, retrying on a misclick and waiting for the walk it caused; `walk_timeout_ms` changes that wait and `false` skips it. `spam` as in `click`. For an `Attack` option it first switches hidden NPC 'Attack' options to left-click (`SettingsSide.show_npc_attack`), false when that fails.
+Picks `option` (or the first available of a list) on this NPC, retrying on a misclick and waiting for the walk it caused; `walk_timeout_ms` changes that wait and `false` skips it. `spam` as in `click`. For an `Attack` option it first switches hidden NPC 'Attack' options to left-click (`SettingsSide.show_npc_attack`), false when that fails or the NPC is dead or gone.
 
 Example:
 
@@ -331,7 +331,7 @@ Definition:
 function Npcs.approach(npc: Npc, options: string | { string }, opts: Clickbox.Approach?): boolean
 ```
 
-Walks towards the NPC and picks the first available of `options` once the pick would reach it, so an NPC behind a wall or fence is walked round to (see `Clickbox.approach`). Shows hidden NPC 'Attack' options first, as `interact` does.
+Walks towards the NPC and picks the first available of `options` once the pick would reach it, so an NPC behind a wall or fence is walked round to (see `Clickbox.approach`). Shows hidden NPC 'Attack' options first and refuses a dead NPC, as `interact` does.
 
 Example:
 

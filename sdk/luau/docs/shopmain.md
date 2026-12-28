@@ -52,7 +52,7 @@ Definition:
 ```luau
 function Shopmain.open(npc: Npc): (boolean, string?)
 ```
-Picks "Trade" on `npc` without walking (or "Talk-to" when it has no "Trade": a shopkeeper with both answers "Talk-to" with dialogue) and waits for the shop. `true` at once if open; otherwise `false` and a reason.
+Walks to `npc` if needed, through doors (`Npcs.approach`), picks "Trade" (or "Talk-to" when it has no "Trade": a shopkeeper with both answers "Talk-to" with dialogue) and waits for the shop. `true` at once if open; otherwise `false` and a reason.
 
 Example:
 ```luau

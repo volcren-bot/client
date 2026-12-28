@@ -284,7 +284,7 @@ function Walker.walk(to: Tile, options: WalkOptions?): boolean
 ```
 Walks to a tile on any plane, using transports, doors, ladders, stairs and agility shortcuts. Returns `false` when it times out, is stopped, can't plan, or stops getting closer. `Walker.DEBUG = true` logs each step.
 
-**A goal with no way raises `no way from ... to ...`** (stopping the script unless caught with `pcall`): before moving, it takes usable transports (`Transports.travel`, up to `Walker.TRANSPORT_HOPS`), then asks `Transports.walkable`, and tries `climb_toward` once when the goal is on another plane. With `transports = false` or `straight` it skips all that and returns `false` instead.
+**A goal with no way raises `no way from ... to ...`** (stopping the script unless caught with `pcall`): before moving, it takes usable transports (`Transports.travel`, up to `Walker.TRANSPORT_HOPS`), then asks `Transports.walkable`, and tries `climb_toward` once when the goal is on another plane (up only within `CLIMB_UP_RANGE` tiles of the goal: a ladder far away leads to some other building's upper floor). With `transports = false` or `straight` it skips all that and returns `false` instead.
 
 **A walk from safety into the Wilderness raises `won't walk ... into the Wilderness`** unless `options.wilderness` (default `Transports.WILDERNESS`, false) is on. Transports are tried first, so a trip that lands inside, like a ring of dueling to Ferox Enclave, still works; only the walk is refused. Scripts that fight or travel in the Wilderness turn it on for those walks.
 
@@ -297,7 +297,7 @@ How it walks (all tunable via the `Walker.*` constants in the source):
 - **Camera.** Faces the camera target: the average of the next `STEER_TILES` plan tiles from the tile you stand on (stopping at `SCREEN_REACH`, the plane or the scene's edge), give or take `STEER_NOISE_DEGREES`, once the camera is more than `STEER_MIN_DEGREES` off it; before setting off, after clicks and every `STEER_CHECK_MS`, and at any angle when no tile could be clicked. It is judged from where you stand, not from the click: judging the route past the click by its furthest visible tile swung the camera to whichever side the next bend fell. Raises a pitch lower than `LOW_PITCH` below max.
 - **Fidgets.** While waiting for the flag, random small yaw, pitch, zoom or mouse moves (`FIDGET_*`), with a chance that drops each roll. Zoom fidgets stay inside the script's `Antiban.set_zoom_range`.
 - **Doors and climbs.** Clicked once within `ACTION_RANGE` and on screen. A door is done when the plan no longer goes through it; a "seems to be stuck" door (`DOOR_STUCK`) is planned round. A climb is done when the plane changes (a shortcut: near its landing tile). Pauses `CLIMB_PAUSE_MIN_MS`..`CLIMB_PAUSE_MAX_MS` after a plane change, `SHORTCUT_PAUSE_MS` after a same-plane obstacle. One idle for `ACTION_IDLE_MS` is retried `ACTION_ATTEMPTS` times, then avoided.
-- **Wrong plane.** If the walk ends off the goal's plane, `climb_toward` and walk again, up to `CLIMB_TRIES`.
+- **Wrong plane.** If the walk ends off the goal's plane, `climb_toward` (same limit going up) and walk again, up to `CLIMB_TRIES`.
 - **Debug drawing.** While `Host.script_debugging()` is on, besides `show_route` it draws the `walker camera` layer: the camera target's tile labelled "Camera target" (`CAMERA_TARGET_COLOR`) with a line to it from your tile (`CAMERA_LINE_COLOR`), and every tile this walk clicked labelled "Step N" in click order (`STEP_COLOR`). The target is worked out on every step, so the line follows you between turns. The layer is cleared when the walk returns.
 
 `options`:
@@ -442,6 +442,7 @@ print(Walker.on_screen(assert(Walker.relative(3, 0))))
 Definition:
 ```luau
 Walker.CLIMB_REACH = 10
+Walker.CLIMB_UP_RANGE = 32
 Walker.CLIMB_TRIES = 2
 Walker.CLIMB_TIMEOUT_MS = 6000
 function Walker.climb_toward(plane: number): boolean

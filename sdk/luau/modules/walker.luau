@@ -1976,6 +1976,17 @@ local function refuse_wilderness(to: Tile, opts: WalkOptions)
 	end
 end
 
+local function climb_for(goal: NavTile): boolean
+	local here = Walker.here()
+	if here == nil or here.plane == goal.plane then
+		return false
+	end
+	if goal.plane > here.plane and Walker.distance(here, goal) > Walker.CLIMB_UP_RANGE then
+		return false
+	end
+	return Walker.climb_toward(goal.plane)
+end
+
 local function walk(to: Tile, options: WalkOptions?): boolean
 	local opts: WalkOptions = options or {}
 	if opts.transports == false or opts.straight then
@@ -2024,10 +2035,7 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 		local here = Walker.here()
 		if here ~= nil then
 			local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }
-			if
-				not Transports.walkable(here, goal, choices :: any)
-				and not (goal.plane ~= here.plane and Walker.climb_toward(goal.plane))
-			then
+			if not Transports.walkable(here, goal, choices :: any) and not climb_for(goal) then
 				error(
 					`no way from {here.x}, {here.y} (plane {here.plane}) to {goal.x}, {goal.y} (plane {goal.plane}): it can't be walked, and no transport that can be used leads there`
 				)
@@ -2053,7 +2061,7 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 	for _ = 1, Walker.CLIMB_TRIES do
 		local now = Walker.here()
 		local plane = opts.plane or (now and now.plane)
-		if now == nil or plane == nil or now.plane == plane or not Walker.climb_toward(plane) then
+		if now == nil or plane == nil or not climb_for({ x = to.x, y = to.y, plane = plane }) then
 			break
 		end
 		arrived = walk_plan(to, opts)
@@ -2065,6 +2073,7 @@ Walker.TRANSPORT_HOPS = 6
 Walker.WILDERNESS_TELEPORT_LEVELS = { 30, 20 }
 Walker.TRANSPORT_FAILURES = 4
 Walker.CLIMB_REACH = 10
+Walker.CLIMB_UP_RANGE = 32
 Walker.CLIMB_TRIES = 2
 Walker.CLIMB_TIMEOUT_MS = 6000
 

@@ -77,7 +77,7 @@ function Npcs.nearest(what: (string | number)?, from: Tile): Npc?
 	local best_distance = math.huge
 	for _, npc in ipairs(found) do
 		local d = Npcs.distance(npc, from)
-		if d < best_distance then
+		if not npc.dead and d < best_distance then
 			best, best_distance = npc, d
 		end
 	end
@@ -226,9 +226,13 @@ local function act_of(npc: Npc): Clickbox.ActTarget
 	}
 end
 
-local function attack_shown(options: string | { string }): boolean
+local function can_pick(npc: Npc, options: string | { string }): boolean
 	local attacks = if type(options) == "string" then options == "Attack" else table.find(options, "Attack") ~= nil
-	return not attacks or SettingsSide.show_npc_attack()
+	if not attacks then
+		return true
+	end
+	local now = Npcs.refresh(npc)
+	return now ~= nil and not now.dead and SettingsSide.show_npc_attack()
 end
 
 function Npcs.interact(
@@ -237,7 +241,7 @@ function Npcs.interact(
 	walk_timeout_ms: (number | false)?,
 	spam: number?
 ): boolean
-	if not attack_shown(option) then
+	if not can_pick(npc, option) then
 		return false
 	end
 	return Clickbox.interact(
@@ -261,7 +265,7 @@ function Npcs.reach(npc: Npc, size: number?): Host.ReachTarget
 end
 
 function Npcs.approach(npc: Npc, options: string | { string }, opts: Clickbox.Approach?): boolean
-	if not attack_shown(options) then
+	if not can_pick(npc, options) then
 		return false
 	end
 	local size = SafeSpot.size(npc)

@@ -467,11 +467,11 @@ function InventoryLayout.withdraw(layout: Layout): boolean
 	if not BankPouch.close() then
 		return false
 	end
-	if InventoryLayout.matches(layout) then
-		return true
-	end
 	if (Inventory.count_used() or 0) > 0 and not InventoryLayout.deposit_diff(layout) then
 		return false
+	end
+	if InventoryLayout.matches(layout) then
+		return true
 	end
 	if not fill_pouch(layout) then
 		return false

@@ -181,6 +181,7 @@ pub struct Npc {
     pub graphic: i32,
     pub interacting_npc: i32,
     pub interacting_player: i32,
+    pub dead: bool,
     pub head_icons: Vec<HeadIcon>,
 }
 
@@ -317,6 +318,7 @@ fn npc_fields(layout: &WorldLayout, path: Option<&PathLayout>) -> Vec<(u64, u64)
         (layout.npc_definition as u64, 8),
         (layout.npc_name_override as u64, 24),
         (layout.npc_head_icons as u64, 8),
+        (ACTOR_HEALTH_BARS, 24),
     ];
     if let Some(path) = path {
         fields.extend([(path.x as u64, 4), (path.y as u64, 4)]);
@@ -750,10 +752,45 @@ fn npcs_in(
                 graphic: a.graphic,
                 interacting_npc: a.interacting_npc,
                 interacting_player: a.interacting_player,
+                dead: is_dead(m, npc),
                 head_icons,
             }
         },
     )
+}
+
+const ACTOR_HEALTH_BARS: u64 = 0x388;
+const NODE_VALUE: u64 = 0x18;
+const BAR_DEFINITION: u64 = 0x8;
+const BAR_UPDATES: u64 = 0x10;
+const BAR_FRONT_SPRITE: u64 = 0x20;
+const HITPOINTS_BAR_SPRITES: std::ops::RangeInclusive<i32> = 2176..=2191;
+const MAX_HEALTH_BARS: u64 = 8;
+
+fn is_dead(memory: &impl Memory, actor: u64) -> bool {
+    let bars = actor + ACTOR_HEALTH_BARS;
+    let count = memory.u64(bars + LIST_COUNT).unwrap_or(0);
+    let mut node = bars;
+    (0..count.min(MAX_HEALTH_BARS)).any(|_| {
+        let Some(next) = memory.ptr(node) else {
+            return false;
+        };
+        node = next;
+        memory
+            .ptr(node + NODE_VALUE)
+            .and_then(|bar| is_empty_hitpoints_bar(memory, bar))
+            .unwrap_or(false)
+    })
+}
+
+fn is_empty_hitpoints_bar(memory: &impl Memory, bar: u64) -> Option<bool> {
+    let updates = bar + BAR_UPDATES;
+    let sprite = memory.i32(memory.ptr(bar + BAR_DEFINITION)? + BAR_FRONT_SPRITE)?;
+    if !HITPOINTS_BAR_SPRITES.contains(&sprite) || memory.u64(updates + LIST_COUNT)? == 0 {
+        return Some(false);
+    }
+    let latest = memory.ptr(memory.ptr(updates + 8)? + NODE_VALUE)?;
+    Some(memory.i32(latest + 4)? == 0 && memory.i32(latest + 8)? == 0)
 }
 
 const DEFINITION_SIZE: u64 = 0x20;
@@ -1604,6 +1641,7 @@ mod tests {
                 graphic: -1,
                 interacting_npc: -1,
                 interacting_player: -1,
+                dead: false,
                 head_icons: Vec::new(),
             }
         );
@@ -1706,6 +1744,37 @@ mod tests {
             reads_field_by_field.iter().all(|&reads| reads >= 10),
             "{reads_field_by_field:?}"
         );
+    }
+
+    #[test]
+    fn an_npc_is_dead_once_its_hitpoints_bar_is_empty() {
+        const ACTOR: u64 = 0x10_0000;
+        const NODE: u64 = 0x20_0000;
+        const BAR: u64 = 0x30_0000;
+        const DEFINITION: u64 = 0x40_0000;
+        const UPDATE_NODE: u64 = 0x50_0000;
+        const UPDATE: u64 = 0x60_0000;
+        let bars = ACTOR + ACTOR_HEALTH_BARS;
+        let with_bar = |sprite: i32, from: i32, to: i32| {
+            let mut m = Fake::default();
+            m.put_u64(bars, NODE);
+            m.put_u64(bars + LIST_COUNT, 1);
+            m.put_u64(NODE + NODE_VALUE, BAR);
+            m.put_u64(BAR + BAR_DEFINITION, DEFINITION);
+            m.put_i32(DEFINITION + BAR_FRONT_SPRITE, sprite);
+            m.put_u64(BAR + BAR_UPDATES + 8, UPDATE_NODE);
+            m.put_u64(BAR + BAR_UPDATES + LIST_COUNT, 1);
+            m.put_u64(UPDATE_NODE + NODE_VALUE, UPDATE);
+            m.put_i32(UPDATE + 4, from);
+            m.put_i32(UPDATE + 8, to);
+            m
+        };
+        assert!(is_dead(&with_bar(2176, 0, 0), ACTOR));
+        assert!(is_dead(&with_bar(2186, 0, 0), ACTOR));
+        assert!(!is_dead(&with_bar(2176, 1, 1), ACTOR));
+        assert!(!is_dead(&with_bar(2176, 5, 0), ACTOR));
+        assert!(!is_dead(&with_bar(2420, 0, 0), ACTOR));
+        assert!(!is_dead(&Fake::default(), ACTOR));
     }
 
     #[test]

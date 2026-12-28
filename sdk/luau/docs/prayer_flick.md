@@ -1,6 +1,6 @@
 # PrayerFlick
 
-Flicks the quick prayers while the script waits, every tick or only for attacks. Call `wait_while` where the script only fights or waits; everywhere else the prayers are on, so nothing else in the script has to know about flicking.
+Flicks prayers while the script waits: the quick prayers through the orb, every tick or only for attacks (`wait_while`), or a protection prayer and offensive prayers apart in the prayer tab (`tab_while`). The rest of this introduction is about the orb. Call `wait_while` where the script only fights or waits; everywhere else the prayers are on, so nothing else in the script has to know about flicking.
 
 ```luau
 local PrayerFlick = require("@volcren/prayer_flick")
@@ -31,11 +31,19 @@ PrayerFlick.PAUSE_TICKS = { mode = 50, min = 30, max = 100 }
 PrayerFlick.MAX_MISSES = 3
 PrayerFlick.OFFSETS_MS = { 0, 300, 150 }
 PrayerFlick.CHECK_MS = 150
+PrayerFlick.TAB_LAST_MS = 400
+PrayerFlick.LANDS_MS = 700
+PrayerFlick.LOOK_AHEAD_TICKS = 4
+PrayerFlick.PROTECTION = { "protect_from_magic", "protect_from_missiles", "protect_from_melee" }
 ```
 - `BURST_TICKS`, `REST_TICKS`: ticks of flicking every tick between rests, and ticks a rest lasts.
 - `OFFSETS_MS`: how much later in the tick to click off and on, tried in turn after `MAX_MISSES` missed ticks. Both clicks have to reach the server within one of its ticks, and which moment does that depends on the ping. The one that works is kept for the run.
 - `MAX_MISSES`, `PAUSE_TICKS`: missed ticks before the next moment is tried or, once all of them missed, before the prayers are left on, and for how many ticks.
-- `CHECK_MS`: how often `wait_while` calls its condition.
+- `CHECK_MS`: how often `wait_while` and `tab_while` call their condition.
+- `TAB_LAST_MS`: how late in a tick `tab_while` still starts a click. A later one wouldn't reach the server in time, so it's planned again on the next tick.
+- `LANDS_MS`: how long `tab_while` trusts its own click before it reads the prayer again. A click late in a tick only shows up on the second tick after it; clicking again before that would undo it.
+- `LOOK_AHEAD_TICKS`: how many ticks ahead `tab_while` asks `defence` for the prayer to leave on.
+- `PROTECTION`: the prayers `tab_while` turns off when `defence` asks for none.
 
 ## Types
 
@@ -54,6 +62,18 @@ export type Options = {
 - `attack`, `defence`: what `"lazy"` turns the prayers on for, your attacks and the attacks on you. Both by default; at least one has to stay on.
 - `rest`: false never rests from `"one_tick"`.
 - `interrupt`: asked about every 20 ms, for an attack that has to be dodged now. Once it returns true the mouse is free at once, but the prayers may be off: turn them back on after the dodge. Like `condition`, it should only read the game.
+
+Definition:
+```luau
+export type TabOptions = {
+	defence: ((tick: number) -> Prayer.PrayerRef?)?,
+	attack: (Prayer.PrayerRef | { Prayer.PrayerRef })?,
+	interrupt: (() -> boolean)?,
+}
+```
+- `defence`: the protection prayer that has to be on for the attacks of that tick, nil for none. Asked once a tick, about the next one. Left out, the protection prayers aren't touched.
+- `attack`: the prayers that are on only for your own attacks. Left out, they aren't touched.
+- `interrupt`: as in `Options`; the prayers stay as they are.
 
 ## PrayerFlick.wait_while
 
@@ -74,4 +94,46 @@ PrayerFlick.wait_while(function()
 end)
 
 PrayerFlick.wait_while(Player.in_combat, { mode = "lazy", defence = false })
+```
+
+## PrayerFlick.tab_while
+
+Definition:
+```luau
+function PrayerFlick.tab_while(condition: () -> boolean, options: TabOptions): boolean
+```
+Flicks lazily in the prayer tab, which it opens, for as long as `condition` returns true. Unlike the orb it can switch between protection prayers and time them apart from the offensive ones. The script has to know when it's attacked: `defence` gets a tick and says what to be protected from. Your own attacks are timed as in `wait_while`, and the offensive prayers stay on until their rhythm is known.
+
+When several prayers change on the same tick, the protection prayer is clicked first, then the offensive ones, then whatever goes off. Clicks that don't fit in the tick are left out, so protection wins. After `MAX_MISSES` clicks without effect the prayers stay on for `PAUSE_TICKS`.
+
+Returns true once `condition` is false or `interrupt` is true, and false when the prayer points ran out, the tab didn't open or the player is gone. When `condition` ends it, the offensive prayers and the protection prayer needed next (or the last one) are turned on and left on for whatever the script does next. After an `interrupt` the mouse is free at once and the prayers stay as they are: turn them on once the dodge is clicked.
+
+Example:
+```luau
+local Player = require("@volcren/player")
+local PrayerFlick = require("@volcren/prayer_flick")
+
+local last_attack, speed = 0, 4
+
+PrayerFlick.tab_while(Player.in_combat, {
+	attack = "Piety",
+	defence = function(tick: number): string?
+		return if tick >= last_attack + speed then "Protect from Melee" else nil
+	end,
+})
+```
+
+## PrayerFlick.is_on
+
+Definition:
+```luau
+function PrayerFlick.is_on(prayer: Prayer.PrayerRef): boolean
+```
+Whether the prayer is on once the last clicks of `tab_while` have landed. Ask this instead of `Prayer.is_on` right after it, or a prayer that is just turning on gets clicked off again.
+
+Example:
+```luau
+if not PrayerFlick.is_on("Protect from Melee") then
+	Prayer.set("Protect from Melee", true)
+end
 ```

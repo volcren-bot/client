@@ -110,7 +110,7 @@ function Shopmain.open(npc: Npc): (boolean, string?)
 	end
 	local offered = Npcs.options(npc.id) or {}
 	local option = if table.find(offered, TRADE_OPTION) then TRADE_OPTION else TALK_OPTION
-	if not Npcs.interact(npc, option) then
+	if not Npcs.approach(npc, option) then
 		return false, `couldn't trade with {npc.name}`
 	end
 	if not Shopmain.wait_open() then

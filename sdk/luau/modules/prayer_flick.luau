@@ -23,6 +23,11 @@ export type Options = {
 	rest: boolean?,
 	interrupt: (() -> boolean)?,
 }
+export type TabOptions = {
+	defence: ((tick: number) -> Prayer.PrayerRef?)?,
+	attack: (Prayer.PrayerRef | { Prayer.PrayerRef })?,
+	interrupt: (() -> boolean)?,
+}
 export type Range = { mode: number, min: number, max: number }
 
 local PrayerFlick = {}
@@ -33,6 +38,10 @@ PrayerFlick.PAUSE_TICKS = { mode = 50, min = 30, max = 100 } :: Range
 PrayerFlick.MAX_MISSES = 3
 PrayerFlick.OFFSETS_MS = { 0, 300, 150 }
 PrayerFlick.CHECK_MS = 150
+PrayerFlick.TAB_LAST_MS = 400
+PrayerFlick.LANDS_MS = 700
+PrayerFlick.LOOK_AHEAD_TICKS = 4
+PrayerFlick.PROTECTION = { "protect_from_magic", "protect_from_missiles", "protect_from_melee" }
 
 local TAG = "PrayerFlick"
 local POLL_MS = 20
@@ -451,6 +460,200 @@ function PrayerFlick.wait_while(condition: () -> boolean, options: Options?): bo
 		Host.sleep(POLL_MS)
 	end
 	return leave_on()
+end
+
+type Toggle = { prayer: Prayer.Info, on: boolean }
+type Tab = {
+	attack: { Prayer.Info },
+	protection: { Prayer.Info },
+	guard: Prayer.Info?,
+	queue: { Toggle },
+}
+
+local clicked: { [string]: { prayer: Prayer.Info, on: boolean, at: number } } = {}
+local tab_misses, tab_paused = 0, 0
+
+local function infos(prayers: { Prayer.PrayerRef }): { Prayer.Info }
+	local list: { Prayer.Info } = {}
+	for _, ref in ipairs(prayers) do
+		local p = Prayer.prayer(ref)
+		if p then
+			table.insert(list, p)
+		end
+	end
+	return list
+end
+
+local function shows(p: Prayer.Info): boolean
+	local last = clicked[p.key]
+	if last and time() - last.at < PrayerFlick.LANDS_MS then
+		return last.on
+	end
+	return Prayer.is_on(p)
+end
+
+function PrayerFlick.is_on(prayer: Prayer.PrayerRef): boolean
+	local p = Prayer.prayer(prayer)
+	return p ~= nil and shows(p)
+end
+
+local function count_tab_misses()
+	for key, last in pairs(clicked) do
+		if time() - last.at >= PrayerFlick.LANDS_MS then
+			clicked[key] = nil
+			if Prayer.is_on(last.prayer) == last.on then
+				tab_misses = math.max(0, tab_misses - MISS_DECAY)
+			else
+				tab_misses += 1
+			end
+		end
+	end
+	if tab_misses >= PrayerFlick.MAX_MISSES then
+		tab_misses, tab_paused = 0, roll(PrayerFlick.PAUSE_TICKS)
+		Log.log(TAG, `The clicks keep missing their tick, leaving the prayers on for {tab_paused} ticks`)
+	end
+end
+
+local function plan_tab(tab: Tab, tick: number, options: TabOptions)
+	note_attacks(tick)
+	count_tab_misses()
+	table.clear(tab.queue)
+	local paused = tab_paused > 0
+	tab_paused = math.max(0, tab_paused - 1)
+	local offs: { Toggle } = {}
+	if options.defence then
+		local ref = options.defence(tick + 1)
+		local guard = if ref ~= nil then Prayer.prayer(ref) else nil
+		tab.guard = guard or tab.guard
+		if guard == nil and paused then
+			guard = tab.guard
+		end
+		if guard then
+			if not shows(guard) then
+				table.insert(tab.queue, { prayer = guard, on = true })
+			end
+		else
+			for _, p in ipairs(tab.protection) do
+				if shows(p) then
+					table.insert(offs, { prayer = p, on = false })
+				end
+			end
+		end
+	end
+	local swinging = paused or needed(tick + 1, true, false)
+	for _, p in ipairs(tab.attack) do
+		if shows(p) ~= swinging then
+			table.insert(if swinging then tab.queue else offs, { prayer = p, on = swinging })
+		end
+	end
+	table.move(offs, 1, #offs, #tab.queue + 1, tab.queue)
+end
+
+local function click_toggle(tab: Tab, toggle: Toggle)
+	local w = Prayer.widget(toggle.prayer)
+	if w and not w.hidden and Mouse.click_async(w) then
+		if toggle.on and table.find(tab.protection, toggle.prayer) then
+			for _, p in ipairs(tab.protection) do
+				clicked[p.key] = nil
+			end
+		end
+		clicked[toggle.prayer.key] = { prayer = toggle.prayer, on = toggle.on, at = time() }
+	end
+end
+
+local function click_next(tab: Tab)
+	if since_tick() > PrayerFlick.TAB_LAST_MS then
+		table.clear(tab.queue)
+		return
+	end
+	local toggle = table.remove(tab.queue, 1)
+	if toggle then
+		click_toggle(tab, toggle)
+	end
+end
+
+local function leave_tab_on(tab: Tab, tick: number, options: TabOptions)
+	Mouse.wait()
+	if not has_points() or not Prayer.is_open() then
+		return
+	end
+	local on: { Prayer.Info } = table.clone(tab.attack)
+	if options.defence then
+		local guard: Prayer.Info? = nil
+		for ahead = 1, PrayerFlick.LOOK_AHEAD_TICKS do
+			local ref = options.defence(tick + ahead)
+			guard = if ref ~= nil then Prayer.prayer(ref) else nil
+			if guard then
+				break
+			end
+		end
+		guard = guard or tab.guard
+		if guard then
+			table.insert(on, 1, guard)
+		end
+	end
+	for _, p in ipairs(on) do
+		if not shows(p) then
+			click_toggle(tab, { prayer = p, on = true })
+			Mouse.wait()
+		end
+	end
+end
+
+function PrayerFlick.tab_while(condition: () -> boolean, options: TabOptions): boolean
+	local attack: { Prayer.PrayerRef } = {}
+	if options.attack ~= nil then
+		local given: any = options.attack
+		attack = if type(given) == "table" and given.key == nil then given else { given }
+	end
+	if options.defence == nil and #attack == 0 then
+		error("PrayerFlick.tab_while: give it a defence, an attack or both", 2)
+	end
+	local tab: Tab = {
+		attack = infos(attack),
+		protection = infos(PrayerFlick.PROTECTION :: any),
+		guard = nil,
+		queue = {},
+	}
+	table.clear(clicked)
+	begin()
+	local checked_at = -math.huge
+	local planned: number? = nil
+	while has_points() do
+		local tick = observe()
+		if tick == nil then
+			Mouse.wait()
+			return false
+		end
+		if options.interrupt and options.interrupt() then
+			Mouse.cancel()
+			return true
+		end
+		if time() - checked_at >= PrayerFlick.CHECK_MS then
+			checked_at = time()
+			if not condition() then
+				leave_tab_on(tab, tick, options)
+				return true
+			end
+		end
+		if not Mouse.busy() then
+			local since = since_tick()
+			if not Prayer.is_open() then
+				if not Prayer.open() then
+					return false
+				end
+			elseif planned ~= tick and since >= PLAN_MS.from and since <= PLAN_MS.to then
+				planned = tick
+				plan_tab(tab, tick, options)
+				Host.sleep_async(Random.int(0, DELAY_MS[2]))
+			else
+				click_next(tab)
+			end
+		end
+		Host.sleep(POLL_MS)
+	end
+	Mouse.wait()
+	return false
 end
 
 return PrayerFlick
