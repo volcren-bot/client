@@ -12,6 +12,7 @@ mod ground_items;
 mod hider;
 #[cfg(test)]
 mod highlights;
+mod interface_paint;
 mod item_icon;
 mod item_setter;
 mod items;
@@ -23,6 +24,7 @@ mod menu_editor;
 mod menu_filters;
 mod menu_swaps;
 mod minimap;
+mod minimap_draw;
 mod model;
 mod packet_layouts;
 mod packet_names;
@@ -44,7 +46,8 @@ pub use chat::find_chat;
 pub use frame::{find_frame, Frame};
 pub use ground::{find_ground, Ground, MAX_MODEL as MAX_GROUND_MODEL, NO_COLOUR};
 pub use ground_items::{find_ground_item_ownership, find_ground_items, find_item_pile};
-pub use hider::{find_hider, Hider};
+pub use hider::{find_actor_spot_anims, find_hider, find_overhead_text, Hider};
+pub use interface_paint::find_interface_paint;
 pub use item_icon::find_item_icon;
 pub use item_setter::find_item_setter;
 pub use loc_animation::{find_loc_animation, LocAnimation};
@@ -58,6 +61,7 @@ pub use menu_editor::{find_menu_editor, MenuEditor};
 pub use menu_filters::{find_follower_filter, find_menu_filters};
 pub use menu_swaps::find_menu_swaps;
 pub use minimap::{find_destination, find_minimap};
+pub use minimap_draw::{find_minimap_draw, MinimapDraw};
 pub use model::{
     find_animation_height, find_model_faces, find_model_vertices, find_npc_model, render_slots,
     ModelFaces, ModelVertices, NpcModel,
@@ -70,7 +74,7 @@ pub use projection::find_projection;
 pub use render::{find_render, Render};
 pub use scene::{
     find_collision_maps, find_decoration_layout, find_game_object_layout, find_loc_configs,
-    find_lowest_plane, find_scene, loc_kind, GameObjectLayout, LocConfigs, Scene,
+    find_lowest_plane, find_scene, find_tile_below, loc_kind, GameObjectLayout, LocConfigs, Scene,
 };
 pub use scene_loader::find_instance_flag;
 pub use script_runs::{
@@ -2434,7 +2438,13 @@ mod tests {
                 build,
                 find_decoration_layout(pe, &scene),
             );
-            found("item pile", build, find_item_pile(pe, &decoration));
+            let pile = found("item pile", build, find_item_pile(pe, &decoration));
+            assert_eq!(
+                found("tile below", build, find_tile_below(pe, &scene, pile)),
+                0x170,
+                "{}",
+                build.display()
+            );
             found("loc animation", build, find_loc_animation(pe));
             found(
                 "local projection",
@@ -2513,6 +2523,7 @@ mod no_panics {
             );
             put("component fields", r(&guard(|| find_component_fields(pe))));
             put("hider", r(&guard(|| find_hider(pe))));
+            put("overhead text", r(&guard(|| find_overhead_text(pe))));
             put(
                 "world select",
                 client.map_or_else(skip, |c| r(&guard(|| find_world_select(pe, c)))),
@@ -2523,6 +2534,13 @@ mod no_panics {
                 "destination",
                 match &minimap {
                     Some(Ok(m)) => r(&guard(|| find_destination(pe, m.object))),
+                    _ => skip(),
+                },
+            );
+            put(
+                "minimap draw",
+                match &minimap {
+                    Some(Ok(m)) => r(&guard(|| find_minimap_draw(pe, m.zoom, 0x128, 0x130))),
                     _ => skip(),
                 },
             );
@@ -2654,7 +2672,11 @@ mod no_panics {
                 put("decoration layout", r(&decoration));
                 put("loc animation", r(&guard(|| find_loc_animation(pe))));
                 if let Ok(d) = &decoration {
-                    put("item pile", r(&guard(|| find_item_pile(pe, d))));
+                    let pile = guard(|| find_item_pile(pe, d));
+                    put("item pile", r(&pile));
+                    if let Ok(pile) = pile {
+                        put("tile below", r(&guard(|| find_tile_below(pe, s, pile))));
+                    }
                 }
                 if let (Some(c), Ok(i), Some(Ok(p))) = (client, &interfaces, &projection) {
                     put(
@@ -2667,6 +2689,7 @@ mod no_panics {
             put("render", r(&guard(|| find_render(pe))));
             put("ground", r(&guard(|| find_ground(pe))));
             put("frame", r(&guard(|| find_frame(pe))));
+            put("interface paint", r(&guard(|| find_interface_paint(pe))));
             let name = build.file_name().unwrap().to_string_lossy().to_string();
             table.push((name, row));
         };

@@ -34,6 +34,7 @@ pub struct Rules {
     pub configs: Option<LocConfigs>,
     pub plane: u32,
     pub item_pile: Option<u32>,
+    pub below: Option<u32>,
     pub animation: Option<LocAnimation>,
 }
 
@@ -198,6 +199,7 @@ impl Blocks {
                 Some(s.game_count + 4),
                 Some(s.game_array + 8),
                 rules.item_pile.map(|pile| pile + 8),
+                rules.below.map(|below| below + 8),
             ]),
             slot: span(&single_slots(rules).map(|(_, _, config)| Some(slot_span(s, config)))),
             game: span(&[
@@ -534,10 +536,14 @@ pub fn visit_renderables(mut visit: impl FnMut(u8, bool, u64)) -> Option<()> {
         let Some(objects) = tiles.objects(&memory) else {
             continue;
         };
-        for tile in objects.into_iter().filter(|&tile| tile != 0) {
+        let mut pending: Vec<u64> = objects.into_iter().filter(|&tile| tile != 0).collect();
+        while let Some(tile) = pending.pop() {
             let Some(tile) = read_fields(&memory, tile, &mut blocks.tile) else {
                 continue;
             };
+            if plane == 0 {
+                pending.extend(rules.below.and_then(|offset| tile.ptr(offset)));
+            }
             for (slot, kind, _) in single_slots(rules) {
                 if let Some(object) = tile.ptr(slot) {
                     let detail = is_ground_detail(&memory, rules, kind, object);

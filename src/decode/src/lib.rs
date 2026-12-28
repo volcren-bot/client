@@ -9,7 +9,6 @@ pub mod chat;
 pub mod client_cache;
 pub mod definitions;
 pub mod font;
-pub mod interface_mask;
 pub mod js5;
 pub mod locs;
 pub mod memory;

@@ -120,6 +120,14 @@ fn focal_reads(instrs: &[Instruction], client: u32) -> Vec<u32> {
         .collect()
 }
 
+pub(super) fn draw_function(pe: &Pe) -> Result<u32, ScanError> {
+    one(content_type_calls(pe)
+        .into_iter()
+        .map(|(_, target)| target)
+        .filter(|&target| !zoom_reads(&whole_function(pe, target, 0x4000)).is_empty())
+        .collect())
+}
+
 pub fn find_minimap(pe: &Pe, client: u32) -> Result<Minimap, ScanError> {
     let calls = content_type_calls(pe);
     let object = one(calls.iter().map(|&(object, _)| object).collect())?;

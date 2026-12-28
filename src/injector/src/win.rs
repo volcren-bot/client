@@ -20,9 +20,8 @@ use windows_sys::{
     Win32::{
         Foundation::{
             CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BAD_LENGTH, GetLastError, HANDLE, HWND,
-            INVALID_HANDLE_VALUE, LPARAM, POINT, SYSTEMTIME, WAIT_ABANDONED, WAIT_OBJECT_0,
+            INVALID_HANDLE_VALUE, LPARAM, SYSTEMTIME, WAIT_ABANDONED, WAIT_OBJECT_0,
         },
-        Graphics::Gdi::ClientToScreen,
         System::{
             Diagnostics::{
                 Debug::{ReadProcessMemory, WriteProcessMemory},
@@ -48,7 +47,7 @@ use windows_sys::{
             },
         },
         UI::WindowsAndMessaging::{
-            EnumWindows, GetClassNameW, GetCursorPos, GetWindowTextW, GetWindowThreadProcessId,
+            EnumWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId,
         },
     },
     core::BOOL,
@@ -4417,7 +4416,7 @@ const CHUNK_TILES: i32 = 8;
 const MAP_SQUARE_TILES: i32 = 64;
 const MAP_SQUARE_RANGE: i32 = 16;
 const LOS_RANGE: i32 = 10;
-const HOVER_RANGE: i32 = 16;
+const HOVER_BATCH: usize = 1024;
 const LOADING_INSET: i32 = 16;
 const GRID_RADIUS: i32 = 32;
 
@@ -4740,52 +4739,39 @@ fn inside(corners: &[[f32; 2]], [px, py]: [f32; 2]) -> bool {
     !(positive && negative)
 }
 
-fn client_window(pid: u32) -> Option<HWND> {
-    let mut found = None;
-    each_jag_window(|hwnd, owner| {
-        if owner == pid {
-            found = Some(hwnd);
-        }
-        found.is_none()
-    });
-    found
-}
-
 fn cursor_canvas(pid: u32) -> Option<[f32; 2]> {
-    let hwnd = client_window(pid)?;
-    let mut cursor = POINT { x: 0, y: 0 };
-    let mut origin = POINT { x: 0, y: 0 };
-    let _dpi = crate::input::DpiOf::window(hwnd);
-    if unsafe { GetCursorPos(&mut cursor) } == 0
-        || unsafe { ClientToScreen(hwnd, &mut origin) } == 0
-    {
-        return None;
-    }
-    Some([(cursor.x - origin.x) as f32, (cursor.y - origin.y) as f32])
+    let (x, y) = connection(pid).and_then(|c| c.mouse_x.zip(c.mouse_y))?;
+    Some([x as f32, y as f32])
 }
 
 type HoveredTile = ([i32; 2], [f32; 2]);
 
-fn hovered_tile(pid: u32, centre: [i32; 2]) -> Result<Option<HoveredTile>, String> {
+fn hovered_tile(pid: u32, camera: &decode::Camera) -> Result<Option<HoveredTile>, String> {
     let Some(cursor) = cursor_canvas(pid) else {
         return Ok(None);
     };
-    let [cx, cy] = centre;
-    let tiles: Vec<[i32; 2]> = (cx - HOVER_RANGE..=cx + HOVER_RANGE)
-        .flat_map(|tx| (cy - HOVER_RANGE..=cy + HOVER_RANGE).map(move |ty| [tx, ty]))
-        .filter(|&tile| in_scene(tile))
+    let [cx, cy] = [camera.x >> 7, camera.y >> 7].map(i64::from);
+    let mut tiles: Vec<[i32; 2]> = (0..SCENE_TILES)
+        .flat_map(|tx| (0..SCENE_TILES).map(move |ty| [tx, ty]))
         .collect();
-    let points: Vec<projection::Point> =
-        tiles.iter().flat_map(|&tile| tile_corners(tile)).collect();
-    if points.is_empty() {
-        return Ok(None);
+    tiles.sort_by_key(|&[tx, ty]| (i64::from(tx) - cx).pow(2) + (i64::from(ty) - cy).pow(2));
+    for nearest in tiles.chunks(HOVER_BATCH) {
+        let points: Vec<projection::Point> = nearest
+            .iter()
+            .flat_map(|&tile| tile_corners(tile))
+            .collect();
+        let screen = project_locally(pid, &points, projection::Viewpoint::default(), true)?;
+        let hovered = nearest
+            .iter()
+            .zip(screen.as_chunks::<4>().0)
+            .find(|(_, corners)| {
+                corners.as_flattened().iter().all(|v| v.is_finite()) && inside(*corners, cursor)
+            });
+        if let Some((&tile, _)) = hovered {
+            return Ok(Some((tile, cursor)));
+        }
     }
-    let screen = project(pid, &points)?;
-    Ok(tiles
-        .iter()
-        .zip(screen.as_chunks::<4>().0.iter())
-        .find(|(_, corners)| inside(*corners, cursor))
-        .map(|(&tile, _)| (tile, cursor)))
+    Ok(None)
 }
 
 fn with_terrain<T>(pid: u32, read: impl FnOnce(&Terrain) -> T) -> Result<T, String> {
@@ -4875,6 +4861,7 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
             .plane
             .map_or("?".to_string(), |plane| plane.to_string())
     };
+    let camera = || state.camera.ok_or("the camera isn't known");
     let here = || {
         state
             .position
@@ -5238,7 +5225,7 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
     if on("player-path") {
         let here = here()?;
         let (origin_x, origin_y) = scene_origin(&here);
-        if let Some((tile, _)) = hovered_tile(pid, scene_tile(&here))? {
+        if let Some((tile, _)) = hovered_tile(pid, &camera()?)? {
             let to = [origin_x + tile[0], origin_y + tile[1]];
             if let Ok(route) = scene_route(pid, [here.x, here.y], to, None) {
                 let running = varp_value(pid, ipc::state::varp::RUN)?.is_some_and(|v| v == 1);
@@ -5294,7 +5281,7 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
         );
     }
     if on("camera") {
-        let camera = state.camera.ok_or("the camera isn't known")?;
+        let camera = camera()?;
         panel(
             &mut plan,
             vec![
@@ -5312,7 +5299,7 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
     if on("movement-flags") || on("tile-location") {
         let here = here()?;
         let (origin_x, origin_y) = scene_origin(&here);
-        if let Some((tile, cursor)) = hovered_tile(pid, scene_tile(&here))? {
+        if let Some((tile, cursor)) = hovered_tile(pid, &camera()?)? {
             plan.path(&tile_corners(tile), HOVER_COLOR, true);
             let (x, y) = (origin_x + tile[0], origin_y + tile[1]);
             let mut lines = Vec::new();

@@ -44,14 +44,14 @@ pub fn on_frame(offset: (i32, i32)) {
 
 unsafe extern "system" fn draw(app: u64, delta: f32) {
     let _call = HookCall::enter();
-    DRAW.get().unwrap().call(app, delta);
     note_game_thread();
+    let _ = catch_unwind(super::hider::on_frame);
+    DRAW.get().unwrap().call(app, delta);
     let offset = (
         OFFSET_X.load(Ordering::Relaxed),
         OFFSET_Y.load(Ordering::Relaxed),
     );
     on_frame(offset);
-    let _ = catch_unwind(super::hider::on_frame);
 }
 
 unsafe fn hook_draw(app: u64) {

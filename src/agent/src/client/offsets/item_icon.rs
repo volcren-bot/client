@@ -4,7 +4,7 @@ const COLOURS: [&str; 3] = ["<col=ffff00>", "<col=ffffff>", "<col=00ff80>"];
 const THOUSANDS: u64 = 100_000;
 const MILLIONS: u64 = 10_000_000;
 
-fn functions_naming(pe: &Pe, strings: &[HashSet<u32>]) -> Vec<HashSet<(u32, u32)>> {
+pub(super) fn functions_naming(pe: &Pe, strings: &[HashSet<u32>]) -> Vec<HashSet<(u32, u32)>> {
     let mut found = vec![HashSet::new(); strings.len()];
     for (rva, data) in pe.code_sections() {
         for (offset, window) in data.windows(7).enumerate() {

@@ -73,8 +73,6 @@ pub const fn image_fits(width: i32, height: i32) -> bool {
 
 pub const OVERLAY_SLOTS: usize = 2;
 
-pub const MASK_RECTS: usize = 32;
-
 const UI_ALPHA_BIT: u8 = 1;
 
 pub const fn tag_alpha(alpha: u8, ui: bool) -> u8 {

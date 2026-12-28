@@ -768,7 +768,7 @@ pub struct Hitsplat {
 }
 
 const ACTOR_HITSPLATS: u64 = 0x358;
-const ACTOR_OVERHEAD_TEXT: u64 = 0x2d8;
+pub const ACTOR_OVERHEAD_TEXT: u64 = 0x2d8;
 const HITSPLAT_SIZE: u64 = 12;
 const HITSPLAT_SLOTS: u64 = 4;
 

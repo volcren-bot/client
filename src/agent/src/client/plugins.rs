@@ -32,7 +32,7 @@ pub use external::{close as close_external, create as create_external};
 pub use game::{take_int, take_text};
 pub use hand::{is_press, packed};
 pub use loot::CHOICES as LOOT_CHOICES;
-pub use renderer::hidden_names;
+pub use renderer::{category, hidden_labels, hidden_names};
 pub use strip::{
     after_scripts, hook, keeps_user_drag, on_script, on_script_mouse, on_user_mouse, unhook,
 };

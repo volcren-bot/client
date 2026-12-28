@@ -14,10 +14,17 @@ use ipc::{
     state::{game_state, part, Layout},
 };
 
+use retour::GenericDetour;
+
 use super::{
+    detour,
     lower_planes::{self, LowerPlanes},
+    minimap,
     offsets::{loc_kind, Hider},
     own::{OwnMemory, LAYOUT},
+    plugins::{category, hidden_labels},
+    saved::{Saved, Stored},
+    unload::HookCall,
 };
 
 pub mod hide {
@@ -46,7 +53,16 @@ pub mod hide {
     pub const LOWER_PLANES: u64 = 1 << 22;
     pub const GROUND_DETAIL: u64 = 1 << 23;
     pub const GROUND: u64 = 1 << 24;
-    pub const ALL: u64 = (1 << 25) - 1;
+    pub const MINIMAP: u64 = 1 << 25;
+    pub const MINIMAP_ICONS: u64 = 1 << 26;
+    pub const MINIMAP_OBJECTS: u64 = 1 << 27;
+    pub const MINIMAP_NPCS: u64 = 1 << 28;
+    pub const MINIMAP_PLAYERS: u64 = 1 << 29;
+    pub const MINIMAP_ITEMS: u64 = 1 << 30;
+    pub const MINIMAP_OVERLAYS: u64 = 1 << 31;
+    pub const MINIMAP_UNDERLAYS: u64 = 1 << 32;
+    pub const ALL_MINIMAP: u64 = ALL & !((1 << 25) - 1);
+    pub const ALL: u64 = (1 << 33) - 1;
 }
 
 const THRALLS: [i32; 18] = [
@@ -84,6 +100,8 @@ const ENTITY_SIZE: usize = 32;
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 type Predicate = unsafe extern "system" fn(*const u8) -> u8;
+type QueueText = unsafe extern "system" fn(u64, u64, u64, u8);
+type DrawSpotAnims = unsafe extern "system" fn(u64, u64, u64, u64, i32, u64);
 
 struct Rule {
     hider: Hider,
@@ -109,11 +127,36 @@ impl Tracked {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Choice(u64);
+
+impl Stored for Choice {
+    const FILE: &'static str = "renderer.txt";
+    const DEFAULT: Self = Self(0);
+
+    fn to_text(self) -> String {
+        hidden_labels(self.0)
+            .map(|label| format!("{label}\n"))
+            .collect()
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        Some(Self(
+            text.lines()
+                .filter_map(category)
+                .fold(0, |all, bit| all | bit),
+        ))
+    }
+}
+
 static RULE: OnceLock<Rule> = OnceLock::new();
 static MASK: AtomicU64 = AtomicU64::new(0);
+static CHOICE: Saved<Choice> = Saved::new();
 static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
+static QUEUE_TEXT: OnceLock<GenericDetour<QueueText>> = OnceLock::new();
+static DRAW_SPOT_ANIMS: OnceLock<GenericDetour<DrawSpotAnims>> = OnceLock::new();
 
 pub fn set_rule(module_base: u64, hider: Hider) {
     let at = |rva: u32| unsafe { std::mem::transmute::<u64, Predicate>(module_base + rva as u64) };
@@ -127,6 +170,72 @@ pub fn set_rule(module_base: u64, hider: Hider) {
         local_follower: at(hider.local_follower),
         dead: at(hider.dead),
     });
+}
+
+pub unsafe fn hook_overhead_text(module_base: u64, queue: u32) {
+    let Some(detour) = detour::create::<QueueText>(
+        module_base + queue as u64,
+        queue_text,
+        "overhead text queue",
+    ) else {
+        return;
+    };
+    detour::enable(
+        QUEUE_TEXT.get_or_init(|| detour),
+        "overhead text hook",
+        "Overhead text hooked",
+    );
+}
+
+pub unsafe fn unhook() {
+    detour::disable(QUEUE_TEXT.get(), "overhead text hook", None);
+    detour::disable(DRAW_SPOT_ANIMS.get(), "actor spot animation hook", None);
+}
+
+pub unsafe fn hook_actor_spot_anims(module_base: u64, draw: u32) {
+    let Some(detour) = detour::create::<DrawSpotAnims>(
+        module_base + draw as u64,
+        draw_spot_anims,
+        "actor spot animation draw",
+    ) else {
+        return;
+    };
+    detour::enable(
+        DRAW_SPOT_ANIMS.get_or_init(|| detour),
+        "actor spot animation hook",
+        "Actor spot animations hooked",
+    );
+}
+
+unsafe extern "system" fn draw_spot_anims(
+    client: u64,
+    view: u64,
+    actor: u64,
+    tint: u64,
+    height: i32,
+    tag: u64,
+) {
+    let _call = HookCall::enter();
+    let hidden = mask() & hide::SPOT_ANIMS != 0
+        || RULE
+            .get()
+            .is_some_and(|rule| *((actor + rule.hider.hidden as u64) as *const u8) != 0);
+    if !hidden {
+        DRAW_SPOT_ANIMS
+            .get()
+            .unwrap()
+            .call(client, view, actor, tint, height, tag);
+    }
+}
+
+unsafe extern "system" fn queue_text(client: u64, actor: u64, point: u64, player: u8) {
+    let _call = HookCall::enter();
+    let shown = RULE
+        .get()
+        .is_none_or(|rule| *((actor + rule.hider.shows_2d as u64) as *const u8) != 0);
+    if shown {
+        QUEUE_TEXT.get().unwrap().call(client, actor, point, player);
+    }
 }
 
 fn ask(rule: &Rule, predicate: Predicate, index: i32) -> bool {
@@ -308,15 +417,13 @@ fn apply(
     for (&address, &reason) in wanted {
         let flag = address + field as u64;
         match (reason != 0, tracked.contains_key(&address)) {
-            (true, true) => {
-                tracked.insert(address, reason);
-            }
-            (true, false) => {
+            (true, ours) => {
                 let mut current = [0];
-                if memory.read(flag, &mut current)
-                    && current[0] == shown_value
-                    && memory.write(flag, &[hidden_value])
-                {
+                if !memory.read(flag, &mut current) {
+                    continue;
+                }
+                let written = current[0] == shown_value && memory.write(flag, &[hidden_value]);
+                if ours || written {
                     tracked.insert(address, reason);
                 }
             }
@@ -341,23 +448,52 @@ pub fn supported() -> u64 {
         ),
         (super::ground::available(), hide::GROUND),
     ];
+    let minimap = hide::ALL_MINIMAP & !minimap::supported();
     optional
         .into_iter()
         .filter(|(available, _)| !available)
-        .fold(hide::ALL, |all, (_, bit)| all & !bit)
+        .fold(hide::ALL & !minimap, |all, (_, bit)| all & !bit)
 }
 
 pub fn mask() -> u64 {
-    MASK.load(Ordering::Acquire)
+    if STOPPING.load(Ordering::Acquire) {
+        0
+    } else {
+        MASK.load(Ordering::Acquire)
+    }
 }
 
 pub fn toggle(bit: u64) {
-    MASK.fetch_xor(bit & hide::ALL, Ordering::AcqRel);
+    let bit = bit & hide::ALL;
+    let hidden = MASK.fetch_xor(bit, Ordering::AcqRel) & bit == 0;
+    CHOICE.change(|choice| {
+        choice.0 = if hidden {
+            choice.0 | bit
+        } else {
+            choice.0 & !bit
+        }
+    });
+}
+
+pub fn load() {
+    CHOICE.load();
+    MASK.store(CHOICE.get().0, Ordering::Release);
+}
+
+pub fn save_when_settled() {
+    CHOICE.save_when_settled();
+}
+
+pub fn save() {
+    CHOICE.save();
 }
 
 pub fn on_frame() {
     let stopping = STOPPING.load(Ordering::Acquire);
-    let mask = if stopping { 0 } else { self::mask() };
+    let mask = self::mask();
+    if let Some(layout) = LAYOUT.get() {
+        minimap::on_frame(layout, mask);
+    }
     let Some(rule) = RULE.get() else {
         return;
     };
@@ -402,7 +538,10 @@ pub fn on_frame() {
         }
     }
     if stopping {
-        STOPPED.store(tracked.shows_everything(), Ordering::Release);
+        STOPPED.store(
+            tracked.shows_everything() && minimap::shows_everything(),
+            Ordering::Release,
+        );
     }
 }
 
@@ -430,7 +569,8 @@ pub fn stop() {
     let idle = TRACKED
         .lock()
         .map(|tracked| tracked.as_ref().is_none_or(Tracked::shows_everything))
-        .unwrap_or(true);
+        .unwrap_or(true)
+        && minimap::shows_everything();
     if idle || !super::frame::active() {
         return;
     }
@@ -442,5 +582,52 @@ pub fn stop() {
             return;
         }
         sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicU8;
+
+    use super::*;
+
+    #[test]
+    fn a_flag_the_client_reset_is_hidden_again_and_restored() {
+        let flag = Box::new(AtomicU8::new(0));
+        let address = flag.as_ptr() as u64;
+        let mut tracked = HashMap::new();
+        let mut frame = |reason: u64| {
+            let wanted = HashMap::from([(address, reason)]);
+            apply(&mut tracked, &wanted, 0, 1, hide::OTHERS);
+            flag.load(Ordering::Relaxed)
+        };
+        assert_eq!(frame(hide::OTHERS), 1);
+        flag.store(0, Ordering::Relaxed);
+        assert_eq!(frame(hide::OTHERS), 1);
+        assert_eq!(frame(0), 0);
+    }
+
+    #[test]
+    fn every_choice_survives_a_save() {
+        for mask in [0, hide::OTHERS_2D | hide::GROUND, hide::ALL] {
+            let choice = Choice(mask);
+            assert_eq!(Choice::from_text(&choice.to_text()), Some(choice));
+        }
+        assert_eq!(
+            Choice::from_text("Others\nGone box\n"),
+            Some(Choice(hide::OTHERS))
+        );
+    }
+
+    #[test]
+    fn a_flag_the_client_hid_itself_is_left_alone() {
+        let flag = Box::new(AtomicU8::new(1));
+        let address = flag.as_ptr() as u64;
+        let mut tracked = HashMap::new();
+        for reason in [hide::OTHERS, 0] {
+            let wanted = HashMap::from([(address, reason)]);
+            apply(&mut tracked, &wanted, 0, 1, hide::OTHERS);
+        }
+        assert_eq!(flag.load(Ordering::Relaxed), 1);
     }
 }

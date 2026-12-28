@@ -11,7 +11,9 @@ use windows::{
 use ipc::{unload_event_name, work_event_name, worker_reply_event_name};
 
 use super::windows::wide;
-use crate::client::{cursor::CURSOR, input_block::BLOCK, plugins::LOOT_CHOICES, unload::unload};
+use crate::client::{
+    cursor::CURSOR, hider, input_block::BLOCK, plugins::LOOT_CHOICES, unload::unload,
+};
 
 const SAVE_CHECK: Duration = Duration::from_millis(500);
 
@@ -50,6 +52,7 @@ impl Events {
             CURSOR.save_when_settled();
             BLOCK.save_when_settled();
             LOOT_CHOICES.save_when_settled();
+            hider::save_when_settled();
         }
     }
 }

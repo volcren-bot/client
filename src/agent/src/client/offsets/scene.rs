@@ -240,6 +240,45 @@ fn sets_lowest_plane(pe: &Pe, rva: u32, scene: &Scene) -> Option<u32> {
         .then_some(field)
 }
 
+fn tile_entry_register(i: &Instruction) -> Option<Register> {
+    (i.mnemonic() == Mnemonic::Mov
+        && i.op0_kind() == OpKind::Register
+        && i.op1_kind() == OpKind::Memory
+        && i.memory_index() != Register::None
+        && i.memory_index_scale() == 8
+        && i.memory_displacement64() == 8)
+        .then(|| i.op0_register())
+}
+
+fn tests_pointer(i: &Instruction, register: Register) -> bool {
+    i.mnemonic() == Mnemonic::Test && i.op0_register() == register && i.op1_register() == register
+}
+
+pub fn find_tile_below(pe: &Pe, scene: &Scene, item_pile: u32) -> Result<u32, ScanError> {
+    let mut found = Vec::new();
+    for (begin, end) in functions_with_dword(pe, scene.tiles) {
+        let instrs = function_instrs(pe, begin, end);
+        for w in instrs.windows(5) {
+            let Some(tile) = tile_entry_register(&w[0]) else {
+                continue;
+            };
+            let Some((below, base, field)) = mem_load(&w[3], 8) else {
+                continue;
+            };
+            if tests_pointer(&w[1], tile)
+                && w[2].mnemonic() == Mnemonic::Je
+                && base == tile
+                && w[3].memory_index() == Register::None
+                && tests_pointer(&w[4], below)
+                && field > item_pile
+            {
+                found.push(field);
+            }
+        }
+    }
+    one(found)
+}
+
 pub fn find_lowest_plane(pe: &Pe, scene: &Scene) -> Result<u32, ScanError> {
     one(pe
         .functions

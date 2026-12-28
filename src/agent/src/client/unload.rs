@@ -45,6 +45,7 @@ pub unsafe fn unload(events: &[HANDLE]) {
     super::cursor::CURSOR.save();
     super::input_block::BLOCK.save();
     super::plugins::LOOT_CHOICES.save();
+    super::hider::save();
     super::proxy::stop();
     super::hider::stop();
     super::drawn::stop();
@@ -59,7 +60,6 @@ pub unsafe fn unload(events: &[HANDLE]) {
 
     super::proxy::close();
     super::definitions::stop();
-    super::interface_mask::stop();
     super::world_shapes::close();
     super::plugins::close_external();
     super::packets::close();

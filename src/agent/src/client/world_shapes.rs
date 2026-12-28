@@ -29,11 +29,10 @@ use windows::{
 };
 
 use super::{
-    graphics::{draw_world, Atlas, WorldVertex},
+    graphics::{draw_world, Atlas, Layer, WorldVertex},
     own::{OwnMemory, LAYOUT},
     writer::Writer,
 };
-use decode::interface_mask::Rect;
 
 const LABEL_SCALE: i32 = 2;
 const LABEL_SHADOW: [u8; 3] = [0, 0, 0];
@@ -241,19 +240,20 @@ pub fn refresh() -> bool {
     .unwrap_or(false)
 }
 
-pub fn draw(viewport: [i32; 4], mask: &[Rect]) {
+pub fn draw(viewport: [i32; 4], layer: Layer) {
     let Some(layout) = LAYOUT.get() else { return };
     with_state(|state| {
         if state.channels.iter().all(|c| c.shapes.is_empty()) {
             return;
         }
-        let world = world_mesh(state, layout);
-        let screen = screen_mesh(state);
+        let mesh = match layer {
+            Layer::World => world_mesh(state, layout),
+            Layer::Ui => Some(screen_mesh(state)),
+        };
         let atlas = state.glyphs.as_ref().map_or(&state.solid, |g| &g.atlas);
-        if let Some(world) = world {
-            draw_world(viewport, &world.vertices, atlas, mask);
+        if let Some(mesh) = mesh {
+            draw_world(viewport, &mesh.vertices, atlas);
         }
-        draw_world(viewport, &screen.vertices, atlas, &[]);
     });
 }
 

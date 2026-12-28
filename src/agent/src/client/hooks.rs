@@ -1,4 +1,3 @@
-use gl::{CURRENT_PROGRAM, VERTEX_ARRAY_BINDING};
 use retour::GenericDetour;
 use std::{
     ffi::c_void,
@@ -38,25 +37,26 @@ use windows::{
 
 use super::cursor::Style;
 use super::graphics::{
-    draw_cursor, draw_overlay, load_opengl_extensions, read_frame, release_frame_buffers,
-    restore_state,
+    draw_cursor, draw_overlay, keeping_state, load_opengl_extensions, read_frame,
+    release_frame_buffers, Layer,
 };
 use super::input_block::{Block, BLOCK};
 use super::offsets::{
     find_actor_lists, find_actor_names, find_actor_path, find_actor_position,
-    find_animation_height, find_appearance_decoder, find_camera, find_chat, find_client,
-    find_collision_maps, find_component_fields, find_component_invalidate, find_component_sprite,
-    find_decoration_layout, find_destination, find_follower_filter, find_frame,
-    find_game_object_layout, find_game_state, find_ground, find_ground_item_ownership,
-    find_ground_items, find_hider, find_instance_flag, find_interfaces, find_item_containers,
-    find_item_icon, find_item_pile, find_item_setter, find_loc_animation, find_loc_configs,
-    find_local_player, find_local_projection, find_login_panel, find_login_provider,
-    find_lowest_plane, find_menu, find_menu_click, find_menu_editor, find_menu_filters,
-    find_menu_layout, find_menu_open, find_menu_order, find_menu_settings, find_menu_swaps,
-    find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons, find_npc_model,
-    find_packet_layouts, find_packet_names, find_packets, find_projectiles, find_projection,
-    find_render, find_run_energy, find_scene, find_script_lookup, find_script_runs, find_selection,
-    find_skills, find_spot_anims, find_sprite_lookup, find_tick_count, find_varc_setters,
+    find_actor_spot_anims, find_animation_height, find_appearance_decoder, find_camera, find_chat,
+    find_client, find_collision_maps, find_component_fields, find_component_invalidate,
+    find_component_sprite, find_decoration_layout, find_destination, find_follower_filter,
+    find_frame, find_game_object_layout, find_game_state, find_ground, find_ground_item_ownership,
+    find_ground_items, find_hider, find_instance_flag, find_interface_paint, find_interfaces,
+    find_item_containers, find_item_icon, find_item_pile, find_item_setter, find_loc_animation,
+    find_loc_configs, find_local_player, find_local_projection, find_login_panel,
+    find_login_provider, find_lowest_plane, find_menu, find_menu_click, find_menu_editor,
+    find_menu_filters, find_menu_layout, find_menu_open, find_menu_order, find_menu_settings,
+    find_menu_swaps, find_minimap, find_minimap_draw, find_model_faces, find_model_vertices,
+    find_npc_head_icons, find_npc_model, find_overhead_text, find_packet_layouts,
+    find_packet_names, find_packets, find_projectiles, find_projection, find_render,
+    find_run_energy, find_scene, find_script_lookup, find_script_runs, find_selection, find_skills,
+    find_spot_anims, find_sprite_lookup, find_tick_count, find_tile_below, find_varc_setters,
     find_varcs, find_varps, find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError,
     World,
 };
@@ -343,13 +343,43 @@ unsafe extern "system" fn hooked_wgl_swap_buffers(hdc: HDC) -> BOOL {
     presented
 }
 
+fn draw_overlay_layer(viewport: [i32; 4], layer: Layer) {
+    let overlay = {
+        let memory = memory_manager();
+        (memory.overlay_mode() != overlay_mode::OFF
+            && OVERLAY_OWNER
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .alive(memory.overlay_writer()))
+        .then(|| {
+            let serial = memory.overlay_serial();
+            let slot = serial as usize & 1;
+            (memory.overlay_ptr(slot), memory.overlay_size(slot), serial)
+        })
+    };
+    if let Some((overlay, [width, height], serial)) = overlay {
+        if image_fits(width, height) {
+            let overlay = unsafe { std::slice::from_raw_parts(overlay, IMAGE_DATA_SIZE) };
+            draw_overlay(viewport, overlay, [width, height], serial, layer);
+        }
+    }
+}
+
+pub fn paint_world_layer(viewport: [i32; 4]) {
+    if !unsafe { load_opengl_extensions() } {
+        return;
+    }
+    keeping_state(viewport, || {
+        if super::world_shapes::refresh() {
+            super::world_shapes::draw(viewport, Layer::World);
+        }
+        draw_overlay_layer(viewport, Layer::World);
+    });
+}
+
 unsafe fn draw_frame() {
     let mut viewport = [0; 4];
     glGetIntegerv(GL_VIEWPORT, viewport.as_mut_ptr());
-    let mut prev_program: i32 = 0;
-    let mut prev_vao: i32 = 0;
-    glGetIntegerv(CURRENT_PROGRAM, &mut prev_program);
-    glGetIntegerv(VERTEX_ARRAY_BINDING, &mut prev_vao);
     let [offset_x, offset_y, width, height] = viewport;
 
     let mut client_rect = RECT::default();
@@ -358,6 +388,7 @@ unsafe fn draw_frame() {
     let window_height = client_rect.bottom - client_rect.top;
     let offset_y_top_down = window_height - offset_y - height;
 
+    super::interface_paint::set_viewport(viewport);
     super::frame::set_viewport_offset(offset_x, offset_y_top_down);
     if !super::frame::active() {
         super::frame::on_frame((offset_x, offset_y_top_down));
@@ -365,25 +396,11 @@ unsafe fn draw_frame() {
 
     let fits = image_fits(width, height);
     let cursor = super::cursor::CURSOR.get();
-    let (mouse, dest, overlay) = {
+    let (mouse, dest) = {
         let mem_manager = memory_manager();
         mem_manager.set_viewport(offset_x, offset_y, width, height, window_height);
-        let overlay = (mem_manager.overlay_mode() != overlay_mode::OFF
-            && OVERLAY_OWNER
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .alive(mem_manager.overlay_writer()))
-        .then(|| {
-            let serial = mem_manager.overlay_serial();
-            let slot = serial as usize & 1;
-            let size = mem_manager.overlay_size(slot);
-            (mem_manager.overlay_ptr(slot), size, serial)
-        })
-        .filter(|&(_, [painted_width, painted_height], _)| {
-            image_fits(painted_width, painted_height)
-        });
         let dest = (fits && mem_manager.capture_enabled()).then(|| mem_manager.image_ptr());
-        (mem_manager.get_mouse_position(), dest, overlay)
+        (mem_manager.get_mouse_position(), dest)
     };
 
     if !load_opengl_extensions() {
@@ -398,29 +415,24 @@ unsafe fn draw_frame() {
             None => release_frame_buffers(),
         }
 
-        let world = super::world_shapes::refresh();
-        super::interface_mask::want((overlay.is_some() || world).then_some([width, height]));
-        if world {
-            super::interface_mask::with_current(|mask| super::world_shapes::draw(viewport, mask));
+        if !super::interface_paint::hooked() {
+            paint_world_layer(viewport);
         }
-        if let Some((overlay, size, serial)) = overlay {
-            let overlay = unsafe { std::slice::from_raw_parts(overlay, IMAGE_DATA_SIZE) };
-            super::interface_mask::with_current(|mask| {
-                draw_overlay(viewport, overlay, size, serial, mask)
-            });
-        }
+        keeping_state(viewport, || {
+            super::world_shapes::draw(viewport, Layer::Ui);
+            draw_overlay_layer(viewport, Layer::Ui);
 
-        if cursor.style != Style::Off
-            && mouse.0 != ipc::MOUSE_UNSEEN
-            && mouse.1 != ipc::MOUSE_UNSEEN
-        {
-            let (mouse_x, mouse_y) = (mouse.0 - offset_x, mouse.1 - offset_y_top_down);
-            if mouse_x > -1 && mouse_y > -1 && mouse_x < width && mouse_y < height {
-                draw_cursor(mouse_x, mouse_y, width, height, cursor);
+            if cursor.style != Style::Off
+                && mouse.0 != ipc::MOUSE_UNSEEN
+                && mouse.1 != ipc::MOUSE_UNSEEN
+            {
+                let (mouse_x, mouse_y) = (mouse.0 - offset_x, mouse.1 - offset_y_top_down);
+                if mouse_x > -1 && mouse_y > -1 && mouse_x < width && mouse_y < height {
+                    draw_cursor(mouse_x, mouse_y, width, height, cursor);
+                }
             }
-        }
+        });
     });
-    restore_state(prev_program, prev_vao);
 }
 
 unsafe fn hook_wgl_swap_buffers() {
@@ -465,6 +477,7 @@ pub unsafe fn unhook_all() {
     super::focus::unhook();
     unhook_wndproc();
     unhook_wgl_swap_buffers();
+    super::interface_paint::unhook();
     super::frame::unhook();
     super::plugins::unhook();
     super::name::unhook_decoder();
@@ -475,6 +488,8 @@ pub unsafe fn unhook_all() {
     super::item_log::unhook();
     super::drawn::unhook();
     super::ground::unhook();
+    super::hider::unhook();
+    super::minimap::unhook();
 }
 
 pub(super) unsafe fn client_image<'a>() -> Option<&'a [u8]> {
@@ -1065,6 +1080,8 @@ unsafe fn find_offsets() {
         );
         let item_pile =
             decoration.and_then(|d| found("Item pile", guarded(|| find_item_pile(pe, &d))));
+        let below = item_pile
+            .and_then(|pile| found("Tile below", guarded(|| find_tile_below(pe, &scene, pile))));
         if let Some(game) = game {
             let configs = found(
                 "Loc configs",
@@ -1077,6 +1094,7 @@ unsafe fn find_offsets() {
                 configs,
                 plane: projection.plane,
                 item_pile,
+                below,
                 animation: found("Loc animation", guarded(|| find_loc_animation(pe))),
             });
         }
@@ -1115,9 +1133,40 @@ unsafe fn find_offsets() {
     }
     if let Some(rule) = found("Hider", guarded(|| find_hider(pe))) {
         super::hider::set_rule(module_base, rule);
+        if let Some(queue) = found("Overhead text", guarded(|| find_overhead_text(pe))) {
+            super::hider::hook_overhead_text(module_base, queue);
+        }
+        if let Some(draw) = spot_anims.and_then(|spots| {
+            found(
+                "Actor spot animations",
+                guarded(|| find_actor_spot_anims(pe, spots.cycle)),
+            )
+        }) {
+            super::hider::hook_actor_spot_anims(module_base, draw);
+        }
+        if let Some((m, (scene, local))) = minimap.zip(scene.zip(local_projection)) {
+            let (tile_paint, tile_model) = (local.tile_paint, local.tile_model);
+            if let Some(draw) = found(
+                "Minimap draw",
+                guarded(|| find_minimap_draw(pe, m.zoom, tile_paint, tile_model)),
+            ) {
+                super::minimap::hook(
+                    module_base,
+                    super::minimap::Rule {
+                        draw,
+                        scene,
+                        tile_paint,
+                        tile_model,
+                    },
+                );
+            }
+        }
     }
     if let Some(rule) = found("Frame", guarded(|| find_frame(pe))) {
         super::frame::hook(module_base, image.len() as u64, rule);
+    }
+    if let Some(paint) = found("Interface paint", guarded(|| find_interface_paint(pe))) {
+        super::interface_paint::hook(module_base + paint as u64);
     }
     set_found(
         layout.has(part::GAME_STATE | part::TICK_COUNT | part::PLAYER | part::SKILLS | part::VARPS),
@@ -1139,6 +1188,7 @@ pub unsafe extern "system" fn start(lparam: *mut c_void) -> u32 {
         super::cursor::CURSOR.load();
         super::input_block::BLOCK.load();
         super::plugins::LOOT_CHOICES.load();
+        super::hider::load();
         let _ = MEMORY_MANAGER.set(Mutex::new(MemoryManager::create_map(pid)));
         super::world_shapes::create(pid);
         super::plugins::create_external(pid);

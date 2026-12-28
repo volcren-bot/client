@@ -1,3 +1,5 @@
+use decode::world::ACTOR_OVERHEAD_TEXT;
+
 use super::*;
 
 const RENDER_3D: &str = "render3D";
@@ -12,6 +14,11 @@ const LOCAL_FOLLOWER: &str = "isLocalFollower";
 const DEAD: &str = "isDead";
 const SETTER_LIMIT: usize = 40;
 const HEAD_LIMIT: usize = 6;
+const MAX_OVERHEAD_TEXTS: u32 = 50;
+const MAX_TEXT_FUNCTION: u32 = 0x400;
+const SPOT_ANIM_ENTRY: u32 = 0x18;
+const MAX_SPOT_ANIM_FUNCTION: u32 = 0x400;
+const SPOT_ANIM_HEAD: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hider {
@@ -142,6 +149,87 @@ pub fn find_hider(pe: &Pe) -> Result<Hider, ScanError> {
     })
 }
 
+fn queues_overhead_text(instrs: &[Instruction]) -> bool {
+    let reads_text = instrs.iter().any(|i| {
+        i.mnemonic() == Mnemonic::Lea
+            && i.memory_base() == Register::RDX
+            && i.memory_displacement64() == ACTOR_OVERHEAD_TEXT
+    });
+    let raises_point = instrs.iter().any(|i| {
+        i.mnemonic() == Mnemonic::Add
+            && i.op0_kind() == OpKind::Memory
+            && i.memory_base() == Register::R8
+            && i.memory_displacement64() == 4
+    });
+    let count = instrs.windows(2).find_map(|w| {
+        (w[0].mnemonic() == Mnemonic::Cmp
+            && w[0].op0_kind() == OpKind::Memory
+            && imm32(&w[0]) == Some(MAX_OVERHEAD_TEXTS)
+            && w[1].mnemonic() == Mnemonic::Jge)
+            .then(|| (w[0].memory_base(), w[0].memory_displacement64()))
+    });
+    reads_text
+        && raises_point
+        && count.is_some_and(|count| {
+            instrs.iter().any(|i| {
+                i.mnemonic() == Mnemonic::Inc
+                    && i.op0_kind() == OpKind::Memory
+                    && (i.memory_base(), i.memory_displacement64()) == count
+            })
+        })
+}
+
+pub fn find_overhead_text(pe: &Pe) -> Result<u32, ScanError> {
+    one(functions_with_dword(pe, ACTOR_OVERHEAD_TEXT as u32)
+        .into_iter()
+        .filter_map(|(begin, _)| chunk_root(pe, begin))
+        .filter(|&begin| queues_overhead_text(&whole_function(pe, begin, MAX_TEXT_FUNCTION)))
+        .collect())
+}
+
+fn actor_list(head: &[Instruction]) -> Option<Register> {
+    head.windows(2).find_map(|w| {
+        let [compare, jump] = w else { return None };
+        (compare.mnemonic() == Mnemonic::Cmp
+            && compare.op0_kind() == OpKind::Register
+            && compare.op1_kind() == OpKind::Register
+            && jump.mnemonic() == Mnemonic::Je)
+            .then_some(())?;
+        let field = |register: Register| {
+            head.iter()
+                .filter(|i| i.op0_kind() == OpKind::Register && i.op0_register() == register)
+                .find_map(|i| load_from(i, Register::R8))
+        };
+        let (next, end) = (compare.op0_register(), compare.op1_register());
+        (field(next)?.checked_add(8)? == field(end)?).then_some(next)
+    })
+}
+
+pub fn find_actor_spot_anims(pe: &Pe, cycle: u32) -> Result<u32, ScanError> {
+    one(pe
+        .functions
+        .iter()
+        .filter(|&&(begin, end)| {
+            let Some(next) = actor_list(&function_head(pe, begin, end, SPOT_ANIM_HEAD)) else {
+                return false;
+            };
+            let instrs = whole_function(pe, begin, MAX_SPOT_ANIM_FUNCTION);
+            let steps = instrs.iter().any(|i| {
+                i.mnemonic() == Mnemonic::Add
+                    && i.op0_register() == next
+                    && immediate(i) == Some(SPOT_ANIM_ENTRY as u64)
+            });
+            let waits_for_start = instrs.iter().any(|i| {
+                i.mnemonic() == Mnemonic::Cmp
+                    && i.is_ip_rel_memory_operand()
+                    && i.ip_rel_memory_address() == cycle as u64
+            });
+            steps && waits_for_start
+        })
+        .map(|&(begin, _)| begin)
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{for_each_archived_build, found};
@@ -170,6 +258,28 @@ mod tests {
                     build.display()
                 );
             }
+        });
+    }
+
+    #[test]
+    fn finds_overhead_text_in_archived_builds() {
+        for_each_archived_build(|build, pe| {
+            let queue = found("overhead text", build, find_overhead_text(pe));
+            if build.to_string_lossy().contains("osclient-243.1") {
+                assert_eq!(queue, 0x8aba0, "{}", build.display());
+            }
+        });
+    }
+
+    #[test]
+    fn finds_actor_spot_anims_in_archived_builds() {
+        for_each_archived_build(|build, pe| {
+            let cycle = found("spot animations", build, find_spot_anims(pe)).cycle;
+            found(
+                "actor spot animations",
+                build,
+                find_actor_spot_anims(pe, cycle),
+            );
         });
     }
 }

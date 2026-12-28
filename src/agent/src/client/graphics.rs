@@ -1,34 +1,38 @@
 use std::{
     ffi::{c_void, CStr},
     mem::replace,
+    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     ptr::{copy_nonoverlapping, null, null_mut},
     sync::{Mutex, OnceLock},
 };
 
 use super::cursor::{Cursor, Style};
-use decode::interface_mask::Rect;
 
 use gl::{
     types::{
         GLbitfield, GLchar, GLenum, GLfloat, GLint, GLintptr, GLsizei, GLsizeiptr, GLsync, GLuint,
         GLuint64, GLvoid,
     },
-    ALREADY_SIGNALED, ARRAY_BUFFER, ARRAY_BUFFER_BINDING, BGRA, BLEND, BLEND_DST, BLEND_SRC,
-    CLAMP_TO_EDGE, CONDITION_SATISFIED, CULL_FACE, DEPTH_TEST, FLOAT, FRAGMENT_SHADER, LINEAR,
+    ACTIVE_TEXTURE, ALREADY_SIGNALED, ARRAY_BUFFER, ARRAY_BUFFER_BINDING, BGRA, BLEND,
+    BLEND_DST_ALPHA, BLEND_DST_RGB, BLEND_SRC_ALPHA, BLEND_SRC_RGB, CLAMP_TO_EDGE, COLOR_WRITEMASK,
+    CONDITION_SATISFIED, CULL_FACE, CURRENT_PROGRAM, DEPTH_TEST, FLOAT, FRAGMENT_SHADER, LINEAR,
     MAP_COHERENT_BIT, MAP_PERSISTENT_BIT, MAP_READ_BIT, NEAREST, ONE_MINUS_SRC_ALPHA,
-    PIXEL_PACK_BUFFER, PIXEL_PACK_BUFFER_BINDING, POINTS, R8, RED, RGBA8, SCISSOR_TEST, SRC_ALPHA,
-    STREAM_DRAW, SYNC_FLUSH_COMMANDS_BIT, SYNC_GPU_COMMANDS_COMPLETE, TEXTURE0, TEXTURE_2D,
+    PIXEL_PACK_BUFFER, PIXEL_PACK_BUFFER_BINDING, PIXEL_UNPACK_BUFFER, PIXEL_UNPACK_BUFFER_BINDING,
+    POINTS, R8, RED, RGBA8, SCISSOR_TEST, SRC_ALPHA, STENCIL_TEST, STREAM_DRAW,
+    SYNC_FLUSH_COMMANDS_BIT, SYNC_GPU_COMMANDS_COMPLETE, TEXTURE0, TEXTURE_2D, TEXTURE_BINDING_2D,
     TEXTURE_MAG_FILTER, TEXTURE_MIN_FILTER, TEXTURE_WRAP_S, TEXTURE_WRAP_T, TRIANGLES,
-    TRIANGLE_STRIP, UNPACK_ALIGNMENT, UNPACK_ROW_LENGTH, UNSIGNED_BYTE, VERTEX_SHADER,
+    TRIANGLE_STRIP, UNPACK_ALIGNMENT, UNPACK_ROW_LENGTH, UNSIGNED_BYTE, VERTEX_ARRAY_BINDING,
+    VERTEX_SHADER, VIEWPORT,
 };
 
 use windows::{
     core::PCSTR,
     Win32::{
         Graphics::OpenGL::{
-            glBindTexture, glBlendFunc, glDeleteTextures, glDisable, glDrawArrays, glEnable,
-            glGenTextures, glGetIntegerv, glIsEnabled, glPixelStorei, glPointSize, glReadPixels,
-            glTexParameteri, glTexSubImage2D, glViewport, wglGetProcAddress,
+            glBindTexture, glBlendFunc, glColorMask, glDeleteTextures, glDisable, glDrawArrays,
+            glEnable, glGenTextures, glGetBooleanv, glGetIntegerv, glIsEnabled, glPixelStorei,
+            glPointSize, glReadPixels, glTexParameteri, glTexSubImage2D, glViewport,
+            wglGetProcAddress,
         },
         System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
     },
@@ -72,9 +76,9 @@ gl_functions! {
     gen_vertex_arrays = c"glGenVertexArrays": fn(GLsizei, *mut GLuint);
     uniform_2fv = c"glUniform2fv": fn(GLint, GLsizei, *const GLfloat);
     uniform_1i = c"glUniform1i": fn(GLint, GLint);
-    uniform_4iv = c"glUniform4iv": fn(GLint, GLsizei, *const GLint);
     tex_storage_2d = c"glTexStorage2D": fn(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
     active_texture = c"glActiveTexture": fn(GLenum);
+    blend_func_separate = c"glBlendFuncSeparate": fn(GLenum, GLenum, GLenum, GLenum);
     buffer_data = c"glBufferData": fn(GLenum, GLsizeiptr, *const GLvoid, GLenum);
     vertex_attrib_pointer = c"glVertexAttribPointer": fn(GLuint, GLint, GLenum, u8, GLsizei, *const GLvoid);
     enable_vertex_attrib_array = c"glEnableVertexAttribArray": fn(GLuint);
@@ -90,11 +94,71 @@ fn gl() -> &'static Gl {
     GL.get().unwrap()
 }
 
-pub fn restore_state(prev_program: i32, prev_vao: i32) {
+unsafe fn integer(name: GLenum) -> GLint {
+    let mut value = 0;
+    glGetIntegerv(name, &mut value);
+    value
+}
+
+const SWITCHES: [GLenum; 5] = [BLEND, CULL_FACE, DEPTH_TEST, SCISSOR_TEST, STENCIL_TEST];
+
+pub fn keeping_state(viewport: [i32; 4], draw: impl FnOnce()) {
     let gl = gl();
     unsafe {
-        (gl.use_program)(prev_program as GLuint);
-        (gl.bind_vertex_array)(prev_vao as GLuint);
+        let program = integer(CURRENT_PROGRAM);
+        let vao = integer(VERTEX_ARRAY_BINDING);
+        let buffer = integer(ARRAY_BUFFER_BINDING);
+        let unpack = integer(PIXEL_UNPACK_BUFFER_BINDING);
+        let blend = [
+            BLEND_SRC_RGB,
+            BLEND_DST_RGB,
+            BLEND_SRC_ALPHA,
+            BLEND_DST_ALPHA,
+        ]
+        .map(|name| integer(name) as GLenum);
+        let switches = SWITCHES.map(|capability| glIsEnabled(capability) != 0);
+        let mut colour_mask = [0; 4];
+        glGetBooleanv(COLOR_WRITEMASK, colour_mask.as_mut_ptr());
+        let mut previous_viewport = [0; 4];
+        glGetIntegerv(VIEWPORT, previous_viewport.as_mut_ptr());
+        let unit = integer(ACTIVE_TEXTURE);
+        (gl.active_texture)(TEXTURE0);
+        let texture = integer(TEXTURE_BINDING_2D);
+
+        let [x, y, width, height] = viewport;
+        glViewport(x, y, width, height);
+        (gl.bind_buffer)(PIXEL_UNPACK_BUFFER, 0);
+        for capability in SWITCHES {
+            glDisable(capability);
+        }
+        glEnable(BLEND);
+        glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
+        glColorMask(1, 1, 1, 1);
+
+        let drawn = catch_unwind(AssertUnwindSafe(draw));
+
+        for (capability, on) in SWITCHES.into_iter().zip(switches) {
+            match on {
+                true => glEnable(capability),
+                false => glDisable(capability),
+            }
+        }
+        let [red, green, blue, alpha] = colour_mask;
+        glColorMask(red, green, blue, alpha);
+        let [source, destination, source_alpha, destination_alpha] = blend;
+        (gl.blend_func_separate)(source, destination, source_alpha, destination_alpha);
+        (gl.active_texture)(TEXTURE0);
+        glBindTexture(TEXTURE_2D, texture as GLuint);
+        (gl.active_texture)(unit as GLenum);
+        (gl.bind_buffer)(PIXEL_UNPACK_BUFFER, unpack as GLuint);
+        (gl.bind_buffer)(ARRAY_BUFFER, buffer as GLuint);
+        (gl.bind_vertex_array)(vao as GLuint);
+        (gl.use_program)(program as GLuint);
+        let [x, y, width, height] = previous_viewport;
+        glViewport(x, y, width, height);
+        if let Err(panic) = drawn {
+            resume_unwind(panic);
+        }
     }
 }
 
@@ -287,20 +351,13 @@ const OVERLAY_FS: &CStr = c"
     in vec2 texCoord;
     out vec4 FragColor;
     uniform sampler2D screenTex;
-    layout(location = 0) uniform int maskCount;
-    layout(location = 1) uniform ivec4 maskRects[32];
+    layout(location = 0) uniform int uiLayer;
     void main() {
         ivec2 size = textureSize(screenTex, 0);
         ivec2 pixel = min(ivec2(vec2(texCoord.x, 1.0 - texCoord.y) * vec2(size)), size - 1);
         vec4 texel = texelFetch(screenTex, pixel, 0);
-        bool world = (int(round(texel.a * 255.0)) & 1) == 0;
-        if (world) {
-            for (int i = 0; i < maskCount; i++) {
-                ivec4 rect = maskRects[i];
-                if (all(greaterThanEqual(pixel, rect.xy)) && all(lessThan(pixel, rect.zw))) {
-                    discard;
-                }
-            }
+        if ((int(round(texel.a * 255.0)) & 1) != uiLayer) {
+            discard;
         }
         FragColor = texel;
     }";
@@ -348,12 +405,18 @@ fn init_gl_texture(width: i32, height: i32) -> GLuint {
     texture
 }
 
+#[derive(Clone, Copy)]
+pub enum Layer {
+    World,
+    Ui,
+}
+
 pub fn draw_overlay(
     [offset_x, offset_y, width, height]: [i32; 4],
     src: &[u8],
     [painted_width, painted_height]: [i32; 2],
     serial: u32,
-    mask: &[Rect],
+    layer: Layer,
 ) {
     let (shown_width, shown_height) = (painted_width.min(width), painted_height.min(height));
     if shown_width <= 0 || shown_height <= 0 {
@@ -401,29 +464,13 @@ pub fn draw_overlay(
         }
 
         (gl.use_program)(program);
-        let rects: Vec<[GLint; 4]> = mask.iter().map(|rect| rect.map(GLint::from)).collect();
-        (gl.uniform_1i)(0, rects.len() as GLint);
-        if !rects.is_empty() {
-            (gl.uniform_4iv)(1, rects.len() as GLsizei, rects.as_ptr().cast());
-        }
+        (gl.uniform_1i)(0, layer as GLint);
         (gl.active_texture)(TEXTURE0);
         glBindTexture(TEXTURE_2D, texture);
-
-        let blend_was_enabled = glIsEnabled(BLEND) != 0;
-        let mut prev_src = 0;
-        let mut prev_dst = 0;
-        glGetIntegerv(BLEND_SRC, &mut prev_src);
-        glGetIntegerv(BLEND_DST, &mut prev_dst);
-        glEnable(BLEND);
-        glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
 
         (gl.bind_vertex_array)(vao);
         glDrawArrays(TRIANGLE_STRIP, 0, 4);
 
-        glBlendFunc(prev_src as GLenum, prev_dst as GLenum);
-        if !blend_was_enabled {
-            glDisable(BLEND);
-        }
         glViewport(offset_x, offset_y, width, height);
     }
 }
@@ -500,11 +547,9 @@ const WORLD_VS: &CStr = c"
     layout(location = 1) in vec2 texel;
     layout(location = 2) in vec4 color;
     layout(location = 0) uniform vec2 viewport;
-    out vec2 pixel;
     out vec2 glyphTexel;
     out vec4 tint;
     void main() {
-        pixel = position;
         glyphTexel = texel;
         tint = color;
         gl_Position = vec4(position.x / viewport.x * 2.0 - 1.0, 1.0 - position.y / viewport.y * 2.0, 0.0, 1.0);
@@ -512,21 +557,11 @@ const WORLD_VS: &CStr = c"
 
 const WORLD_FS: &CStr = c"
     #version 460 core
-    in vec2 pixel;
     in vec2 glyphTexel;
     in vec4 tint;
     out vec4 FragColor;
     layout(location = 1) uniform sampler2D atlas;
-    layout(location = 2) uniform int maskCount;
-    layout(location = 3) uniform ivec4 maskRects[32];
     void main() {
-        ivec2 at = ivec2(floor(pixel));
-        for (int i = 0; i < maskCount; i++) {
-            ivec4 rect = maskRects[i];
-            if (all(greaterThanEqual(at, rect.xy)) && all(lessThan(at, rect.zw))) {
-                discard;
-            }
-        }
         if (texelFetch(atlas, ivec2(floor(glyphTexel)), 0).r < 0.5) {
             discard;
         }
@@ -616,31 +651,13 @@ unsafe fn bind_atlas(world: &mut WorldGl, atlas: &Atlas) {
     glPixelStorei(UNPACK_ALIGNMENT, alignment);
 }
 
-fn switch(capability: GLenum, on: bool) -> bool {
-    unsafe {
-        let was = glIsEnabled(capability) != 0;
-        match on {
-            true => glEnable(capability),
-            false => glDisable(capability),
-        }
-        was
-    }
-}
-
-pub fn draw_world(
-    [_, _, width, height]: [i32; 4],
-    vertices: &[WorldVertex],
-    atlas: &Atlas,
-    mask: &[Rect],
-) {
+pub fn draw_world([_, _, width, height]: [i32; 4], vertices: &[WorldVertex], atlas: &Atlas) {
     if vertices.is_empty() || width <= 0 || height <= 0 {
         return;
     }
     let gl = gl();
     let mut world = WORLD_GL.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
-        let mut prev_buffer = 0;
-        glGetIntegerv(ARRAY_BUFFER_BINDING, &mut prev_buffer);
         let world = world.get_or_insert_with(|| world_gl());
         (gl.use_program)(world.program);
         (gl.bind_vertex_array)(world.vao);
@@ -655,29 +672,6 @@ pub fn draw_world(
         );
         (gl.uniform_2fv)(0, 1, [width as f32, height as f32].as_ptr());
         (gl.uniform_1i)(1, 0);
-        let rects: Vec<[GLint; 4]> = mask.iter().map(|rect| rect.map(GLint::from)).collect();
-        (gl.uniform_1i)(2, rects.len() as GLint);
-        if !rects.is_empty() {
-            (gl.uniform_4iv)(3, rects.len() as GLsizei, rects.as_ptr().cast());
-        }
-
-        let mut prev_src = 0;
-        let mut prev_dst = 0;
-        glGetIntegerv(BLEND_SRC, &mut prev_src);
-        glGetIntegerv(BLEND_DST, &mut prev_dst);
-        let blend = switch(BLEND, true);
-        let cull = switch(CULL_FACE, false);
-        let depth = switch(DEPTH_TEST, false);
-        let scissor = switch(SCISSOR_TEST, false);
-        glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
-
         glDrawArrays(TRIANGLES, 0, vertices.len() as GLsizei);
-
-        glBlendFunc(prev_src as GLenum, prev_dst as GLenum);
-        switch(BLEND, blend);
-        switch(CULL_FACE, cull);
-        switch(DEPTH_TEST, depth);
-        switch(SCISSOR_TEST, scissor);
-        (gl.bind_buffer)(ARRAY_BUFFER, prev_buffer as GLuint);
     }
 }
