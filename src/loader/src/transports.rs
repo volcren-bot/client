@@ -136,6 +136,20 @@ const fn plain(x: i32, y: i32) -> Tile {
     Tile { x, y, plane: 0 }
 }
 
+struct Misplaced {
+    file: &'static str,
+    menu: &'static str,
+    wrong: Tile,
+    right: Tile,
+}
+
+const MISPLACED: &[Misplaced] = &[Misplaced {
+    file: "agility_shortcuts",
+    menu: "Jump-to Stepping stone 19042",
+    wrong: plain(3714, 2969),
+    right: plain(3715, 2969),
+}];
+
 const GUARDS: &[Guard] = &[Guard {
     menu: "Talk-to Haris 7985",
     quest: "Dragon Slayer I",
@@ -227,6 +241,15 @@ fn correct(file: &File, rows: &mut Vec<Transport>) {
         }
     }
     rows.extend(copies);
+    for fix in MISPLACED.iter().filter(|fix| fix.file == file.name) {
+        for row in rows.iter_mut().filter(|row| row.menu.trim() == fix.menu) {
+            for end in [&mut row.origin, &mut row.destination] {
+                if *end == Some(fix.wrong) {
+                    *end = Some(fix.right);
+                }
+            }
+        }
+    }
     if file.name == "transports" {
         add_guards(rows);
     }
@@ -715,6 +738,26 @@ mod tests {
                 let (_, skipped) = transports::parse_file(file.name, file.bundled).unwrap();
                 assert!(skipped.is_empty(), "{}: {skipped:?}", file.name);
             }
+        }
+    }
+
+    #[test]
+    fn misplaced_tiles_are_moved_at_both_ends() {
+        for fix in MISPLACED {
+            let file = FILES.iter().find(|f| f.name == fix.file).unwrap();
+            let Ok(Parsed::Transports(_, climbs)) = validate(file, file.bundled) else {
+                panic!("parses");
+            };
+            let ends = |tile: Tile| {
+                climbs
+                    .iter()
+                    .filter(|row| row.menu.trim() == fix.menu)
+                    .flat_map(|row| [row.origin, row.destination])
+                    .filter(|end| *end == Some(tile))
+                    .count()
+            };
+            assert_eq!(ends(fix.wrong), 0);
+            assert_eq!(ends(fix.right), 2);
         }
     }
 
