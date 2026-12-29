@@ -161,7 +161,12 @@ function Make.set_amount(amount: AmountArg): boolean
 			if not Make.set_amount("All") then
 				return false
 			end
-			return Make.set_amount(amount)
+			for _, a in ipairs(Make.amounts() or {}) do
+				if a.label == label then
+					return Make.set_amount(amount)
+				end
+			end
+			Log.log("Make", `the menu doesn't take an amount, so {amount} can't be set`)
 		end
 		return false
 	end

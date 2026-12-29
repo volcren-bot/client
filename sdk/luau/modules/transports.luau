@@ -2960,6 +2960,11 @@ function Transports.ride(choice: Choice): (boolean, boolean?)
 			end
 		end
 		table.sort(near, function(a: { npc: Host.Npc, gap: number }, b: { npc: Host.Npc, gap: number }): boolean
+			local a_named = string.find(t.menu, a.npc.name, 1, true) ~= nil
+			local b_named = string.find(t.menu, b.npc.name, 1, true) ~= nil
+			if a_named ~= b_named then
+				return a_named
+			end
 			return a.gap < b.gap
 		end)
 		for i = 1, math.min(#near, Transports.RIDE_NPC_LOOKS) do

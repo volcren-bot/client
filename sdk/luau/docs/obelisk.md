@@ -1,6 +1,6 @@
 # Obelisk
 
-The Wilderness obelisks: four stones around a 3 x 3 grid; activating one teleports everyone on the grid. A known landing needs "Set Destination" (Wilderness hard diary), a row of the list (group 947, the generic `menu_new` list), then "Teleport to Destination" from the grid; plain "Activate" is random, so the chooser skips the network without the diary. Another player activating first decides for everyone. House obelisks aren't supported.
+The Wilderness obelisks: four stones around a 3 x 3 grid; activating one teleports everyone on the grid. A known landing needs "Set Destination" (Wilderness hard diary), a row of the list (group 187 or 947, the generic lists `LISTS` holds, told apart from other menus by `TITLE_TEXT`), then "Teleport to Destination" from the grid; plain "Activate" is random, so the chooser skips the network without the diary. Another player activating first decides for everyone. House obelisks aren't supported.
 
 ```luau
 local Obelisk = require("@volcren/obelisk")
@@ -10,10 +10,11 @@ local Obelisk = require("@volcren/obelisk")
 
 Definition:
 ```luau
-Obelisk.GROUP = 947
-Obelisk.LIST = 9
-Obelisk.CLOSE = 3
-Obelisk.CLOSE_INDEX = 4
+Obelisk.LISTS = {
+	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
+	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
+}
+Obelisk.TITLE_TEXT = "Select Obelisk destination"
 Obelisk.OBJECT = "Obelisk"
 Obelisk.SET = "Set Destination"
 Obelisk.TELEPORT = "Teleport to Destination"
@@ -24,7 +25,7 @@ Obelisk.POLL_MS = 50
 Obelisk.SETTLE_MS = { 250, 500 }
 Obelisk.GRID_TIMEOUT_MS = 4000
 ```
-Widget ids, object name and options, stone search radius in tiles, open/close waits, poll rate, settle after opening, and the walk-back timeout.
+Widget ids of both lists, the title, object name and options, stone search radius in tiles, open/close waits, poll rate, settle after opening, and the walk-back timeout.
 
 ## Obelisk.Level
 

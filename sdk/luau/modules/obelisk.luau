@@ -13,10 +13,20 @@ local Widgets = require("@volcren/widgets")
 
 local Obelisk = {}
 
-Obelisk.GROUP = 947
-Obelisk.LIST = 9
-Obelisk.CLOSE = 3
-Obelisk.CLOSE_INDEX = 4
+export type List = {
+	group: number,
+	title: number,
+	title_index: number,
+	list: number,
+	close: number,
+	close_index: number?,
+}
+
+Obelisk.LISTS = {
+	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
+	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
+} :: { List }
+Obelisk.TITLE_TEXT = "Select Obelisk destination"
 Obelisk.OBJECT = "Obelisk"
 Obelisk.SET = "Set Destination"
 Obelisk.TELEPORT = "Teleport to Destination"
@@ -73,8 +83,21 @@ function Obelisk.stones(): { Loc }
 	return found
 end
 
+local function open_list(): List?
+	for _, list in ipairs(Obelisk.LISTS) do
+		if Toplevel.is_open(list.group) then
+			for _, child in ipairs(Host.widget_children(list.group, list.title) or {}) do
+				if child.index == list.title_index and child.text == Obelisk.TITLE_TEXT then
+					return list
+				end
+			end
+		end
+	end
+	return nil
+end
+
 function Obelisk.is_open(): boolean
-	return Toplevel.is_open(Obelisk.GROUP)
+	return open_list() ~= nil
 end
 
 function Obelisk.open(): boolean
@@ -93,11 +116,12 @@ function Obelisk.open(): boolean
 end
 
 function Obelisk.destinations(): { Destination }?
-	if not Obelisk.is_open() then
+	local list = open_list()
+	if list == nil then
 		return nil
 	end
 	local found: { Destination } = {}
-	for _, row in ipairs(Host.widget_children(Obelisk.GROUP, Obelisk.LIST) or {}) do
+	for _, row in ipairs(Host.widget_children(list.group, list.list) or {}) do
 		if row.kind == 4 and not row.hidden and row.text ~= nil then
 			local name = string.match(Chat.clean(row.text), "^%w+:%s*(.+)$")
 			if name ~= nil then
@@ -121,8 +145,16 @@ function Obelisk.select(level: Level): boolean
 end
 
 function Obelisk.close(): boolean
-	return Toplevel.close(Obelisk.GROUP, function(): Widget?
-		return Widgets.shown_child(Obelisk.GROUP, Obelisk.CLOSE, Obelisk.CLOSE_INDEX)
+	local list = open_list()
+	if list == nil then
+		return true
+	end
+	return Toplevel.close(list.group, function(): Widget?
+		if list.close_index == nil then
+			local button = Host.widget(list.group, list.close)
+			return if button ~= nil and not button.hidden then button else nil
+		end
+		return Widgets.shown_child(list.group, list.close, list.close_index)
 	end)
 end
 
