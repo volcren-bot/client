@@ -5,6 +5,8 @@ local sleep = Host.sleep
 local time = Host.time
 type Npc = Host.Npc
 type Tile = Host.Tile
+local DebugDraw = require("@volcren/debug_draw")
+local Draw = require("@volcren/draw")
 local Log = require("@volcren/log")
 local Player = require("@volcren/player")
 local Ticks = require("@volcren/ticks")
@@ -35,6 +37,11 @@ SafeSpot.ATTEMPTS = 3
 SafeSpot.WALK_TIMEOUT_MS = 10000
 SafeSpot.SETTLE_TIMEOUT_MS = 8000
 SafeSpot.POLL_MS = 50
+
+SafeSpot.WALK_COLOR = Draw.color(0, 229, 255, 255)
+SafeSpot.CHASE_COLOR = Draw.color(255, 145, 0, 255)
+SafeSpot.HELD_COLOR = Draw.color(0, 230, 118, 255)
+SafeSpot.REACHED_COLOR = Draw.color(255, 23, 68, 255)
 
 export type Grid = {
 	x: number,
@@ -646,6 +653,73 @@ function SafeSpot.trap(index: number, options: TrapOptions?): (Tile?, Chaser? | 
 		Ticks.wait(1)
 	end
 	return nil, failure
+end
+
+local LAYER = "safespot"
+
+type Shown = { index: number, x: number, y: number, tick: number? }
+local shown: Shown? = nil
+
+function SafeSpot.hide()
+	if shown then
+		shown = nil
+		DebugDraw.set(LAYER, nil)
+	end
+end
+
+local function trace(path: { Tile }, offset: number, color: Draw.Color)
+	for i = 2, #path do
+		local a, b = path[i - 1], path[i]
+		DebugDraw.line({ x = a.x + offset, y = a.y + offset }, { x = b.x + offset, y = b.y + offset }, color, 3)
+	end
+end
+
+function SafeSpot.show(npc: Npc, tile: Tile, grid: Grid?)
+	if not DebugDraw.on() then
+		SafeSpot.hide()
+		return
+	end
+	local tick = Ticks.current()
+	local last = shown
+	if last and last.index == npc.index and last.x == tile.x and last.y == tile.y and last.tick == tick then
+		return
+	end
+	local me = Walker.position()
+	if me == nil then
+		SafeSpot.hide()
+		return
+	end
+	local size = SafeSpot.size(npc)
+	local chaser = SafeSpot.chaser(npc, size)
+	local cover = grid or SafeSpot.grid_for({ chaser }, tile, Walker.distance(me, tile) + SafeSpot.RADIUS)
+	if cover == nil then
+		SafeSpot.hide()
+		return
+	end
+	local walk = Walker.route(tile, me)
+	local steps: { Tile } = if walk then walk.tiles else {}
+	local follows = npc.interacting_player ~= -1 and #steps > 1
+	local speed = if Player.is_running() then 2 else 1
+	local chase = SafeSpot.chase(cover, chaser, tile, if follows then steps else nil, speed)
+	local offset = (size - 1) / 2
+	local square: { Tile } = {}
+	for x = chase.at.x, chase.at.x + size - 1 do
+		for y = chase.at.y, chase.at.y + size - 1 do
+			table.insert(square, { x = x, y = y })
+		end
+	end
+	local held = holds(chase)
+	local color = if held then SafeSpot.HELD_COLOR else SafeSpot.REACHED_COLOR
+	local ending = if held then "Stops here" elseif chase.outcome == "reached" then "Reaches you" else "Too far"
+	shown = { index = npc.index, x = tile.x, y = tile.y, tick = tick }
+	DebugDraw.set(LAYER, function()
+		trace(steps, 0, SafeSpot.WALK_COLOR)
+		trace(chase.path, offset, SafeSpot.CHASE_COLOR)
+		DebugDraw.outline(square, color, 3)
+		DebugDraw.label({ x = chase.at.x + offset, y = chase.at.y + offset }, ending, color, true)
+		DebugDraw.outline({ tile }, SafeSpot.WALK_COLOR, 3)
+		DebugDraw.label(tile, "Safespot", SafeSpot.WALK_COLOR, true)
+	end)
 end
 
 return SafeSpot

@@ -49,6 +49,10 @@ SafeSpot.WALK_TIMEOUT_MS = 10000
 SafeSpot.SETTLE_TIMEOUT_MS = 8000
 SafeSpot.POLL_MS = 50
 SafeSpot.LOCATE_MS = 40
+SafeSpot.WALK_COLOR = Draw.color(0, 229, 255, 255)
+SafeSpot.CHASE_COLOR = Draw.color(255, 145, 0, 255)
+SafeSpot.HELD_COLOR = Draw.color(0, 230, 118, 255)
+SafeSpot.REACHED_COLOR = Draw.color(255, 23, 68, 255)
 ```
 - `FLAG`: collision bits of a tile.
 - `MAX_STEPS`: chase steps before a chase is `"far"`.
@@ -58,6 +62,7 @@ SafeSpot.LOCATE_MS = 40
 - `WALK_TIMEOUT_MS`: walk timeout of `trap`.
 - `POLL_MS`: poll interval of `wait_trapped`.
 - `LOCATE_MS`: gap between the two samples `locate` takes.
+- `WALK_COLOR`, `CHASE_COLOR`, `HELD_COLOR`, `REACHED_COLOR`: what `show` draws with.
 
 ## SafeSpot.grid
 
@@ -331,4 +336,36 @@ Example:
 ```luau
 local tile, how = SafeSpot.trap(frog.index, { size = 2 })
 print(tile or how)
+```
+
+## SafeSpot.show
+
+Definition:
+```luau
+function SafeSpot.show(npc: Npc, tile: Tile, grid: Grid?)
+```
+While Script debugging is on, draws the plan of safespotting `npc` from `tile`: your walk there and the tile (`WALK_COLOR`), the path the NPC is predicted to take (`CHASE_COLOR`), and the square it ends on, `HELD_COLOR` when it gets stuck there and `REACHED_COLOR` when it reaches you or is still walking after `MAX_STEPS`. An NPC that already targets a player is simulated following you along the walk; one that targets nobody is simulated from where it stands once you are on the tile. `grid` is the collision to predict with (default `grid_for`, where other NPCs block): pass the one you chose the tile with, or the drawing can disagree with the choice.
+
+It is the `safespot` layer of [DebugDraw](debug_draw.md). Call it from your loops: it predicts again at most once a tick for the same NPC and tile, and costs nothing with debugging off.
+
+Example:
+```luau
+while Player.attacking() do
+	SafeSpot.show(assert(Npcs.refresh(guard)), tile)
+	Host.sleep(100)
+end
+SafeSpot.hide()
+```
+
+## SafeSpot.hide
+
+Definition:
+```luau
+function SafeSpot.hide()
+```
+Clears what `show` drew.
+
+Example:
+```luau
+SafeSpot.hide()
 ```
