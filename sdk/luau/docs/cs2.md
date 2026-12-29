@@ -56,3 +56,21 @@ local bytes = Host.cache_file(2, 38, 17)
 local row = bytes and Cs2.dbrow(bytes)
 print(row and row[2].values[1][1])
 ```
+
+## Cs2.dbindex
+
+Definition:
+```luau
+function Cs2.dbindex(bytes: string): { [number | string]: { number } }?
+```
+A database table's rows by the value they hold in one column, from the bytes of a file of cache index 21, whose archive is the table and whose file is the column plus one. Only the columns the game looks rows up by have such a file. File 0 lists every row under the value 0. Nil when the bytes aren't an index.
+
+Example:
+```luau
+local Cs2 = require("@volcren/cs2")
+local Host = require("@volcren/host")
+
+local bytes = Host.cache_file(21, 113, 1)
+local rows = bytes and Cs2.dbindex(bytes)
+print(rows and rows[31] and rows[31][1])
+```

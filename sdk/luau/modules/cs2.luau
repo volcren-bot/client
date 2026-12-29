@@ -169,4 +169,51 @@ function Cs2.dbrow(bytes: string): { [number]: Column }?
 	return if ok then result else nil
 end
 
+local function read_dbindex(bytes: string): { [number | string]: { number } }?
+	local p = 1
+	local function varint(): number
+		local value, shift = 0, 0
+		while true do
+			local b = string.byte(bytes, p)
+			p += 1
+			value += bit32.lshift(bit32.band(b, 127), shift)
+			shift += 7
+			if b < 128 then
+				return value
+			end
+		end
+	end
+	if varint() < 1 then
+		return nil
+	end
+	local kind = string.byte(bytes, p)
+	p += 1
+	local rows: { [number | string]: { number } } = {}
+	for _ = 1, varint() do
+		local value: number | string
+		if kind == 0 then
+			value = string.unpack(">i4", bytes, p) :: number
+			p += 4
+		elseif kind == 1 then
+			value = string.unpack(">i8", bytes, p) :: number
+			p += 8
+		else
+			local e = string.find(bytes, "\0", p, true) or error("a string has no end")
+			value = string.sub(bytes, p, e - 1)
+			p = e + 1
+		end
+		local found: { number } = {}
+		for i = 1, varint() do
+			found[i] = varint()
+		end
+		rows[value] = found
+	end
+	return rows
+end
+
+function Cs2.dbindex(bytes: string): { [number | string]: { number } }?
+	local ok, result = pcall(read_dbindex, bytes)
+	return if ok then result else nil
+end
+
 return Cs2

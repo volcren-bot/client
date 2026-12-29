@@ -99,9 +99,9 @@ print(AstralContact.shortcut({ "Last-tier contract", "Amy" }))
 
 Definition:
 ```luau
-function AstralContact.from_list(name: string): (boolean, string?)
+function AstralContact.from_list(names: string | { string }): (boolean, string?, string?)
 ```
-Casts the spell, waits for the list, scrolls to the NPC and picks `Contact <name>`. False with the reason when a step fails.
+Casts the spell, waits for the list, scrolls to the first of `names` it holds and picks `Contact <name>`. Several names are for an NPC that a quest replaces with another. Returns whether the pick was made, the reason when it wasn't, and the name picked.
 
 Example:
 ```luau
@@ -112,9 +112,9 @@ local ok, why = AstralContact.from_list("Dark Mage")
 
 Definition:
 ```luau
-function AstralContact.contact(name: string, shortcuts: { string }?): (boolean, string?, string?)
+function AstralContact.contact(names: string | { string }, shortcuts: { string }?): (boolean, string?, string?)
 ```
-Contacts the NPC: closes what is in the way, opens the spellbook, then picks the first of `shortcuts` (by default `{ name }`) the spell's menu offers, or goes through the list. Returns whether the pick was made, the reason when it wasn't, and the option picked. The reason starts with `Astral Contact can't be cast` when the account can't cast it.
+Contacts the NPC: closes what is in the way, opens the spellbook, then picks the first of `shortcuts` (by default `names`) the spell's menu offers, or goes through the list. Returns whether the pick was made, the reason when it wasn't, and the option picked. The reason starts with `Astral Contact can't be cast` when the account can't cast it.
 
 Example:
 ```luau

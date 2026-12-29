@@ -34,6 +34,7 @@
 - [Repair](repair.md)
 - [Safespot](safespot.md)
 - [Sailing](sailing.md)
+- [Slayer](slayer.md)
 - [Snapshot](snapshot.md)
 - [Spellbook](spellbook.md)
 - [Transports](transports.md)

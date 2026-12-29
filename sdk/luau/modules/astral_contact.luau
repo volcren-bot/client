@@ -75,17 +75,32 @@ function AstralContact.shortcut(options: { string }): string?
 	return nil
 end
 
-function AstralContact.from_list(name: string): (boolean, string?)
+local function listed(names: string | { string }): { string }
+	return if type(names) == "string" then { names } else names
+end
+
+local function offered(names: { string }): string?
+	for _, name in names do
+		if AstralContact.entry(name) then
+			return name
+		end
+	end
+	return nil
+end
+
+function AstralContact.from_list(names: string | { string }): (boolean, string?, string?)
 	if not Magic.cast(AstralContact.SPELL) then
-		return false, `couldn't cast {AstralContact.SPELL}`
+		return false, `couldn't cast {AstralContact.SPELL}`, nil
 	end
 	if not Widgets.wait_for(AstralContact.is_open, AstralContact.OPEN_MS, 100) then
-		return false, "the contact list didn't open"
+		return false, "the contact list didn't open", nil
 	end
 	Random.sleep(300, 700)
-	local entry = AstralContact.scroll_to(name)
-	if entry == nil then
-		return false, `{name} isn't in the contact list`
+	local wanted = listed(names)
+	local name = offered(wanted)
+	local entry = if name then AstralContact.scroll_to(name) else nil
+	if name == nil or entry == nil then
+		return false, `{table.concat(wanted, " or ")} isn't in the contact list`, nil
 	end
 	local inset = AstralContact.ENTRY_INSET
 	local ok = Interact.with({
@@ -94,10 +109,10 @@ function AstralContact.from_list(name: string): (boolean, string?)
 		x2 = entry.x + entry.width - inset,
 		y2 = entry.y + entry.height - inset,
 	}, `Contact {name}`, nil, false)
-	return ok, if ok then nil else `couldn't pick {name}`
+	return ok, if ok then nil else `couldn't pick {name}`, if ok then name else nil
 end
 
-function AstralContact.contact(name: string, shortcuts: { string }?): (boolean, string?, string?)
+function AstralContact.contact(names: string | { string }, shortcuts: { string }?): (boolean, string?, string?)
 	if not Toplevel.escape_clear() then
 		return false, "an interface is in the way", nil
 	end
@@ -107,14 +122,14 @@ function AstralContact.contact(name: string, shortcuts: { string }?): (boolean, 
 	if not AstralContact.can_cast() then
 		return false, `{AstralContact.SPELL} can't be cast`, nil
 	end
-	local option = AstralContact.shortcut(shortcuts or { name })
+	local option = AstralContact.shortcut(shortcuts or listed(names))
 	if option then
 		if not Magic.interact(AstralContact.SPELL, option) then
 			return false, `couldn't pick {option} on {AstralContact.SPELL}`, nil
 		end
 		return true, nil, option
 	end
-	local ok, why = AstralContact.from_list(name)
+	local ok, why, name = AstralContact.from_list(names)
 	return ok, why, if ok then `Contact {name}` else nil
 end
 
