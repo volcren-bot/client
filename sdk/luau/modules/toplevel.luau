@@ -32,7 +32,7 @@ Toplevel.SLOTS = {
 
 Toplevel.LAYOUT = {
 	[161] = { viewport = 91, blockers = { 95, 96, 97 } },
-	[164] = { viewport = 88, blockers = { 92, 93, 96 } },
+	[164] = { viewport = 88, blockers = { 92, 93, 94, 95, 96 } },
 	[548] = { viewport = 26, blockers = {} },
 }
 
