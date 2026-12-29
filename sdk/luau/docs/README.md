@@ -85,6 +85,7 @@
 - [Journal](journal.md)
 - [Logout](logout.md)
 - [Magic](magic.md)
+- [Music](music.md)
 - [Prayer](prayer.md)
 - [SailingSidepanel](sailing_sidepanel.md)
 - [SettingsSide](settings_side.md)
