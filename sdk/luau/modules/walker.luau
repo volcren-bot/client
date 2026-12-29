@@ -79,21 +79,6 @@ local function click_step(to: Tile, here: Tile): { Tile }
 	return if route then route.tiles else {}
 end
 
-local clicked_tile: Tile? = nil
-
-function Walker.last_click(): Tile?
-	local flag = Player.destination()
-	if flag == nil then
-		clicked_tile = nil
-		return nil
-	end
-	local clicked = clicked_tile
-	if clicked == nil or Walker.distance(clicked, flag :: Tile) > 2 then
-		return flag
-	end
-	return clicked
-end
-
 Walker.ROUTE_COLOR = Draw.color(255, 214, 0, 255)
 Walker.ROUTE_JUMPED_COLOR = Draw.color(255, 214, 0, 70)
 Walker.ROUTE_END_COLOR = Draw.color(0, 230, 118, 255)
@@ -103,22 +88,25 @@ Walker.ROUTE_FLAG_MS = 1200
 Walker.ROUTE_REPAINT_MS = 100
 
 local shown_route: Tile? = nil
+local route_tiles: { Tile } = {}
+local checked_tick: number? = nil
 local frozen_at = 0
 local painted_at = 0
 
 function Walker.hide_route()
-	shown_route = nil
+	shown_route, route_tiles = nil, {}
 	DebugDraw.set("walker route", nil)
 end
 
-local function freeze_route(target: Tile)
-	local route = Walker.route(target)
+local function freeze_route(target: Tile, from: Tile?)
+	local route = Walker.route(target, from or server_tile())
 	if route == nil then
 		Walker.hide_route()
 		return
 	end
 	shown_route, frozen_at = target, Host.time()
 	local tiles = route.tiles
+	route_tiles = tiles
 	local last = #tiles
 	local running = Player.is_running()
 	local function jumped(i: number): boolean
@@ -150,8 +138,35 @@ local function freeze_route(target: Tile)
 	end)
 end
 
+local function on_route(tile: Tile): boolean
+	for _, t in ipairs(route_tiles) do
+		if t.x == tile.x and t.y == tile.y then
+			return true
+		end
+	end
+	return false
+end
+
+local function correct_route(target: Tile)
+	local moved = Host.movement()
+	if moved == nil or moved.moved_tick == checked_tick then
+		return
+	end
+	checked_tick = moved.moved_tick
+	if on_route(moved) then
+		return
+	end
+	freeze_route(target, { x = moved.from_x, y = moved.from_y })
+	if not on_route(moved) then
+		freeze_route(target, { x = moved.x, y = moved.y })
+	end
+end
+
 function Walker.show_route()
-	local target = if DebugDraw.on() then Walker.last_click() else nil
+	local target = if DebugDraw.on() then Player.destination() else nil
+	if target and shown_route and shown_route.x == target.x and shown_route.y == target.y then
+		correct_route(target)
+	end
 	if target == nil and shown_route ~= nil and Host.time() - frozen_at < Walker.ROUTE_FLAG_MS then
 		DebugDraw.render()
 	elseif target == nil then
@@ -209,11 +224,6 @@ local function show_camera()
 		painted_at = Host.time()
 		DebugDraw.render()
 	end
-end
-
-function Walker.follow_destination()
-	clicked_tile = nil
-	Walker.hide_route()
 end
 
 Walker.WALK_MS_PER_TILE = 600
@@ -512,6 +522,7 @@ local function click_projected(
 		debug(`an NPC stands on {tile.x},{tile.y}, so it isn't left-clicked`)
 		walkable = false
 	end
+	local walked: Tile = elsewhere or tile
 	local before = Minimenu.clicked()
 	if walkable then
 		local q0 = Projection.tile(tile)
@@ -553,20 +564,21 @@ local function click_projected(
 			)
 			return false, used, nil
 		end
+		if is_walk_here(entry) and entry.x >= 0 then
+			walked = { x = entry.x, y = entry.y }
+		end
 		if walks_elsewhere(entry, tile) then
 			debug(`the click on {tile.x},{tile.y} walked to {entry.x},{entry.y}`)
 		end
 	end
 	table.insert(phases, `seen {math.floor(Host.time() - phase_start)}`)
 	debug(`ProbePhases {tile.x},{tile.y}: {table.concat(phases, ", ")}`)
-	local walked = elsewhere or tile
 	if elsewhere then
 		Log.log(
 			"Walker",
-			`"Walk here" on {tile.x},{tile.y} leads to {walked.x},{walked.y}, further along the way, so it was clicked`
+			`"Walk here" on {tile.x},{tile.y} leads to {elsewhere.x},{elsewhere.y}, further along the way, so it was clicked`
 		)
 	end
-	clicked_tile = walked
 	if DebugDraw.on() then
 		freeze_route(walked)
 	end
@@ -808,7 +820,6 @@ function Walker.click_minimap(tile: Tile): boolean
 	Mouse.click(Geometry.Circle.new(p.x, p.y, 2))
 	for _ = 1, 24 do
 		if Player.destination() ~= nil then
-			clicked_tile = tile
 			if DebugDraw.on() then
 				freeze_route(tile)
 			end

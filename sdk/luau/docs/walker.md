@@ -82,7 +82,7 @@ Definition:
 ```luau
 function Walker.show_route()
 ```
-While `Host.script_debugging()` is on, draws `Walker.route` from you to the tile of the last walk click: path tiles yellow, tiles a run jumps over faded, the end green (or red when the route stops short). The route is taken once, when the walker clicks, and stays fixed (tiles and which ones are faded) while you walk it; later calls only drop the tiles up to where you stand (the drawing follows the camera by itself), and a new destination takes a new one. Walker calls it after each click and on every step of its waits, and `Walker.walk` and `Walker.wait_arrival` clear the drawing when they return; with debugging off or no walk flag it clears what it drew. It draws as the `walker route` layer of [DebugDraw](debug_draw.md), so a script's own debug layers stay on screen with it. Call it from your own wait loops to keep trimming the walked tiles.
+While `Host.script_debugging()` is on, draws the route the server walks you to the game's walk flag: path tiles yellow, tiles a run jumps over faded, the end green (or red when the route stops short). The route starts from the server's tile for you, because the server paths a click from there and your drawn tile trails it. It stays fixed while the server keeps to it, and later calls drop the tiles up to where you stand (the drawing follows the camera by itself). Lag means the server can take the click a tick or more later, from another tile, so when it moves you off the route the route is taken again from where that move began, or from where it ended if that still doesn't fit. A new destination takes a new one. Walker calls it after each click and on every step of its waits, and `Walker.walk` and `Walker.wait_arrival` clear the drawing when they return; with debugging off or no walk flag it clears what it drew. It draws as the `walker route` layer of [DebugDraw](debug_draw.md), so a script's own debug layers stay on screen with it. Call it from your own wait loops to keep trimming the walked tiles.
 
 Example:
 ```luau
@@ -94,21 +94,6 @@ for _ = 1, 20 do
 	Walker.show_route()
 	Host.sleep(100)
 end
-```
-
-## Walker.follow_destination
-
-Definition:
-```luau
-function Walker.follow_destination()
-```
-Forgets the walker's own last click and its frozen route, so the next `Walker.show_route` draws the route to the game's walk flag instead. `Clickbox.interact` calls it before clicking a thing, so the route the game takes to an object, NPC or item shows too.
-
-Example:
-```luau
-local Walker = require("@volcren/walker")
-
-Walker.follow_destination()
 ```
 
 ## Walker.hide_route
@@ -381,24 +366,6 @@ Example:
 local Walker = require("@volcren/walker")
 
 print(Walker.plain_walk({ x = 1621, y = 4016 }, 3))
-```
-
-## Walker.last_click
-
-Definition:
-```luau
-function Walker.last_click(): Tile?
-```
-Where you are walking: the last tile clicked, or the client's destination when that is more than 2 tiles from it (a walk not started here). `nil` when there's no destination.
-
-Example:
-```luau
-local Walker = require("@volcren/walker")
-
-local target = Walker.last_click()
-if target then
-	print("walking to", target.x, target.y)
-end
 ```
 
 ## Walker.ahead

@@ -924,7 +924,7 @@ function Clickbox.interact(
 	menu: boolean?,
 	act: ActTarget?
 ): boolean
-	Walker.follow_destination()
+	Walker.hide_route()
 	return interact(clickbox, hovered, what, option, target, tile, walk_timeout_ms, spam, menu, act)
 end
 
