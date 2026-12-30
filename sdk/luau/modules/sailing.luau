@@ -98,8 +98,13 @@ Sailing.OVERSHOOT_TILES = 2
 Sailing.STUCK_MS = 3600
 Sailing.STUCK_TILES = 0.5
 Sailing.BERTH_TILES = 3
-Sailing.LEAVE_MS = 15000
+Sailing.LEAVE_MS = 30000
 Sailing.REVERSE_MS = 2400
+Sailing.BLOCKED_MS = 1800
+Sailing.BACK_TILES = 12
+Sailing.CLEAR_LEG_TILES = 2
+Sailing.HULL_STEP = 0.5
+Sailing.HULL_SLACK = 0.1
 Sailing.SAIL_TIMEOUT_MS = 600000
 Sailing.WAIT_MS = 2400
 Sailing.HELM_MS = 6000
@@ -1148,15 +1153,197 @@ local function distance(boat: Boat, to: Tile): number
 	return math.sqrt((to.x + 0.5 - x) ^ 2 + (to.y + 0.5 - y) ^ 2)
 end
 
-local function leave_berth(to: Tile): boolean
-	Log.log("Sailing", "reversing out to open sea")
-	if not Sailing.control(Sailing.REVERSE) then
+local sea: { [number]: boolean } = {}
+
+local function open_sea(x: number, y: number): boolean
+	local key = x * 65536 + y
+	local known = sea[key]
+	if known == nil then
+		known = (Host.sea_room({ x = x, y = y }) or 0) > 0
+		sea[key] = known
+	end
+	return known
+end
+
+local function forward(direction: number): (number, number)
+	local angle = direction / Sailing.DIRECTIONS * 2 * math.pi
+	return -math.sin(angle), -math.cos(angle)
+end
+
+local function hull_fits(hull: Host.Hull, x: number, y: number, direction: number): boolean
+	local ahead_x, ahead_y = forward(direction)
+	local ahead, side = -hull.y / Sailing.TILE, hull.x / Sailing.TILE
+	local length = hull.length / Sailing.TILE - Sailing.HULL_SLACK * 2
+	local width = hull.width / Sailing.TILE - Sailing.HULL_SLACK * 2
+	local rows, columns = math.ceil(length / Sailing.HULL_STEP), math.ceil(width / Sailing.HULL_STEP)
+	for row = 0, rows do
+		local along_hull = ahead - length / 2 + length * row / rows
+		for column = 0, columns do
+			local across = side - width / 2 + width * column / columns
+			if
+				not open_sea(
+					math.floor(x + ahead_x * along_hull - ahead_y * across),
+					math.floor(y + ahead_y * along_hull + ahead_x * across)
+				)
+			then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+local function turn_fits(hull: Host.Hull, x: number, y: number, from: number, to: number, stride: number): boolean
+	local steps = (to - from) % Sailing.DIRECTIONS
+	local turn = 1
+	if steps > Sailing.DIRECTIONS / 2 then
+		steps, turn = Sailing.DIRECTIONS - steps, -1
+	end
+	for step = 1, steps do
+		local direction = (from + step * turn) % Sailing.DIRECTIONS
+		local ahead_x, ahead_y = forward(direction)
+		x += ahead_x * stride
+		y += ahead_y * stride
+		if not hull_fits(hull, x, y, direction) then
+			return false
+		end
+	end
+	return true
+end
+
+local function way_back(boat: Boat, want: number?, failed: { [number]: boolean }): number?
+	local x, y = Sailing.position(boat)
+	local from = Sailing.direction(boat.heading)
+	local best: number?, best_clears, best_score = nil, false, -math.huge
+	for turn = -Sailing.DIRECTIONS / 2 + 1, Sailing.DIRECTIONS / 2 do
+		local direction = (from + turn) % Sailing.DIRECTIONS
+		if not failed[direction] and turn_fits(boat.hull, x, y, from, direction, 0) then
+			local ahead_x, ahead_y = forward(direction)
+			local tiles, clears = 0, false
+			while tiles < Sailing.BACK_TILES do
+				if want and turn_fits(boat.hull, x - ahead_x * tiles, y - ahead_y * tiles, direction, want, 0) then
+					clears = true
+					break
+				end
+				local further = tiles + Sailing.HULL_STEP
+				if not hull_fits(boat.hull, x - ahead_x * further, y - ahead_y * further, direction) then
+					break
+				end
+				tiles = further
+			end
+			local score = (if clears then -tiles else tiles) - math.abs(turn) / 4
+			if clears and not best_clears or clears == best_clears and score > best_score then
+				best, best_clears, best_score = direction, clears, score
+			end
+		end
+	end
+	return best
+end
+
+local function run_back(enough: (boat: Boat, elapsed_ms: number) -> boolean): boolean
+	local boat = Sailing.boat()
+	if boat == nil or not Sailing.control(Sailing.REVERSE) then
 		return false
 	end
-	local clear = wait(function(): boolean
-		return Sailing.route(to) ~= nil
+	local from_x, from_y = Sailing.position(boat)
+	local since = Host.time()
+	local last_x, last_y, moved_at = from_x, from_y, since
+	local reached = false
+	wait(function(): boolean
+		local now = Sailing.boat()
+		if now == nil then
+			return true
+		end
+		local x, y = Sailing.position(now)
+		if x ~= last_x or y ~= last_y then
+			last_x, last_y, moved_at = x, y, Host.time()
+		end
+		reached = enough(now, Host.time() - since)
+		return reached or Host.time() - moved_at >= Sailing.BLOCKED_MS
 	end, Sailing.LEAVE_MS)
-	return Sailing.stop() and clear
+	Sailing.stop()
+	return reached or math.sqrt((last_x - from_x) ^ 2 + (last_y - from_y) ^ 2) >= Sailing.STUCK_TILES
+end
+
+local function halt_in_place()
+	if Sailing.mode() ~= Sailing.STOPPED then
+		run_back(function(): boolean
+			return true
+		end)
+	end
+end
+
+local function turn_in_place(direction: number): boolean
+	halt_in_place()
+	return Sailing.set_heading(direction)
+		and wait(function(): boolean
+			local boat = Sailing.boat()
+			return boat ~= nil and Sailing.direction(boat.heading) == direction
+		end, Sailing.TICK_MS * Sailing.DIRECTIONS)
+end
+
+local function back_out(want: number?, enough: (boat: Boat, elapsed_ms: number) -> boolean): boolean
+	local failed: { [number]: boolean } = {}
+	for _ = 0, Sailing.ATTEMPTS do
+		local boat = Sailing.boat()
+		local direction = boat and way_back(boat, want, failed)
+		if boat == nil or direction == nil then
+			return false
+		end
+		if (direction == Sailing.direction(boat.heading) or turn_in_place(direction)) and run_back(enough) then
+			return true
+		end
+		failed[direction] = true
+	end
+	return false
+end
+
+local function first_direction(boat: Boat, legs: { Tile }): number
+	local x, y = Sailing.position(boat)
+	local dx, dy = 0, 0
+	for _, leg in ipairs(legs) do
+		dx, dy = leg.x + 0.5 - x, leg.y + 0.5 - y
+		if math.sqrt(dx * dx + dy * dy) >= Sailing.CLEAR_LEG_TILES then
+			break
+		end
+	end
+	return Sailing.direction(Sailing.heading_to(dx, dy))
+end
+
+local function make_way(to: Tile, legs: { Tile }): ({ Tile }?, string?, boolean)
+	local route: { Tile }?, why: string?, hazards = legs, nil, false
+	for _ = 0, Sailing.ATTEMPTS do
+		local boat = Sailing.boat()
+		if boat == nil or route == nil or #route == 0 then
+			break
+		end
+		local x, y = Sailing.position(boat)
+		local from, want = Sailing.direction(boat.heading), first_direction(boat, route)
+		if turn_fits(boat.hull, x, y, from, want, 0) then
+			local stride = Sailing.FULL_SPEED * Sailing.TICK_MS / 1000
+			if not turn_fits(boat.hull, x, y, from, want, stride) then
+				halt_in_place()
+			end
+			break
+		end
+		Log.log("Sailing", `no room to turn from {from} to {want}; backing out first`)
+		local moved = back_out(want, function(now: Boat): boolean
+			local now_x, now_y = Sailing.position(now)
+			return turn_fits(now.hull, now_x, now_y, Sailing.direction(now.heading), want, 0)
+		end)
+		route, why, hazards = plan(to)
+		if not moved then
+			break
+		end
+	end
+	return route, why, hazards
+end
+
+local function leave_berth(to: Tile): boolean
+	Log.log("Sailing", "reversing out to open sea")
+	return back_out(nil, function(): boolean
+		return Sailing.route(to) ~= nil
+	end)
 end
 
 local function back_off(blocked: boolean): boolean
@@ -1170,10 +1357,13 @@ local function back_off(blocked: boolean): boolean
 	else
 		Log.log("Sailing", "the boat is stuck; backing off")
 	end
-	if not Sailing.stop() or not Sailing.control(Sailing.REVERSE) then
+	if not Sailing.stop() then
 		return false
 	end
-	Host.sleep(Random.int(Sailing.REVERSE_MS, Sailing.REVERSE_MS * 3 // 2))
+	local reverse_ms = Random.int(Sailing.REVERSE_MS, Sailing.REVERSE_MS * 3 // 2)
+	back_out(nil, function(_, elapsed_ms: number): boolean
+		return elapsed_ms >= reverse_ms
+	end)
 	return Sailing.stop()
 end
 
@@ -1596,6 +1786,9 @@ local function sail(to: Tile, options: SailOptions?): (boolean, string?)
 	end
 	local attempts = 0
 	while attempts <= Sailing.ATTEMPTS do
+		if legs and #legs > 0 and not Sailing.is_under_way() then
+			legs, why, hazards = make_way(to, legs)
+		end
 		if legs == nil then
 			Log.log("Sailing", `no sea route to {to.x},{to.y}: {why}`)
 			Sailing.stop()
