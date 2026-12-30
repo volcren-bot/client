@@ -62,6 +62,7 @@ local Inventory = {
 	ITEMS_ID = ITEMS_ID,
 	LOCKED_SLOTS_VARBIT = 5422,
 	IGNORE_LOCKS_VARBIT = 5450,
+	LOCK_OPTIONS_VARBIT = 15915,
 	shift_enabled = true,
 	slots = items.slots,
 	items = items.items,
@@ -126,6 +127,10 @@ end
 
 function Inventory.locks_ignored(): boolean
 	return Host.varbit(Inventory.IGNORE_LOCKS_VARBIT) == 1
+end
+
+function Inventory.lock_options_shown(): boolean
+	return Host.varbit(Inventory.LOCK_OPTIONS_VARBIT) == 1
 end
 
 function Inventory.wait_slot_locked(slot: number, locked: boolean, timeout_ms: number?): boolean

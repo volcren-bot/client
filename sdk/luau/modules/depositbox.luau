@@ -12,6 +12,7 @@ type Item = Item.Item
 local Bankmain = require("@volcren/bankmain")
 local Chat = require("@volcren/chat")
 local Clickbox = require("@volcren/clickbox")
+local Interact = require("@volcren/interact")
 local Inv = require("@volcren/inv")
 local Inventory = require("@volcren/inventory")
 local Log = require("@volcren/log")
@@ -29,6 +30,18 @@ local EQUIPMENT_SIZE = 14
 
 local SLOTS_CHILD = 24
 local PANEL_CHILD = 1
+local MENU_BUTTON_CHILD = 2
+local MENU_CHILD = 41
+local WORN_BUTTON_CHILD = 42
+local WORN_BUTTON_HIDDEN_VARBIT = 20095
+local LOCKS_CHILD = 34
+local LOCK_SETTINGS_OPTION = "Deposit Lock Settings"
+local ENABLE_LOCKS_OPTION = "Enable inventory locks"
+local DISABLE_LOCKS_OPTION = "Disable inventory locks"
+local LOCK_SETTINGS_GROUP = 906
+local LOCK_SETTINGS_ENABLE_CHILD = 10
+local LOCK_SETTINGS_OPTIONS_CHILD = 11
+local LOCK_SETTINGS_DONE_CHILD = 12
 local TITLE_INDEX = 1
 local CLOSE_INDEX = 11
 
@@ -165,6 +178,7 @@ local equipment = Inv.new(EQUIPMENT_CONTAINER, EQUIPMENT_SIZE, {
 local DepositBox = {}
 
 DepositBox.GROUP = GROUP
+DepositBox.LOCK_SETTINGS_GROUP = LOCK_SETTINGS_GROUP
 DepositBox.OBJECT_NAME = OBJECT_NAME
 DepositBox.DEPOSIT_BUTTONS = DEPOSIT_BUTTONS
 DepositBox.QUANTITY_BUTTONS = QUANTITY_BUTTONS
@@ -279,11 +293,122 @@ function DepositBox.click_button(button: DepositButton): boolean
 		return false
 	end
 	local w = component(DEPOSIT_BUTTONS[button])
-	if w == nil then
+	if w == nil or w.hidden then
 		return false
 	end
 	Mouse.click(w)
 	return true
+end
+
+local function shown(group: number, child_id: number): Widget?
+	local w = Host.widget(group, child_id)
+	if w == nil or w.hidden then
+		return nil
+	end
+	return w
+end
+
+local function click_until(group: number, child_id: number, check: () -> boolean, timeout_ms: number?): boolean
+	if check() then
+		return true
+	end
+	local w = shown(group, child_id)
+	if w == nil then
+		return false
+	end
+	Mouse.click(w)
+	return Widgets.wait_for(check, timeout_ms or SELECT_TIMEOUT_MS, POLL_MS)
+end
+
+function DepositBox.menu_is_open(): boolean
+	return is_open() and shown(GROUP, MENU_CHILD) ~= nil
+end
+
+function DepositBox.set_menu_open(open: boolean, timeout_ms: number?): boolean
+	if not is_open() then
+		return false
+	end
+	return click_until(GROUP, MENU_BUTTON_CHILD, function()
+		return DepositBox.menu_is_open() == open
+	end, timeout_ms)
+end
+
+function DepositBox.worn_button_shown(): boolean?
+	local v = Host.varbit(WORN_BUTTON_HIDDEN_VARBIT)
+	if v == nil then
+		return nil
+	end
+	return v == 0
+end
+
+function DepositBox.set_worn_button(visible: boolean, timeout_ms: number?): boolean
+	if DepositBox.worn_button_shown() == visible then
+		return true
+	end
+	local was_open = DepositBox.menu_is_open()
+	if not DepositBox.set_menu_open(true, timeout_ms) then
+		return false
+	end
+	local set = click_until(GROUP, WORN_BUTTON_CHILD, function()
+		return DepositBox.worn_button_shown() == visible
+	end, timeout_ms)
+	return (was_open or DepositBox.set_menu_open(false, timeout_ms)) and set
+end
+
+function DepositBox.lock_settings_is_open(): boolean
+	return shown(LOCK_SETTINGS_GROUP, LOCK_SETTINGS_DONE_CHILD) ~= nil
+end
+
+function DepositBox.open_lock_settings(timeout_ms: number?): boolean
+	if DepositBox.lock_settings_is_open() then
+		return true
+	end
+	local w = if is_open() then shown(GROUP, LOCKS_CHILD) else nil
+	if w == nil or not Interact.with(w, LOCK_SETTINGS_OPTION) then
+		return false
+	end
+	return Widgets.wait_for(DepositBox.lock_settings_is_open, timeout_ms or SELECT_TIMEOUT_MS, POLL_MS)
+end
+
+function DepositBox.close_lock_settings(timeout_ms: number?): boolean
+	return click_until(LOCK_SETTINGS_GROUP, LOCK_SETTINGS_DONE_CHILD, function()
+		return not DepositBox.lock_settings_is_open()
+	end, timeout_ms)
+end
+
+function DepositBox.set_locks_ignored(ignored: boolean, timeout_ms: number?): boolean
+	local function set(): boolean
+		return Inventory.locks_ignored() == ignored
+	end
+	if set() then
+		return true
+	end
+	if DepositBox.lock_settings_is_open() then
+		return click_until(LOCK_SETTINGS_GROUP, LOCK_SETTINGS_ENABLE_CHILD, set, timeout_ms)
+	end
+	local w = if is_open() then shown(GROUP, LOCKS_CHILD) else nil
+	if w == nil or not Interact.with(w, if ignored then DISABLE_LOCKS_OPTION else ENABLE_LOCKS_OPTION) then
+		return false
+	end
+	return Widgets.wait_for(set, timeout_ms or SELECT_TIMEOUT_MS, POLL_MS)
+end
+
+function DepositBox.set_lock_options(visible: boolean, timeout_ms: number?): boolean
+	if Inventory.lock_options_shown() == visible then
+		return true
+	end
+	local was_open = DepositBox.lock_settings_is_open()
+	if not DepositBox.open_lock_settings(timeout_ms) then
+		return false
+	end
+	local set = click_until(LOCK_SETTINGS_GROUP, LOCK_SETTINGS_OPTIONS_CHILD, function()
+		return Inventory.lock_options_shown() == visible
+	end, timeout_ms)
+	return (was_open or DepositBox.close_lock_settings(timeout_ms)) and set
+end
+
+function DepositBox.enable_slot_locks(): boolean
+	return DepositBox.set_locks_ignored(false) and DepositBox.set_lock_options(true)
 end
 
 function DepositBox.lock_slot(slot: number, locked: boolean): boolean

@@ -16,9 +16,10 @@ Inventory.GROUP = 149
 Inventory.ITEMS_ID = 149 * 65536
 Inventory.LOCKED_SLOTS_VARBIT = 5422
 Inventory.IGNORE_LOCKS_VARBIT = 5450
+Inventory.LOCK_OPTIONS_VARBIT = 15915
 Inventory.shift_enabled = true
 ```
-Container, size and interface; `ITEMS_ID` is the `id` a menu entry of an inventory item has, its `index` being the slot. `LOCKED_SLOTS_VARBIT` holds one bit per slot locked in the bank or deposit box (slot 0 is bit 0); `IGNORE_LOCKS_VARBIT` is the bank setting that makes "Deposit inventory" ignore them. `shift_enabled` is cleared by `shift_drop_slots` once it finds Shift doesn't make the drop option the left-click option.
+Container, size and interface; `ITEMS_ID` is the `id` a menu entry of an inventory item has, its `index` being the slot. `LOCKED_SLOTS_VARBIT` holds one bit per slot locked in the bank or deposit box (slot 0 is bit 0); `IGNORE_LOCKS_VARBIT` is the bank setting that makes "Deposit inventory" ignore them; `LOCK_OPTIONS_VARBIT` is the one that shows `Lock-slot` in the slots' menus. `shift_enabled` is cleared by `shift_drop_slots` once it finds Shift doesn't make the drop option the left-click option.
 
 ## Inventory.PATTERN_HABIT
 
@@ -348,13 +349,28 @@ Definition:
 ```luau
 function Inventory.locks_ignored(): boolean
 ```
-Whether the bank setting that makes "Deposit inventory" ignore locked slots is on.
+Whether slot locks are turned off, so "Deposit inventory" ignores them and the slots' menus have no `Lock-slot`. Change it with `DepositBox.set_locks_ignored`.
 
 Example:
 ```luau
 local Inventory = require("@volcren/inventory")
 
 print(Inventory.locks_ignored())
+```
+
+## Inventory.lock_options_shown
+
+Definition:
+```luau
+function Inventory.lock_options_shown(): boolean
+```
+Whether the setting that shows `Lock-slot` / `Unlock-slot` in the bank's and deposit box's slot menus is on. Change it with `DepositBox.set_lock_options`.
+
+Example:
+```luau
+local Inventory = require("@volcren/inventory")
+
+print(Inventory.lock_options_shown())
 ```
 
 ## Inventory.wait_slot_locked

@@ -11,6 +11,7 @@ local DepositBox = require("@volcren/depositbox")
 Definition:
 ```luau
 DepositBox.GROUP = 192
+DepositBox.LOCK_SETTINGS_GROUP = 906
 DepositBox.OBJECT_NAME = "Bank deposit box"
 DepositBox.DEPOSIT_BUTTONS = { WORN = 30, INVENTORY = 31, LOOT = 32 }
 DepositBox.QUANTITY_BUTTONS = { ONE = 35, FIVE = 36, TEN = 37, CUSTOM = 38, ALL = 39 }
@@ -190,13 +191,147 @@ Example:
 DepositBox.click_button("INVENTORY")
 ```
 
+## DepositBox.menu_is_open
+
+Definition:
+```luau
+function DepositBox.menu_is_open(): boolean
+```
+Whether the box's own menu ("Show menu", top left) is open. It hides the slots and buttons while it is.
+
+Example:
+```luau
+print(DepositBox.menu_is_open())
+```
+
+## DepositBox.set_menu_open
+
+Definition:
+```luau
+function DepositBox.set_menu_open(open: boolean, timeout_ms: number?): boolean
+```
+Opens or closes that menu; `true` when it ends up as asked.
+
+Example:
+```luau
+DepositBox.set_menu_open(false)
+```
+
+## DepositBox.worn_button_shown
+
+Definition:
+```luau
+function DepositBox.worn_button_shown(): boolean?
+```
+Whether the "Deposit worn items" button is switched on in the menu, readable with the box closed; `nil` when unreadable. While it is off, `deposit_equipment` returns `false`.
+
+Example:
+```luau
+print(DepositBox.worn_button_shown())
+```
+
+## DepositBox.set_worn_button
+
+Definition:
+```luau
+function DepositBox.set_worn_button(visible: boolean, timeout_ms: number?): boolean
+```
+Switches that button on or off through the menu, and closes the menu again unless it was open already.
+
+Example:
+```luau
+if DepositBox.set_worn_button(true) then
+	DepositBox.deposit_equipment()
+end
+```
+
+## DepositBox.lock_settings_is_open
+
+Definition:
+```luau
+function DepositBox.lock_settings_is_open(): boolean
+```
+Whether the "Lock Inventory Slots" window (`LOCK_SETTINGS_GROUP`) is open. It covers the box, and `is_open` stays `true` behind it.
+
+Example:
+```luau
+print(DepositBox.lock_settings_is_open())
+```
+
+## DepositBox.open_lock_settings
+
+Definition:
+```luau
+function DepositBox.open_lock_settings(timeout_ms: number?): boolean
+```
+Opens that window from the box's lock button.
+
+Example:
+```luau
+DepositBox.open_lock_settings()
+```
+
+## DepositBox.close_lock_settings
+
+Definition:
+```luau
+function DepositBox.close_lock_settings(timeout_ms: number?): boolean
+```
+Closes it with "Done"; `true` at once when it isn't open.
+
+Example:
+```luau
+DepositBox.close_lock_settings()
+```
+
+## DepositBox.set_locks_ignored
+
+Definition:
+```luau
+function DepositBox.set_locks_ignored(ignored: boolean, timeout_ms: number?): boolean
+```
+Turns slot locks off (`true`) or on (`false`) and waits for [Inventory.locks_ignored](inventory.md#inventorylocks_ignored) to follow. Uses the lock button's right-click option, or the checkbox when the lock settings window is open. Slots keep their locks while they are ignored.
+
+Example:
+```luau
+DepositBox.set_locks_ignored(false)
+```
+
+## DepositBox.set_lock_options
+
+Definition:
+```luau
+function DepositBox.set_lock_options(visible: boolean, timeout_ms: number?): boolean
+```
+Switches "Show right-click options", which puts `Lock-slot` / `Unlock-slot` in the slots' menus ([Inventory.lock_options_shown](inventory.md#inventorylock_options_shown)). Goes through the lock settings window and closes it again unless it was open already.
+
+Example:
+```luau
+DepositBox.set_lock_options(true)
+```
+
+## DepositBox.enable_slot_locks
+
+Definition:
+```luau
+function DepositBox.enable_slot_locks(): boolean
+```
+Turns on both settings `lock_slot` needs: locks not ignored, and the right-click options shown. Clicks nothing when they already are. These are the player's own settings and stay on afterwards.
+
+Example:
+```luau
+if DepositBox.enable_slot_locks() then
+	DepositBox.lock_slot(0, true)
+end
+```
+
 ## DepositBox.lock_slot
 
 Definition:
 ```luau
 function DepositBox.lock_slot(slot: number, locked: boolean): boolean
 ```
-Locks or unlocks an inventory slot from the box (`Lock-slot` / `Unlock-slot` in the slot's menu) and waits for [Inventory.locked_slots](inventory.md#inventorylocked_slots) to show it. `true` at once when the slot is already in that state. "Deposit inventory" then leaves the slot alone.
+Locks or unlocks an inventory slot from the box (`Lock-slot` / `Unlock-slot` in the slot's menu) and waits for [Inventory.locked_slots](inventory.md#inventorylocked_slots) to show it. `true` at once when the slot is already in that state. The option is missing, and this returns `false`, unless both settings `enable_slot_locks` turns on are on. "Deposit inventory" then leaves the slot alone.
 
 Example:
 ```luau
