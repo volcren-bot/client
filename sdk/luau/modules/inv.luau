@@ -212,8 +212,8 @@ function Inv.new(container: number, size: number?, view: View?): Inv
 	end
 
 	local function contains_any(items: { Item }): boolean
-		local n = count(items)
-		return n ~= nil and n > 0
+		local held = count_ex(items)
+		return held ~= nil and held > 0
 	end
 
 	local function contains_all(items: { Item }): boolean
@@ -225,7 +225,7 @@ function Inv.new(container: number, size: number?, view: View?): Inv
 			local matcher = Item.matcher(item)
 			local present = false
 			for _, s in ipairs(all) do
-				if Item.matches(matcher, s.id, s.name) then
+				if s.quantity > 0 and Item.matches(matcher, s.id, s.name) then
 					present = true
 					break
 				end

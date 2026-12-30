@@ -21,6 +21,7 @@ export type Options = {
 	attack: boolean?,
 	defence: boolean?,
 	rest: boolean?,
+	hold: ((tick: number) -> boolean)?,
 	late: (() -> boolean)?,
 	interrupt: (() -> boolean)?,
 }
@@ -381,6 +382,8 @@ local function act(tick: number, options: Options)
 		S.paused -= 1
 	elseif mode == "lazy" then
 		wanted = needed(tick + 1, attack, defence)
+	elseif S.on and options.hold and options.hold(tick) then
+		return
 	elseif S.on then
 		local start = PLAN_MS.from + PrayerFlick.OFFSETS_MS[S.offset]
 		Host.sleep_async(math.max(0, start - since_tick()) + Random.int(DELAY_MS[1], DELAY_MS[2]))

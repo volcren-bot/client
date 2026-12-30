@@ -55,6 +55,7 @@ export type Options = {
 	attack: boolean?,
 	defence: boolean?,
 	rest: boolean?,
+	hold: ((tick: number) -> boolean)?,
 	late: (() -> boolean)?,
 	interrupt: (() -> boolean)?,
 }
@@ -62,6 +63,7 @@ export type Options = {
 - `mode`: `"one_tick"` by default. A function is asked every tick, for a script that changes with the number of attackers.
 - `attack`, `defence`: what `"lazy"` turns the prayers on for, your attacks and the attacks on you. Both by default; at least one has to stay on.
 - `rest`: false never rests from `"one_tick"`.
+- `hold`: asked with the current tick on every tick that would be flicked with `"one_tick"`; returning true leaves the prayers on for it. A flick whose two clicks fall either side of a tick leaves that tick unprotected, so hold through the ticks a known attack lands on when its damage costs more than the prayer.
 - `late`: asked on every tick that is flicked with `"one_tick"`; returning true turns the prayers back on one tick late, for deliberate mistakes. An attack that lands in between isn't blocked, so only slip when there are hitpoints to spare.
 - `interrupt`: asked about every 20 ms, for an attack that has to be dodged now. Once it returns true the mouse is free at once, but the prayers may be off: turn them back on after the dodge. Like `condition`, it should only read the game.
 

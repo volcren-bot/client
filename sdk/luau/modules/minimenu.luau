@@ -578,12 +578,30 @@ function Minimenu.hover_submenu(option: string, target: Target?): boolean
 	return true
 end
 
+local function on_submenu_row(option: string, target: Target?): boolean
+	local menu, scale = layout()
+	local sub = if menu then menu.submenus[#menu.submenus] else nil
+	local index = if sub then find_in(sub, option, target) else nil
+	local mouse = Mouse.position()
+	if sub == nil or scale == nil or index == nil or mouse == nil then
+		return false
+	end
+	local row = row_of(sub :: any, scale, index)
+	return row ~= nil and mouse.y >= row.y1 and mouse.y <= row.y2
+end
+
 function Minimenu.select_submenu(option: string, target: Target?, parent: string?): boolean
 	if not Minimenu.open_submenu(parent) then
 		return false
 	end
 	if not Minimenu.hover_submenu(option, target) then
 		return false
+	end
+	if not on_submenu_row(option, target) then
+		if not Minimenu.hover_submenu(option, target) or not on_submenu_row(option, target) then
+			Log.log("Minimenu", `couldn't keep the mouse on "{option}" in the submenu`)
+			return false
+		end
 	end
 	Mouse.click()
 	return true

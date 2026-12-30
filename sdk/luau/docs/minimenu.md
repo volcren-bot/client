@@ -447,7 +447,7 @@ Definition:
 ```luau
 function Minimenu.select_submenu(option: string, target: Target?, parent: string?): boolean
 ```
-`open_submenu(parent)`, `hover_submenu(option, target)`, then a click. `parent` nil means any submenu line.
+`open_submenu(parent)`, `hover_submenu(option, target)`, then a click. The click is made only with the mouse on the line's own row, so a menu that moved can't send it to the line beside it. `parent` nil means any submenu line.
 
 Example:
 ```luau
