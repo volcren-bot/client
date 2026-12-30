@@ -10,6 +10,7 @@ local Random = require("@volcren/random")
 local Widgets = require("@volcren/widgets")
 
 export type Stat = "Hitpoints" | "Prayer"
+type Families = { [Consumables.Consumable]: boolean }
 type Choice = { family: Consumables.Consumable, id: number, gain: number, score: number }
 
 local BankRefill = {
@@ -69,14 +70,15 @@ local function doses_of(name: string?): number
 	return tonumber(string.match(name or "", "%((%d)%)$")) or 1
 end
 
-local function choose(stat: Stat): Choice?
+local function choose(stat: Stat, only: Families?): Choice?
 	local short = missing(stat)
 	local found: { Choice } = {}
 	local ids: { Item.Item } = {}
 	local doses: { number } = {}
 	for _, item in ipairs(Bankmain.items() or {}) do
 		local c = if item.id > 0 and item.quantity > 0 then Consumables.get(item.id) else nil
-		local gain = if c and c.option == BankRefill.OPTIONS[stat] then gain_from(c, stat) else 0
+		local allowed = c ~= nil and c.option == BankRefill.OPTIONS[stat] and (only == nil or only[c] == true)
+		local gain = if c and allowed then gain_from(c, stat) else 0
 		if c and gain > 0 then
 			table.insert(found, { family = c, id = item.id, gain = gain, score = 0 })
 			table.insert(ids, item.id)
@@ -112,8 +114,8 @@ local function held_slot(family: Consumables.Consumable): number?
 	return best
 end
 
-local function take(stat: Stat): (Choice?, string?)
-	local choice = choose(stat)
+local function take(stat: Stat, only: Families?): (Choice?, string?)
+	local choice = choose(stat, only)
 	if choice == nil then
 		return nil, `the bank has nothing to restore {stat}`
 	end
@@ -138,9 +140,20 @@ local function take(stat: Stat): (Choice?, string?)
 	return choice, nil
 end
 
-function BankRefill.refill(): (boolean, string?)
+function BankRefill.refill(items: { number }?): (boolean, string?)
 	if not Bankmain.is_open() then
 		return false, "the bank isn't open"
+	end
+	local only: Families? = nil
+	if items then
+		local families: Families = {}
+		for _, id in ipairs(items) do
+			local c = Consumables.get(id)
+			if c then
+				families[c] = true
+			end
+		end
+		only = families
 	end
 	local choices: { [Stat]: Choice } = {}
 	local tries = 0
@@ -149,7 +162,7 @@ function BankRefill.refill(): (boolean, string?)
 		for _, stat in ipairs(BankRefill.needed()) do
 			local choice = choices[stat]
 			if choice == nil or held_slot(choice.family) == nil then
-				local taken, why = take(stat)
+				local taken, why = take(stat, only)
 				if taken == nil then
 					return false, why
 				end

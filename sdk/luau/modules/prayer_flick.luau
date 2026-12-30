@@ -21,6 +21,7 @@ export type Options = {
 	attack: boolean?,
 	defence: boolean?,
 	rest: boolean?,
+	late: (() -> boolean)?,
 	interrupt: (() -> boolean)?,
 }
 export type TabOptions = {
@@ -384,6 +385,10 @@ local function act(tick: number, options: Options)
 		local start = PLAN_MS.from + PrayerFlick.OFFSETS_MS[S.offset]
 		Host.sleep_async(math.max(0, start - since_tick()) + Random.int(DELAY_MS[1], DELAY_MS[2]))
 		click(at)
+		if options.late and options.late() then
+			S.on = false
+			return
+		end
 		Host.sleep_async(Random.int(GAP_MS[1], GAP_MS[2]))
 		click(at)
 		return

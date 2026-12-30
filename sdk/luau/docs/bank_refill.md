@@ -47,9 +47,9 @@ print(table.concat(BankRefill.needed(), ", "))
 
 Definition:
 ```luau
-function BankRefill.refill(): (boolean, string?)
+function BankRefill.refill(items: { number }?): (boolean, string?)
 ```
-With the bank open, withdraws, eats and drinks until nothing is needed. True once it isn't; false and why when the bank has nothing suitable or nothing was restored.
+With the bank open, withdraws, eats and drinks until nothing is needed. With `items`, it only uses those item ids and their other doses, for a script that has to leave the rest of the bank's supplies alone. True once it isn't; false and why when the bank has nothing suitable or nothing was restored.
 
 Example:
 ```luau
