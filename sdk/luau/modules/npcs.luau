@@ -8,13 +8,28 @@ type Tile = Host.Tile
 local Geometry = require("@volcren/geometry")
 type Point = Geometry.Point
 local Clickbox = require("@volcren/clickbox")
+local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Players = require("@volcren/players")
 local Projection = require("@volcren/projection")
+local Random = require("@volcren/random")
 local SafeSpot = require("@volcren/safespot")
 local SettingsSide = require("@volcren/settings_side")
+local Walker = require("@volcren/walker")
 type Clickbox = Clickbox.Clickbox
 local Npcs = {}
+
+Npcs.SIGHT_TILES = 2
+Npcs.SIGHT_TRIES = 3
+Npcs.RESPONSE_MS = 3000
+Npcs.RESPONSE_POLL_MS = 100
+Npcs.RETRY_MS = { 600, 1500 }
+Npcs.CANT_REACH = "i can't reach that"
+Npcs.ANSWER_KINDS = { 0, 28, 114 }
+
+local function lazy(path: string): any
+	return (require :: any)(path)
+end
 
 function Npcs.clean_name(name: string): string
 	return (string.gsub(name, "<[^>]*>", ""))
@@ -226,9 +241,12 @@ local function act_of(npc: Npc): Clickbox.ActTarget
 	}
 end
 
+local function attacks(options: string | { string }): boolean
+	return if type(options) == "string" then options == "Attack" else table.find(options, "Attack") ~= nil
+end
+
 local function can_pick(npc: Npc, options: string | { string }): boolean
-	local attacks = if type(options) == "string" then options == "Attack" else table.find(options, "Attack") ~= nil
-	if not attacks then
+	if not attacks(options) then
 		return true
 	end
 	local now = Npcs.refresh(npc)
@@ -264,24 +282,155 @@ function Npcs.reach(npc: Npc, size: number?): Host.ReachTarget
 	return { kind = "npc", x = at.x, y = at.y, size = n }
 end
 
+local function nearest_walkable(tiles: { Tile }, me: Tile): boolean
+	table.sort(tiles, function(a: Tile, b: Tile): boolean
+		return Walker.distance(me, a) < Walker.distance(me, b)
+	end)
+	for i = 1, math.min(#tiles, Clickbox.STAND_CANDIDATES) do
+		local plan = Walker.plan(tiles[i], nil, { near = 0 })
+		if plan and plan.reached then
+			return true
+		end
+	end
+	return false
+end
+
+function Npcs.sight_tiles(npc: Npc, size: number?): { Tile }
+	local CombatSafeSpot = lazy("@volcren/combat_safespot")
+	local n = size or SafeSpot.size(npc)
+	local at = SafeSpot.chaser(npc, n)
+	local r = Npcs.SIGHT_TILES
+	local tiles: { Tile } = {}
+	local grid = SafeSpot.grid({ x1 = at.x - r, y1 = at.y - r, x2 = at.x + n - 1 + r, y2 = at.y + n - 1 + r })
+	if grid == nil then
+		return tiles
+	end
+	for x = at.x - r, at.x + n - 1 + r do
+		for y = at.y - r, at.y + n - 1 + r do
+			local free = bit32.band(SafeSpot.flags(grid, x, y), SafeSpot.FLAG.BLOCKED) == 0
+			if free and CombatSafeSpot.can_attack(grid, { x = x, y = y }, at, r) then
+				table.insert(tiles, { x = x, y = y })
+			end
+		end
+	end
+	return tiles
+end
+
+local function across(npc: Npc, size: number): { Tile }?
+	local me = Walker.position()
+	if me == nil then
+		return nil
+	end
+	local target = Npcs.reach(npc, size)
+	local route = Host.reach_route({ x = me.x, y = me.y }, target)
+	if route == nil or route.reached or nearest_walkable(Host.reach_tiles(target) or {}, me) then
+		return nil
+	end
+	local tiles = Npcs.sight_tiles(npc, size)
+	return if nearest_walkable(tiles, me) then tiles else nil
+end
+
+local function open_groups(): { [number]: boolean }
+	local groups: { [number]: boolean } = {}
+	for _, s in ipairs(Host.sub_interfaces() or {}) do
+		groups[s.group] = true
+	end
+	return groups
+end
+
+local function last_message(): number
+	local all = Host.chat_messages()
+	return if all and #all > 0 then all[#all].uid else -1
+end
+
+type Before = { groups: { [number]: boolean }, message: number, facing: number }
+
+local function answered(npc: Npc, before: Before): boolean
+	for group in open_groups() do
+		if not before.groups[group] then
+			return true
+		end
+	end
+	local now = Npcs.refresh(npc)
+	local me = Players.me()
+	if now and me and now.interacting_player == me.index and before.facing ~= me.index then
+		return true
+	end
+	for _, m in ipairs(Host.chat_messages() or {}) do
+		if
+			m.uid > before.message
+			and table.find(Npcs.ANSWER_KINDS, m.kind) ~= nil
+			and string.find(string.lower(m.text), Npcs.CANT_REACH, 1, true) == nil
+		then
+			return true
+		end
+	end
+	return false
+end
+
+local function wait_answer(npc: Npc, before: Before): boolean
+	local deadline = Host.time() + Npcs.RESPONSE_MS
+	while Host.time() < deadline do
+		if answered(npc, before) then
+			return true
+		end
+		Host.sleep(Npcs.RESPONSE_POLL_MS)
+	end
+	return false
+end
+
 function Npcs.approach(npc: Npc, options: string | { string }, opts: Clickbox.Approach?): boolean
 	if not can_pick(npc, options) then
 		return false
 	end
 	local size = SafeSpot.size(npc)
-	return Clickbox.approach(
-		clickbox_of(npc),
-		hovered_by(npc),
-		npc.name,
-		options,
-		owned_by(npc),
-		tile_of(npc),
-		function()
-			local now = Npcs.refresh(npc)
-			return if now then Npcs.reach(now, size) else nil
-		end,
-		opts,
-		act_of(npc)
+	local function approach(o: Clickbox.Approach?): boolean
+		return Clickbox.approach(
+			clickbox_of(npc),
+			hovered_by(npc),
+			npc.name,
+			options,
+			owned_by(npc),
+			tile_of(npc),
+			function()
+				local now = Npcs.refresh(npc)
+				return if now then Npcs.reach(now, size) else nil
+			end,
+			o,
+			act_of(npc)
+		)
+	end
+	if attacks(options) or (opts and opts.stand) then
+		return approach(opts)
+	end
+	for try = 1, Npcs.SIGHT_TRIES do
+		local now = Npcs.refresh(npc)
+		if now == nil then
+			return false
+		end
+		local stand = across(now, size)
+		if stand == nil then
+			return approach(opts)
+		end
+		local o: Clickbox.Approach = if opts then table.clone(opts) else {}
+		o.stand = stand
+		o.arrive_ms = o.arrive_ms or nil
+		local before: Before = { groups = open_groups(), message = last_message(), facing = now.interacting_player }
+		if not approach(o) then
+			return false
+		end
+		if wait_answer(npc, before) then
+			return true
+		end
+		Log.log("Npcs", `{npc.name} didn't answer across what is between us ({try} of {Npcs.SIGHT_TRIES})`)
+		if try < Npcs.SIGHT_TRIES then
+			Random.sleep(Npcs.RETRY_MS[1], Npcs.RETRY_MS[2])
+		end
+	end
+	local what = if type(options) == "string" then options else table.concat(options, "/")
+	error(
+		`{what} on {npc.name} at {npc.x}, {npc.y} did nothing {Npcs.SIGHT_TRIES} times: it can't be used from here`,
+		2
 	)
 end
 

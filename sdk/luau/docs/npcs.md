@@ -13,9 +13,17 @@ Definition:
 ```luau
 Npcs.PRAYER_ICONS = 440
 Npcs.PRAYER_SPRITES = { [0] = "melee", [1] = "ranged", [2] = "magic" }
+Npcs.SIGHT_TILES = 2
+Npcs.SIGHT_TRIES = 3
+Npcs.RESPONSE_MS = 3000
+Npcs.RESPONSE_POLL_MS = 100
+Npcs.RETRY_MS = { 600, 1500 }
+Npcs.CANT_REACH = "i can't reach that"
+Npcs.ANSWER_KINDS = { 0, 28, 114 }
 ```
 
-The prayer head icon sprite archive (`headicons_prayer`) and the protection prayer each of its first sprites shows.
+- `PRAYER_ICONS`, `PRAYER_SPRITES`: the prayer head icon sprite archive (`headicons_prayer`) and the protection prayer each of its first sprites shows.
+- `SIGHT_*`, `RESPONSE_*`, `RETRY_MS`, `CANT_REACH`, `ANSWER_KINDS` (the chat message kinds that count as an answer: game, NPC examine, dialogue): how `approach` uses an NPC you can't walk to.
 
 Example:
 
@@ -323,6 +331,22 @@ local tiles = Host.reach_tiles(Npcs.reach(npc))
 print(tiles and #tiles)
 ```
 
+## Npcs.sight_tiles
+
+Definition:
+
+```luau
+function Npcs.sight_tiles(npc: Npc, size: number?): { Tile }
+```
+
+The free tiles within `SIGHT_TILES` (2) of the NPC that see it, whatever stands between: a counter, a table, bars. Whether the NPC can be used from them is the server's choice per NPC, and nothing in the client says so. Empty when the scene can't be read.
+
+Example:
+
+```luau
+print(#Npcs.sight_tiles(npc))
+```
+
 ## Npcs.approach
 
 Definition:
@@ -332,6 +356,8 @@ function Npcs.approach(npc: Npc, options: string | { string }, opts: Clickbox.Ap
 ```
 
 Walks towards the NPC and picks the first available of `options` once the pick would reach it, so an NPC behind a wall or fence is walked round to (see `Clickbox.approach`). Shows hidden NPC 'Attack' options first and refuses a dead NPC, as `interact` does.
+
+**An NPC you can't walk to** (a bartender behind his counter) is used from the nearest of its `sight_tiles` you can walk to, unless the option is `Attack` or `stand` is given. Only the server knows if that works, so there it waits up to `RESPONSE_MS` for an answer even with `arrive_ms = false`: a new interface, the NPC turning to you, its dialogue or examine text, or a game message other than "I can't reach that". After `SIGHT_TRIES` (3) picks without one it raises an error, which ends the script rather than have it click forever.
 
 Example:
 
