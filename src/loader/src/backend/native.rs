@@ -70,12 +70,20 @@ fn helper_agent_version(settings: &Settings) -> Result<String, String> {
     Ok(version)
 }
 
+fn helper_command(settings: &Settings) -> Command {
+    let mut command = Command::new(&settings.helper);
+    super::no_window(&mut command);
+    if let Some(folder) = super::data_folder() {
+        command.env(injector::account::DATA_VARIABLE, folder);
+    }
+    command
+}
+
 fn helper_call<T: DeserializeOwned>(settings: &Settings, args: &[&str]) -> Result<T, String> {
     if !Path::new(&settings.helper).is_file() {
         return Err("Set the path to injector.exe, it loads the agent.".into());
     }
-    let mut command = Command::new(&settings.helper);
-    super::no_window(&mut command);
+    let mut command = helper_command(settings);
     let output = command
         .args(args)
         .output()
@@ -401,8 +409,7 @@ pub fn script_command(
     if !Path::new(&settings.helper).is_file() {
         return Err("Set the path to injector.exe, scripts run in it.".into());
     }
-    let mut command = Command::new(&settings.helper);
-    super::no_window(&mut command);
+    let mut command = helper_command(settings);
     super::run_args(&mut command, script, sdk);
     command.arg(target.client.pid.to_string());
     Ok(command)

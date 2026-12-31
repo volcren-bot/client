@@ -27,7 +27,7 @@ pub fn run_mutex_name(pid: u32) -> String {
     format!("AGENT_SCRIPT_RUN_{pid}")
 }
 
-pub const PROTOCOL_VERSION: u8 = 91;
+pub const PROTOCOL_VERSION: u8 = 92;
 
 pub const MOUSE_UNSEEN: i32 = i32::MIN;
 

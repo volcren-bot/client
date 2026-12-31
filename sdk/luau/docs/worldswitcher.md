@@ -8,6 +8,8 @@ local WorldSwitcher = require("@volcren/worldswitcher")
 
 A `Row` has `world`, `players`, `activity`, `types` (type flags, see `LoginWorldSwitcher`), `members`, `available` (not greyed out and total level high enough; the current world always counts), `visible` (fully inside the scrolled list) and `box` (screen area).
 
+The user picks the worlds each account may use on the Worlds tab of the game's Account Settings panel. A script that doesn't care which world it lands on takes its worlds from `rows()`, or calls `random()` with no list. **Name worlds yourself only when the activity needs them**, such as Tempoross or Blast Furnace: `switch` and the lists given to `next`, `previous` and `random` don't look at the user's choice.
+
 ## Constants
 
 Definition:
@@ -82,9 +84,13 @@ print(WorldSwitcher.current())
 
 Definition:
 ```luau
-function WorldSwitcher.rows(safe: boolean?): { Row }?
+export type Which = "enabled" | "safe" | "any"
+function WorldSwitcher.rows(which: Which?): { Row }?
 ```
-Every listed world top to bottom, scrolled out of view or not; nil when the switcher isn't open. With `safe` (default) worlds matching `UNSAFE_TYPES` or `UNSAFE_ACTIVITIES` are dropped; `false` keeps them. Blocked worlds are always dropped.
+The listed worlds top to bottom, scrolled out of view or not; nil when the switcher isn't open. Blocked worlds are always dropped.
+- `"enabled"` (default): the worlds the user has on, which can include dangerous ones they turned on.
+- `"safe"`: every world but those matching `UNSAFE_TYPES` or `UNSAFE_ACTIVITIES`, for an activity that needs certain worlds.
+- `"any"`: every world.
 
 Example:
 ```luau
@@ -99,7 +105,7 @@ end
 
 Definition:
 ```luau
-function WorldSwitcher.worlds(safe: boolean?): { Row }?
+function WorldSwitcher.worlds(which: Which?): { Row }?
 ```
 `rows` limited to visible rows.
 
@@ -331,7 +337,7 @@ Definition:
 ```luau
 function WorldSwitcher.next(worlds: { number }, safe: boolean?): boolean
 ```
-Hops to the world after the current one in `worlds` (wrapping, or the first when not on any). Blocked worlds and those above your total level are dropped first, and dangerous ones too unless `safe` is false. True when the only remaining world is the current one.
+Hops to the world after the current one in `worlds` (wrapping, or the first when not on any). Blocked worlds and those above your total level are dropped first, and dangerous ones too unless the user has them on or `safe` is false. True when the only remaining world is the current one.
 
 Example:
 ```luau
@@ -359,13 +365,14 @@ WorldSwitcher.previous({ 301, 302, 303 })
 
 Definition:
 ```luau
-function WorldSwitcher.random(worlds: { number }, safe: boolean?): boolean
+function WorldSwitcher.random(worlds: { number }?, safe: boolean?): boolean
 ```
-`next`, going to a random world other than the current one.
+`next`, going to a random world other than the current one. Without `worlds`, one the user has on, members or free like the current one.
 
 Example:
 ```luau
 local WorldSwitcher = require("@volcren/worldswitcher")
 
+WorldSwitcher.random()
 WorldSwitcher.random({ 301, 302, 303, 304 })
 ```

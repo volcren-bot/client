@@ -8,7 +8,7 @@ local Repair = require("@volcren/repair")
 
 `Repair.run` goes to the nearest bank, packs, travels to the repair, comes back to that same bank and restores everything. What it needs to know about the account:
 
-- **Where.** The house's repair stand when the account's House tab in the loader lists one (`House.seen("armour_stand")`), because it is cheaper by half a percent per Smithing level. Otherwise, or when the house has no stand after all, the NPC with the shortest trip there and back.
+- **Where.** The house's repair stand when the House tab of the game's Account Settings panel lists one (`House.seen("armour_stand")`), because it is cheaper by half a percent per Smithing level. Otherwise, or when the house has no stand after all, the NPC with the shortest trip there and back.
 - **What.** Every broken piece in the inventory, worn and in the bank, always with "Repair all items". A repaired bank piece goes back to the bank. Noted pieces are left alone. Barrows pieces held that are only worn down are part of the game's "all items", so they are paid for too.
 - **Money.** Coins for everything at the NPC price when the account has that much, else what it has, plus `FARE_COINS` for fares on the way. An account that can't pay **stops the script** with an error starting with `Repair.NO_MONEY`, before anything is packed; if the game asks for more than was brought, only after everything is put back.
 - **Room.** Items are only banked when the trip needs their slots: the kinds that fill the most slots first, never broken pieces, coins, a rune pouch or notes. When those alone leave too little room, it puts back what it banked and **stops the script** with an error starting with `Repair.NO_ROOM`.

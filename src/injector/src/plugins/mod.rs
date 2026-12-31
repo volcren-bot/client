@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod account;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod action;
 #[cfg_attr(not(windows), allow(dead_code))]

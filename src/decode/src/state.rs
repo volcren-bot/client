@@ -1,5 +1,5 @@
 use ipc::{
-    read::{NAME_CLEAN, client, game_state_in, local_player, local_player_in},
+    read::{NAME_CLEAN, client, game_state_in, local_name_object, local_player, local_player_in},
     state::{Layout, SKILL_NAMES, array, game_state as states, interfaces, part},
 };
 
@@ -76,6 +76,13 @@ fn skills(memory: &impl Memory, layout: &Layout, client: u64) -> Option<Vec<Skil
             })
             .collect(),
     )
+}
+
+pub fn total_level(memory: &impl Memory, layout: &Layout, client: u64) -> Option<i32> {
+    let skills = layout
+        .has(part::SKILLS)
+        .then(|| skills(memory, layout, client))??;
+    Some(skills.iter().map(|skill| skill.real_level).sum())
 }
 
 fn name(memory: &impl Memory, address: u64) -> Option<String> {
@@ -192,6 +199,14 @@ fn camera(memory: &impl Memory, layout: &Layout, client: u64, root: Option<i32>)
             .then(|| crate::world::varc(memory, &layout.world, varc))
             .flatten(),
     })
+}
+
+pub fn display_name(memory: &impl Memory, layout: &Layout) -> Option<String> {
+    name(memory, local_name_object(memory, layout)?)
+}
+
+pub fn account_name(memory: &impl Memory, layout: &Layout) -> Option<String> {
+    name(memory, local_name_object(memory, layout)? + NAME_CLEAN)
 }
 
 pub fn game_state(memory: &impl Memory, layout: &Layout) -> GameState {

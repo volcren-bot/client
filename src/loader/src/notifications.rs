@@ -11,7 +11,6 @@ use crate::wake::Wake;
 pub const STORAGE_KEY: &str = "notifications";
 pub const SCRIPT_LIMIT: usize = 5;
 pub const SCRIPT_WINDOW: Duration = Duration::from_secs(60);
-const HASH_SHOWN: usize = 12;
 const URL_MAX: usize = 2048;
 const WAITING_MAX: usize = 50;
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -29,40 +28,19 @@ const RED: u32 = 0xf7768e;
 const GREY: u32 = 0xa9b1d6;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Label {
-    #[default]
-    SavedName,
-    Hash,
-    Off,
-}
-
-impl Label {
-    pub const ALL: [Self; 3] = [Self::SavedName, Self::Hash, Self::Off];
-
-    pub fn text(self) -> &'static str {
-        match self {
-            Self::SavedName => "Saved name, else hash",
-            Self::Hash => "Hash",
-            Self::Off => "Nothing",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Announce {
     #[default]
+    #[serde(alias = "Named")]
     Anonymous,
-    Named,
     Off,
 }
 
 impl Announce {
-    pub const ALL: [Self; 3] = [Self::Anonymous, Self::Named, Self::Off];
+    pub const ALL: [Self; 2] = [Self::Anonymous, Self::Off];
 
     pub fn text(self) -> &'static str {
         match self {
             Self::Anonymous => "Anonymously",
-            Self::Named => "Mentioning me",
             Self::Off => "Off",
         }
     }
@@ -93,7 +71,6 @@ impl Kind {
 #[serde(default)]
 pub struct Settings {
     pub url: String,
-    pub label: Label,
     pub level_ups: bool,
     pub level_ups_url: String,
     pub min_level: i64,
@@ -113,7 +90,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             url: String::new(),
-            label: Label::default(),
             level_ups: true,
             level_ups_url: String::new(),
             min_level: 1,
@@ -208,21 +184,6 @@ pub fn check_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn account_label(
-    label: Label,
-    hash: Option<&str>,
-    saved_name: Option<String>,
-) -> Option<String> {
-    let short = || hash.map(|hash| hash[..HASH_SHOWN.min(hash.len())].to_owned());
-    match label {
-        Label::Off => None,
-        Label::Hash => short(),
-        Label::SavedName => saved_name
-            .filter(|name| !name.trim().is_empty())
-            .or_else(short),
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ending {
     Finished(Option<String>),
@@ -306,7 +267,6 @@ pub fn achievements(
 pub struct Notice {
     pub event: Event,
     pub script: Option<String>,
-    pub account: Option<String>,
 }
 
 #[derive(Default)]
@@ -436,17 +396,13 @@ pub fn body(notice: &Notice) -> Value {
             BLUE,
         ),
     };
-    let footer: Vec<&str> = [notice.account.as_deref(), notice.script.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect();
     let mut embed = json!({
         "title": title,
         "description": clip(&description, DESCRIPTION_MAX),
         "color": color,
     });
-    if !footer.is_empty() {
-        embed["footer"] = json!({ "text": clip(&footer.join(" · "), 200) });
+    if let Some(script) = &notice.script {
+        embed["footer"] = json!({ "text": clip(script, 200) });
     }
     json!({
         "username": SENDER_NAME,
@@ -538,7 +494,6 @@ impl Notifier {
         let notice = Notice {
             event: Event::Test(kind),
             script: None,
-            account: None,
         };
         self.queue(url, notice, true)?;
         self.testing = Some(kind);
@@ -633,7 +588,6 @@ mod tests {
         Notice {
             event,
             script: Some("Shopper".into()),
-            account: Some("Main".into()),
         }
     }
 
@@ -649,25 +603,11 @@ mod tests {
     }
 
     #[test]
-    fn the_label_falls_back_to_the_hash_prefix() {
-        let hash = "0123456789abcdef0123";
-        assert_eq!(
-            account_label(Label::SavedName, Some(hash), Some("Main".into())),
-            Some("Main".into())
-        );
-        assert_eq!(
-            account_label(Label::SavedName, Some(hash), None),
-            Some("0123456789ab".into())
-        );
-        assert_eq!(
-            account_label(Label::Hash, Some(hash), Some("Main".into())),
-            Some("0123456789ab".into())
-        );
-        assert_eq!(
-            account_label(Label::Off, Some(hash), Some("Main".into())),
-            None
-        );
-        assert_eq!(account_label(Label::SavedName, None, None), None);
+    fn settings_that_named_the_account_still_load_and_name_nobody() {
+        let old = r#"(url: "https://example.com/hook", label: SavedName, discord: Named)"#;
+        let settings: Settings = ron::from_str(old).unwrap();
+        assert_eq!(settings.url, "https://example.com/hook");
+        assert_eq!(settings.discord, Announce::Anonymous);
     }
 
     #[test]
@@ -790,15 +730,14 @@ mod tests {
             embed["description"],
             "2,500 × Dragon\\_bones \\@everyone (6,250,000 coins)"
         );
-        assert_eq!(embed["footer"]["text"], "Main · Shopper");
+        assert_eq!(embed["footer"]["text"], "Shopper");
     }
 
     #[test]
-    fn a_notice_without_account_or_script_has_no_footer() {
+    fn a_notice_without_a_script_has_no_footer() {
         let body = body(&Notice {
             event: Event::Test(None),
             script: None,
-            account: None,
         });
         assert!(body["embeds"][0].get("footer").is_none());
     }

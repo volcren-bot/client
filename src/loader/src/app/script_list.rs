@@ -269,9 +269,9 @@ mod tests {
             let (search, _) = app.sidebar_search.as_ref().unwrap();
             (height, ElementId::from(("input", search.entity_id())))
         });
-        let room = (rows_height / row_height) as usize - 12;
+        let room = (rows_height / row_height) as usize - 11;
         assert!(room >= MIN_ROOM);
-        let (first, settings) = (11, 11 + room);
+        let (first, settings) = (10, 10 + room);
         let rows_top = cx
             .update_window(window, |_, window, _| {
                 let sidebar_bottom = window.find(search).bounds().top() - px(6.0);

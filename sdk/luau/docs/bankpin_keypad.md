@@ -25,7 +25,7 @@ Definition:
 ```luau
 function BankpinKeypad.enter(): string
 ```
-Enters the logged-in account's PIN, saved on the loader's Accounts page. The injector does the lookup, mouse moves and clicks, so the PIN never reaches the script. It retries on "try again", waits out "forgotten your PIN" (up to 20 s) and stops on "entered incorrectly several times"; at most 3 tries.
+Enters the logged-in account's PIN, saved in the game's Account Settings panel. The injector does the lookup, mouse moves and clicks, so the PIN never reaches the script. It retries on "try again", waits out "forgotten your PIN" (up to 20 s) and stops on "entered incorrectly several times"; at most 3 tries.
 
 Returns `"entered"`, `"closed"` (keypad not open), `"no_pin"` (none saved, or not started by the loader), `"unavailable"` (account name unknown or accounts unreadable), `"locked"`, `"wrong"` (every try said "try again") or `"failed"` (buttons never loaded, a click failed, or the keypad didn't reopen).
 

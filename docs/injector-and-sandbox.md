@@ -17,10 +17,10 @@ Library and CLI for everything outside the client: find clients, inject the agen
 | `input.rs`, `wind_mouse.rs`, `us_keys.rs` | Synthetic input, WindMouse paths, the `act` driver |
 | `async_input.rs`, `input_jobs.rs` | Per-run input `Worker`, `Pace`, held button/key tracking |
 | `collision.rs`, `pathfinding.rs`, `scene_collision.rs`, `scene_graph.rs` | Cache and live collision, `find_path`, the game's walk router, `scene_route` |
-| `nav.rs`, `landmass.rs`, `transports.rs` | `nav_plan`, landmasses and `world_route`, transport rows |
+| `nav.rs`, `landmass.rs`, `transports.rs`, `travel.rs` | `nav_plan`, landmasses and `world_route`, transport rows, the travel data on disk and its updates |
 | `sea.rs` | `sea_route`: routes for a boat's hull across open sea; `sea_room`: how much open water is around a tile |
 | `form.rs`, `manifest.rs`, `account.rs`, `http.rs`, `prices.rs`, `antiban.rs` | Lines and formats shared with the loader |
-| `bank_pin.rs`, `bank_pin_overlay.rs`, `lamp.rs`, `house.rs` | PIN entry and its cover, lamp skills, house pieces |
+| `bank_pin.rs`, `bank_pin_overlay.rs`, `account.rs`, `house.rs` | PIN entry and its cover, the account's saved settings, house pieces |
 | `loot_tracker.rs`, `ledger.rs`, `item_catalog.rs` | What a run earned and spent: the thread that reads the client, the pure bookkeeping, which item ids are the same thing |
 | `debug_shapes.rs`, `devtools.rs` | A run's world drawings; the Development tab's overlays |
 
@@ -64,7 +64,7 @@ Library and CLI for everything outside the client: find clients, inject the agen
 - Only `TABLE | STRING | MATH | BIT` are opened: no `os`, `io` or `debug`. `dofile` and `loadfile` are removed; `require` is the sandboxed one.
 - Scripts never see a PIN: `bank_pin_enter` asks the loader by account-name hash (`PINREQ`) and clicks the keypad itself. Lamp skills use the same lookup (`LAMPREQ`).
 - No network from the injector: `http_request` and `item_prices` write `HTTPREQ` lines and the loader enforces the user's whitelist. `http::Request::validate` limits the body to 1 MiB and the timeout to 1 to 60000 ms; the loader caps responses at 8 MiB.
-- Untrusted input is validated: form specs, HTTP requests, every loader line (`form::parse_settings`, `manifest::Manifest::parse`, the PIN, lamp and HTTP replies), antiban configs (invalid ones dropped), skips, transports and settings lines (unparseable ones ignored). `report_stats` rejects negative experience.
+- Untrusted input is validated: form specs, HTTP requests, every loader line (`form::parse_settings`, `manifest::Manifest::parse`, the PIN and HTTP replies), antiban configs (invalid ones dropped), skips and settings lines (unparseable ones ignored). `report_stats` rejects negative experience.
 - `run <pid>` exits at startup if the agent is missing or on another protocol, so scripts never see a nil connection. It also exits before the script starts if the cache or its item names can't be read: without them every name is nil, and scripts act on wrong facts, such as missing tools, instead of failing.
 - Input must go through `input.rs`, which sets `ipc::input::SYNTHETIC`.
 
@@ -72,15 +72,25 @@ Library and CLI for everything outside the client: find clients, inject the agen
 
 Usage: `injector run [--script <path>] [--sdk <dir>] [pid]`. Lines are `\u{1e}`-prefixed (each prefix lives beside its format: `form.rs`, `account.rs`, `http.rs`, `prices.rs`, `antiban.rs`, `transports.rs`); stdout entries end with `form::ENTRY_END` (`\0`).
 
-- Header lines before the script, any order: `PINS` (enables PIN and lamp lookups), `HTTP`, `ANTIBAN`, `PRICES <url>`, `ACCOUNTS <json>` (per name hash: transport types off and house pieces), `DEBUG <0|1>`, `TRANSPORTS`, `SETTINGS <json>`, `RESUME <break plan>` (the previous queue entry's last `BREAKS` plan).
+- Header lines before the script, any order: `PINS` (enables PIN lookups), `HTTP`, `ANTIBAN`, `PRICES <url>`, `DEBUG <0|1>`, `SETTINGS <json>`, `RESUME <break plan>` (the previous queue entry's last `BREAKS` plan).
 - Settings are fixed before the script starts. Without `SETTINGS`, `run` uses the defaults of `manifest.json` beside `--script`; an invalid manifest stops the run.
 - Then optional `MODULES <len>` + JSON `{path: source}` (the decrypted store files, served from memory), then `SCRIPT <len>` + source. Without `SCRIPT`, all of stdin is the source (hand runs).
-- After the script, stdin carries `ANTIBAN`, `PRICES`, `ACCOUNTS`, `DEBUG`, `SKIP`, `UPDATE` (`form_update()`), `FINISH` (`finish_requested()` turns true and stays true), `PAUSE <0|1>`; any other line answers the pending request. When stdin closes the run exits at once, so it never outlives its loader.
+- A run reads the account's settings and the travel data itself, from the folder in `VOLCREN_DATA`. Older releases can't: for a pinned one the loader still writes the `ACCOUNTS` and `TRANSPORTS` header lines and answers `LAMP`. A run skips header lines it doesn't know. Remove those three from the loader once the releases that need them are retired.
+- **Keep the injector small.** The loader downloads one for every pinned release. So the bundled travel data ships in the loader, which saves it to disk (`src/loader/src/travel.rs`), and downloads use the system's WinHTTP (`web.rs`) instead of an HTTP and TLS library, which would add about 3 MB.
+- After the script, stdin carries `ANTIBAN`, `PRICES`, `DEBUG`, `SKIP`, `UPDATE` (`form_update()`), `FINISH` (`finish_requested()` turns true and stays true), `PAUSE <0|1>`; any other line answers the pending request. When stdin closes the run exits at once, so it never outlives its loader.
 - **Pause** is cooperative: under Wine the loader's child is `start.exe`, and Windows has no signal to suspend it. A run prints `PAUSABLE` once it has read the script, and the loader sends `PAUSE` only to such a run, since an older injector would take the line as a reply. While paused, the Luau interrupt holds the script at its next instruction and the input worker before its next input; a host call already running finishes first. `time()` leaves out paused time.
 - `report_notification` writes a `NOTIFY` line (`form::Notification`, validated on both sides); the loader alone decides whether it reaches the user's webhook. A drop's `id` is optional, since loaders read lines from injectors pinned to releases that don't send it; only a drop with one can be announced in the VOLCREN Discord.
 - Every run publishes its loot report (`decode::run_loot::Report`) to the agent, at most once a second when the totals change and once more at its end. A run the loader started also writes it as `LOOT <json>` at the same pace; hand runs don't. It carries no prices: the agent asks the game, and the loader the price API, so the two can value a run differently. A price request from the injector would share the single reply channel with a script waiting for a PIN. The first releases with agent protocol 91 don't write the line, so a run pinned to one shows no loot in the loader.
 - `report_exit("done" | "blocked", reason?)` writes `EXIT`. The loader treats a clean exit without one as done, and an error or a kill as failed.
 - A script error goes to stderr as `FAILED <error>`, running to the end of stderr, and the loader shows only that. Stderr also carries the injector's progress lines, such as the landmass build, so a crash or an older injector without the line falls back to the last stderr lines, where those lines read as part of the failure.
+
+## Travel data (`travel.rs`)
+
+- The version, its update and its rollback are in the Account Settings panel, though all accounts share the data. The plugins process does them.
+- Upstream commit checked daily; the last 3 versions are kept under `<data>/transports/`. A version is used only when fully downloaded and parsed; a running script keeps its data. Rolling back ends at the bundled copy, which each loader start saves to `bundled/` there, and the daily check won't re-take a rolled-back commit.
+- Upstream rows we know are wrong are fixed by `CORRECTIONS`, applied to every copy, so the bundled files stay as upstream had them. A correction can move a destination, add varbit tests, or add a copy of the row under another name with its own tests (the Varrock tablet lands at the Grand Exchange when the account's default says so). A row whose end is on a tile nobody can stand on goes in `MISPLACED`: the planner drops a shortcut that starts on a blocked tile, so it would only be used in the other direction. A file upstream can't be trusted with at all goes in `BUNDLED_ONLY`.
+- `GUARDS` adds a gated `Talk-to <npc> <id>` row for each NPC that guards an open way in, since upstream has none; the injector treats them as gates, not links ([transports.md](../sdk/luau/docs/transports.md)).
+- `DARK_ENTRANCES` adds `LIGHT_SOURCE=1` to rows into dark areas, or `SAFE_LIGHT=1` (no naked flame) for the Lumbridge Swamp Caves. Not covered, for want of known rows: the Abandoned Mine, Sophanem Dungeon, Temple of Ikov, Kruk's Dungeon, the Mole Hole and fairy ring AJQ.
 
 ## `require`
 

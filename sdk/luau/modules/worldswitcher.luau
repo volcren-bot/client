@@ -184,10 +184,11 @@ end
 
 local function only_safe(worlds: { number }): { number }
 	local info = world_info()
+	local enabled = LoginWorldSwitcher.enabled() or {}
 	local result: { number } = {}
 	for _, world in worlds do
 		local w = info[world]
-		if not blocked[world] and (w == nil or is_safe(w.types, w.activity)) then
+		if not blocked[world] and (w == nil or is_safe(w.types, w.activity) or table.find(enabled, world)) then
 			table.insert(result, world)
 		end
 	end
@@ -259,22 +260,34 @@ local function list_rows(): { Row }?
 	return result
 end
 
-function WorldSwitcher.rows(safe: boolean?): { Row }?
+export type Which = "enabled" | "safe" | "any"
+
+function WorldSwitcher.rows(which: Which?): { Row }?
 	local rows = list_rows()
 	if rows == nil then
 		return nil
 	end
+	local enabled = if which == nil or which == "enabled" then LoginWorldSwitcher.enabled() else nil
+	local function wanted(row: Row): boolean
+		if which == "any" then
+			return true
+		end
+		if enabled ~= nil then
+			return table.find(enabled, row.world) ~= nil
+		end
+		return is_safe(row.types, row.activity)
+	end
 	local filtered: { Row } = {}
 	for _, row in rows do
-		if not blocked[row.world] and (safe == false or is_safe(row.types, row.activity)) then
+		if not blocked[row.world] and wanted(row) then
 			table.insert(filtered, row)
 		end
 	end
 	return filtered
 end
 
-function WorldSwitcher.worlds(safe: boolean?): { Row }?
-	local rows = WorldSwitcher.rows(safe)
+function WorldSwitcher.worlds(which: Which?): { Row }?
+	local rows = WorldSwitcher.rows(which)
 	if rows == nil then
 		return nil
 	end
@@ -756,8 +769,9 @@ function WorldSwitcher.previous(worlds: { number }, safe: boolean?): boolean
 	end)
 end
 
-function WorldSwitcher.random(worlds: { number }, safe: boolean?): boolean
-	return pick(worlds, safe, function(worlds, current)
+function WorldSwitcher.random(worlds: { number }?, safe: boolean?): boolean
+	local from = worlds or LoginWorldSwitcher.like_current(LoginWorldSwitcher.enabled() or {})
+	return pick(from, safe, function(worlds, current)
 		local others: { number } = {}
 		for _, w in worlds do
 			if w ~= current then

@@ -39,7 +39,7 @@ Definition:
 ```luau
 LoginWorldSwitcher.allow_dangerous_worlds = false
 ```
-When `false`, `switch` refuses worlds with a `DANGEROUS` flag.
+When `false`, `switch` refuses worlds with a `DANGEROUS` flag that the user hasn't turned on.
 
 Example:
 ```luau
@@ -305,13 +305,65 @@ local found = LoginWorldSwitcher.find(301)
 print(found and found.box.x1, found and found.box.y1)
 ```
 
+## LoginWorldSwitcher.enabled
+
+Definition:
+```luau
+function LoginWorldSwitcher.enabled(): { number }?
+```
+The worlds the user has on for the account and it can use (`Host.world_choices`), on the login screen and in the game. `nil` when they can't be told.
+
+Example:
+```luau
+print(#(LoginWorldSwitcher.enabled() or {}))
+```
+
+## LoginWorldSwitcher.is_enabled
+
+Definition:
+```luau
+function LoginWorldSwitcher.is_enabled(id: number): boolean
+```
+Whether `id` is in `enabled`.
+
+Example:
+```luau
+print(LoginWorldSwitcher.is_enabled(301))
+```
+
+## LoginWorldSwitcher.like_current
+
+Definition:
+```luau
+function LoginWorldSwitcher.like_current(ids: { number }): { number }
+```
+Those of `ids` that are members worlds if the current one is, or free if it is free; all of them when none are.
+
+Example:
+```luau
+print(#LoginWorldSwitcher.like_current({ 301, 302, 303 }))
+```
+
+## LoginWorldSwitcher.picked
+
+Definition:
+```luau
+function LoginWorldSwitcher.picked(): number?
+```
+The world `switch` was last asked for in this run.
+
+Example:
+```luau
+print(LoginWorldSwitcher.picked())
+```
+
 ## LoginWorldSwitcher.switch
 
 Definition:
 ```luau
 function LoginWorldSwitcher.switch(id: number): boolean
 ```
-Switches to world `id` via `find`, clicking its box only once the client reports it hovered, and waits up to 1.5 seconds for the list to close on it. `true` at once when already on it; `false` for dangerous worlds (unless `allow_dangerous_worlds`), unavailable worlds or failures.
+Switches to world `id` via `find`, clicking its box only once the client reports it hovered, and waits up to 1.5 seconds for the list to close on it. `true` at once when already on it; `false` for dangerous worlds (unless `allow_dangerous_worlds` or the user has it on), unavailable worlds or failures.
 
 Example:
 ```luau
@@ -322,9 +374,9 @@ print(LoginWorldSwitcher.switch(301))
 
 Definition:
 ```luau
-function LoginWorldSwitcher.switch_random(ids: { number }): boolean
+function LoginWorldSwitcher.switch_random(ids: { number }?): boolean
 ```
-`true` if already on one of `ids`, otherwise switches to a random one, up to 5 attempts. `false` for an empty list.
+Without `ids`, the worlds the user has on, and among those members or free ones like the current world. `true` if already on one of `ids`, otherwise switches to a random one, up to 5 attempts. `false` for an empty list.
 
 Example:
 ```luau

@@ -43,8 +43,8 @@ Scripts:
 - Start with --!strict and require SDK modules by name: docs/walker.md documents require(\"@volcren/walker\"), docs/host.md documents require(\"@volcren/host\").
 - Prefer the SDK's high-level functions (walking, interacting, inventory, bank, interfaces) to raw Host input. They move the mouse, time actions and handle failures like a person, which matters more than speed.
 - print() output comes back to you. Keep scripts small, check the result, then continue.
-- Bank PINs: never type a PIN or click the keypad. The loader keeps each account's PIN (its Accounts page) and enters it for any run: Bankmain.open and open_bank enter it when the keypad shows, and BankpinKeypad.enter does it for a keypad already open. If it says no PIN is saved, ask the user to save it there.
-- Travel: Walker.walk (and the travel action) picks teleports, ships, doors and shortcuts the account can use and the user hasn't turned off on the account's Transportation tab in the loader. Plan first with travel_plan, or Transports.choose and Walker.plan in a script.
+- Bank PINs: never type a PIN or click the keypad. The loader keeps each account's PIN (set in the game's Account Settings panel) and enters it for any run: Bankmain.open and open_bank enter it when the keypad shows, and BankpinKeypad.enter does it for a keypad already open. If it says no PIN is saved, ask the user to save it there.
+- Travel: Walker.walk (and the travel action) picks teleports, ships, doors and shortcuts the account can use and the user hasn't turned off on the Transport tab of the game's Account Settings panel. Plan first with travel_plan, or Transports.choose and Walker.plan in a script.
 - Store scripts: a premium one, or a second script running at once, spends the user's CREDIT, so the loader shows the user a window to approve it. Run one only when the user asked for it or picked it from your suggestion, tell them to look for the window, and if they decline don't try again.
 - Runs act on the user's real account. Ask the user before anything that spends coins, trades, uses the Grand Exchange, drops or alchs valuable items, or is otherwise risky. Stop runs you no longer need; all runs stop when you exit.";
 
@@ -119,6 +119,12 @@ fn loaded(settings: &Settings, pid: u32) -> Result<Target, String> {
 }
 
 pub fn serve() {
+    if let Err(error) = crate::accounts::prepare() {
+        eprintln!("Account settings: {error}");
+    }
+    if let Err(error) = crate::travel::save() {
+        eprintln!("Travel data: {error}");
+    }
     let context = Arc::new(Context {
         api: Api::new(Config::from_env()),
         signed_in: Mutex::new(false),
@@ -783,7 +789,7 @@ fn start(
 fn host(saved: &Saved, config: &Config) -> Host {
     Host {
         wake: crate::wake::Wake::default(),
-        accounts: Arc::new(RwLock::new(crate::accounts::Accounts::load())),
+        accounts: crate::accounts::Accounts::saved(),
         whitelist: Arc::new(RwLock::new(crate::whitelist::Whitelist::new(
             saved.whitelist.clone(),
             config,

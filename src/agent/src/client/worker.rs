@@ -6,6 +6,14 @@ use super::{
     state::mapping,
 };
 
+const LAUNCHER_NAME: &str = "JX_DISPLAY_NAME";
+
+fn launched_as() -> Option<String> {
+    std::env::var(LAUNCHER_NAME)
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
 pub fn on_work(done: HANDLE) {
     let Some(mapping) = mapping() else { return };
     let shared = mapping.shared();
@@ -37,6 +45,15 @@ pub fn on_work(done: HANDLE) {
                     &super::scene::locs(request.args[0], request.args[1]),
                     &mut reply.data,
                 ) {
+                    Ok(length) => {
+                        reply.length = length as u32;
+                        worker_status::OK
+                    }
+                    Err(status) => status,
+                }
+            }
+            Some(_) if request.kind == worker_kind::LAUNCHED_AS => {
+                match decode::worker::put(&launched_as(), &mut reply.data) {
                     Ok(length) => {
                         reply.length = length as u32;
                         worker_status::OK

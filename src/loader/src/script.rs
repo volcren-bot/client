@@ -35,7 +35,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone)]
 pub struct Host {
     pub wake: crate::wake::Wake,
-    pub accounts: Arc<RwLock<Accounts>>,
+    pub accounts: Accounts,
     pub whitelist: Arc<RwLock<Whitelist>>,
     pub prices_url: String,
 }
@@ -43,13 +43,25 @@ pub struct Host {
 impl Host {
     fn lookup(&self, line: &str) -> Option<(String, &'static str)> {
         if let Some(hash) = line.strip_prefix(injector::form::PIN_REQUEST_PREFIX) {
-            let answer = read(&self.accounts).pin_for(hash.trim());
+            let answer = self.accounts.pin_for(hash.trim());
             return Some((injector::form::pin_reply_line(&answer), "PIN request"));
         }
         let hash = line.strip_prefix(injector::form::LAMP_REQUEST_PREFIX)?;
-        let answer = read(&self.accounts).lamp_skill_for(hash.trim()).map(Some);
+        let answer = self.accounts.lamp_skill_for(hash.trim()).map(Some);
         Some((injector::form::lamp_reply_line(&answer), "lamp request"))
     }
+}
+
+fn older_release_lines(host: &Host, settings: &Settings) -> String {
+    if !settings.pinned {
+        return String::new();
+    }
+    let travel = injector::travel::current(loader::backend::travel_folder().as_deref());
+    format!(
+        "{}\n{}\n",
+        host.accounts.settings_line(),
+        injector::transports::line(&travel)
+    )
 }
 
 fn reply(stdin: &Mutex<ChildStdin>, line: &str, what: &str) -> Result<(), String> {
@@ -278,15 +290,14 @@ impl Script {
         let stdout = child.stdout.take().expect("piped");
         let mut stderr_pipe = child.stderr.take().expect("piped");
         let pins = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+            "{}\n{}\n{}\n{}\n{}\n",
             injector::form::PINS_PREFIX,
             injector::http::CAPABILITY_PREFIX,
             injector::prices::line(&host.prices_url),
             injector::antiban::line(&settings.antiban),
-            read(&host.accounts).settings_line(),
-            injector::form::debug_line(settings.script_debugging),
-            crate::transports::line()
-        ) + &launch.header();
+            injector::form::debug_line(settings.script_debugging)
+        ) + &older_release_lines(host, settings)
+            + &launch.header();
         let header = format!("{}{}\n", injector::form::SCRIPT_PREFIX, source.len());
         let files = if modules.is_empty() {
             String::new()
@@ -413,10 +424,6 @@ impl Script {
 
     pub fn push_antiban(&self, config: &injector::antiban::Config) -> Result<(), String> {
         self.reply(&injector::antiban::line(config), "breaks update")
-    }
-
-    pub fn push_accounts(&self, line: &str) -> Result<(), String> {
-        self.reply(line, "accounts update")
     }
 
     pub fn skip_next(&self, kind: &str, index: u32) -> Result<(), String> {
@@ -681,10 +688,10 @@ mod tests {
         (lines, None)
     }
 
-    fn host(whitelist: Vec<String>, accounts: Vec<crate::accounts::Entry>) -> Host {
+    fn host(whitelist: Vec<String>, accounts: Accounts) -> Host {
         Host {
             wake: crate::wake::Wake::default(),
-            accounts: Arc::new(RwLock::new(Accounts::with_entries(accounts))),
+            accounts,
             whitelist: Arc::new(RwLock::new(Whitelist::new(
                 whitelist,
                 &crate::api::Config::default(),
@@ -693,39 +700,43 @@ mod tests {
         }
     }
 
+    fn no_accounts() -> Accounts {
+        crate::accounts::tests::accounts("none", Vec::new())
+    }
+
     fn start_on(host: &Host, source: &str) -> Script {
         offline_run(host, source, &Launch::default())
     }
 
     fn start(source: &str) -> Script {
-        start_on(&host(Vec::new(), Vec::new()), source)
+        start_on(&host(Vec::new(), no_accounts()), source)
     }
 
     #[test]
     fn saved_pins_and_lamp_skills_answer_the_scripts_lookups() {
-        let entry = crate::accounts::Entry {
-            name: "main".into(),
-            hash: "abc".into(),
-            pin: "1234".into(),
+        let entry = injector::accounts::Entry {
             lamp_skill: "Slayer".into(),
-            ..crate::accounts::Entry::default()
+            ..Default::default()
         };
-        let host = host(Vec::new(), vec![entry]);
+        let hash = injector::bank_pin::hash_name("main");
+        let nobody = injector::bank_pin::hash_name("nobody");
+        let saved = vec![(hash.clone(), "1234", entry)];
+        let host = host(
+            Vec::new(),
+            crate::accounts::tests::accounts("lookups", saved),
+        );
         let lookup = |line: String| host.lookup(&line).unwrap();
-        let pin = lookup(injector::form::pin_request_line("abc"));
+        let pin = lookup(injector::form::pin_request_line(&hash));
         assert_eq!(
             injector::form::parse_pin_reply(&pin.0),
             Ok(Some("1234".into()))
         );
         assert_eq!(
-            injector::form::parse_pin_reply(&lookup(injector::form::pin_request_line("nobody")).0),
+            injector::form::parse_pin_reply(&lookup(injector::form::pin_request_line(&nobody)).0),
             Ok(None)
         );
-        let lamp = lookup(injector::form::lamp_request_line("abc"));
-        assert_eq!(
-            injector::form::parse_lamp_reply(&lamp.0),
-            Ok(Some("Slayer".into()))
-        );
+        let lamp = lookup(format!("{}{hash}", injector::form::LAMP_REQUEST_PREFIX));
+        assert_eq!(lamp.0, r#"{"skill":"Slayer"}"#);
         assert_eq!(host.lookup("just a printed line"), None);
     }
 
@@ -781,7 +792,7 @@ mod tests {
             }),
         };
         let mut script = offline_run(
-            &host(Vec::new(), Vec::new()),
+            &host(Vec::new(), no_accounts()),
             "local s = settings() print(s.spot, s.hours)\n\
              print(antiban_resume().breaks[1].remaining)\n\
              while not finish_requested() do sleep(10) end\n\
@@ -1075,7 +1086,7 @@ mod tests {
     #[test]
     fn http_requests_only_reach_whitelisted_hosts() {
         let port = serve();
-        let host = host(vec!["127.0.0.1".into()], Vec::new());
+        let host = host(vec!["127.0.0.1".into()], no_accounts());
         let mut script = start_on(
             &host,
             &format!(
@@ -1138,7 +1149,7 @@ mod tests {
 
     fn run_live(client: &(Target, Settings), source: &str) -> Run {
         let mut script = Script::start(
-            &host(Vec::new(), Vec::new()),
+            &host(Vec::new(), no_accounts()),
             source,
             None,
             None,

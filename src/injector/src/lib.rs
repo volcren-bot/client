@@ -19,6 +19,7 @@ pub const HOST_API: u32 = 30;
 pub const HOST_API_MIN: u32 = 22;
 
 pub mod account;
+pub mod accounts;
 pub mod antiban;
 pub mod async_input;
 pub mod bank_pin;
@@ -37,7 +38,6 @@ pub mod house;
 pub mod http;
 pub mod input_jobs;
 pub mod item_catalog;
-pub mod lamp;
 pub mod landmass;
 pub mod ledger;
 #[cfg(windows)]
@@ -52,8 +52,11 @@ pub mod scene_collision;
 pub mod scene_graph;
 pub mod sea;
 pub mod transports;
+pub mod travel;
 pub mod us_keys;
+mod web;
 pub mod wind_mouse;
+pub mod worlds;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuRect {
@@ -383,10 +386,10 @@ pub use win::{
     every_item_def, find_path, game_state, game_val_names, ground_items, hold_run, house,
     in_instance, item_changes_wait, item_container, item_containers, item_families, item_icons,
     item_ids, item_names, item_params, item_placeholder, item_stackable, item_two_handed,
-    last_script_run, list_clients, load, loc_model, loc_shown, locs, map_regions, memory_words,
-    menu, menu_click, menu_layout, menu_open, menu_shift, movement, nav_plan, npc_actions,
-    npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs,
-    outline, packet_layouts, packets, player_hitsplats, player_model, player_overhead_text,
+    last_script_run, launched_as, list_clients, load, loc_model, loc_shown, locs, map_regions,
+    memory_words, menu, menu_click, menu_layout, menu_open, menu_shift, movement, nav_plan,
+    npc_actions, npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npc_words,
+    npcs, outline, packet_layouts, packets, player_hitsplats, player_model, player_overhead_text,
     player_plane, player_words, players, project, project_from, projectiles, proxy,
     raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, screenshot,
     script_runs, sea_room, sea_route, selected_widget, server_tile, set_proxy, spot_anims, sprites,

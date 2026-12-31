@@ -106,6 +106,13 @@ const COUNT_STEPS: [(i32, i32, &str, i32); 2] = [
 const COUNT_HEIGHT: i32 = 12;
 
 const PARAGRAPH_LETTERS: usize = 44;
+const NOTE_LETTERS: usize = 38;
+const NUMBER_ROOM: i32 = 24;
+const PICTURE_WIDTH: i32 = 16;
+const PICTURE_GAP: i32 = 2;
+const BARRED_COLOR: i32 = 0x3e_3529;
+const BARRED_CLEARNESS: i32 = 90;
+const DETAIL_LETTER: i32 = 5;
 
 const TOOLTIP_LETTERS: usize = 32;
 const TOOLTIP_LINE: i32 = 14;
@@ -132,6 +139,7 @@ const YES_COLOR: i32 = 0x0d_c10d;
 const TABLE_ROW: i32 = 18;
 const RIGHT: i32 = 2;
 const STRIPE_SHADE: i32 = 244;
+pub const TAB_MARGIN: i32 = 12;
 const COLUMN_GAP: i32 = 8;
 const HEADER_GAP: i32 = 8;
 const LINE: i32 = 16;
@@ -582,6 +590,10 @@ impl Panel {
         self.top
     }
 
+    pub fn room(&self) -> i32 {
+        self.size[1] - self.top - self.scroll - GAP * 2
+    }
+
     pub fn gap(&mut self, height: i32) {
         self.top += height;
     }
@@ -602,6 +614,7 @@ impl Panel {
         let label = label.into();
         let area = self.take(label.font.line());
         self.text(area, &label, label.centered);
+        self.last = (!self.outside(area)).then_some(area);
     }
 
     pub fn paragraph(&mut self, label: Label) {
@@ -611,6 +624,12 @@ impl Panel {
                 font: Font::Small,
                 ..label
             });
+        }
+    }
+
+    pub fn note(&mut self, text: &str) {
+        for line in wrapped(text, NOTE_LETTERS) {
+            self.label(line);
         }
     }
 
@@ -786,6 +805,58 @@ impl Panel {
             hover: false,
         };
         self.hit(area, hit, click(move || change(!checked)));
+    }
+
+    pub fn check_row(
+        &mut self,
+        images: [Image; 2],
+        [title, detail]: [&str; 2],
+        checked: bool,
+        barred: Option<&str>,
+        change: impl Fn(bool) + Send + Sync + 'static,
+    ) {
+        let area = self.take(BOX);
+        self.gap(GAP / 2);
+        let sprite = if checked { CHECKED } else { UNCHECKED };
+        self.image(Area { width: BOX, ..area }, sprite);
+        let mut left = area.left + BOX + PICTURE_GAP;
+        for image in images {
+            let picture = Area {
+                left,
+                width: image.size[0].max(PICTURE_WIDTH),
+                ..area
+            };
+            self.image(picture.middle(image.size), image.sprite);
+            left += picture.width + PICTURE_GAP;
+        }
+        let number = Area {
+            left,
+            width: NUMBER_ROOM,
+            ..area
+        };
+        self.text(number, &Label::new(title).color(WHITE), false);
+        let left = number.left + number.width;
+        let beside = Area {
+            left,
+            width: area.left + area.width - left,
+            ..area
+        };
+        let short = shortened(detail, (beside.width / DETAIL_LETTER).max(1) as usize);
+        self.text(beside, &Label::new(plain(&short)).font(Font::Small), false);
+        if let Some(why) = barred {
+            self.fill(area, BARRED_COLOR, BARRED_CLEARNESS);
+            self.explain(area, why);
+            return;
+        }
+        let hit = Hit {
+            action: if checked { "Turn off" } else { "Turn on" },
+            name: title,
+            hover: true,
+        };
+        self.hit(area, hit, click(move || change(!checked)));
+        if short != detail {
+            self.tooltip(detail);
+        }
     }
 
     pub fn button(&mut self, face: Face, name: &str, press: impl Fn() + Send + Sync + 'static) {
@@ -1014,6 +1085,28 @@ impl Panel {
             change: Change::Text(longest, Arc::new(change)),
             entered: None,
         };
+        self.edit_box(area, edit);
+    }
+
+    pub fn digits(
+        &mut self,
+        name: &str,
+        text: &str,
+        longest: usize,
+        change: impl Fn(&str) + Send + Sync + 'static,
+        entered: impl Fn() + Send + Sync + 'static,
+    ) {
+        let area = self.take(EDIT_HEIGHT);
+        let edit = Edit {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            change: Change::Digits(longest, Arc::new(change)),
+            entered: Some(Arc::new(entered)),
+        };
+        self.edit_box(area, edit);
+    }
+
+    fn edit_box(&mut self, area: Area, edit: Edit) {
         self.framed(area);
         self.typed(area, edit, None);
         self.gap(GAP);
@@ -1132,12 +1225,16 @@ impl Panel {
                 None if edit.text.is_empty() => {
                     Label::new(format!("{}...", edit.name)).color(DIM_COLOR)
                 }
-                None => Label::new(plain(split_at_caret(&edit.text, edit.text.len(), inner)[0])),
+                None => {
+                    let text = edit.shown(&edit.text);
+                    Label::new(plain(split_at_caret(&text, text.len(), inner)[0]))
+                }
             };
             self.text(inner, &label, centered);
             return;
         };
-        let [before, after] = split_at_caret(&typed.text, typed.caret, inner).map(plain);
+        let shown = edit.shown(&typed.text);
+        let [before, after] = split_at_caret(&shown, typed.caret, inner).map(plain);
         let text = format!("{before}{after}");
         self.text(inner, &Label::new(text.as_str()).color(WHITE), centered);
         if self.outside(area) {
@@ -1416,7 +1513,7 @@ impl Panel {
             };
             self.hit(area, hit, click(move || change(Picked::Column(index))));
         }
-        let room = self.size[1] - self.top - self.scroll - GAP * 2;
+        let room = self.room();
         self.boxed("", Some(room), |panel| {
             for (index, row) in rows.iter().enumerate() {
                 let area = panel.take(TABLE_ROW);
@@ -1830,6 +1927,14 @@ impl Panel {
     }
 }
 
+fn shortened(text: &str, letters: usize) -> String {
+    if text.chars().count() <= letters {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(letters.saturating_sub(3)).collect();
+    format!("{}...", kept.trim_end())
+}
+
 fn wrapped(text: &str, letters: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
@@ -1850,7 +1955,7 @@ fn tab_weight(face: &Face) -> i32 {
         .label
         .as_ref()
         .map_or(0, |label| label.text.len() as i32 * LETTER);
-    image + text + TAB_PADDING
+    (image + text + TAB_PADDING).max(TAB_END_WIDTH * 2)
 }
 
 fn click(press: impl Fn() + Send + Sync + 'static) -> Control {
@@ -1874,7 +1979,7 @@ mod tests {
             Control::Click(press) | Control::Hold(press) => press(),
             Control::Drag(drag) => (drag.moved)([1.0, 1.0]),
             Control::Edit(edit) => match &edit.change {
-                Change::Text(_, change) => change("typed"),
+                Change::Text(_, change) | Change::Digits(_, change) => change("typed"),
                 Change::Number(range, change) => change(*range.end()),
             },
         }

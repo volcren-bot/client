@@ -1,5 +1,7 @@
 use alloc::{format, string::String, vec::Vec};
-use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_volatile};
+use core::ptr::{
+    addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_bytes, write_volatile,
+};
 
 use crate::{
     state::{copy_bytes, seqlock_read_with, seqlock_write_with},
@@ -40,6 +42,11 @@ impl<const N: usize> Mapped<'_, Block<N>> {
                     addr_of_mut!((*this).data).cast::<u8>(),
                     bytes.len(),
                 );
+                let before = (read_volatile(addr_of!((*this).len)) as usize).min(N);
+                if before > bytes.len() {
+                    let stale = addr_of_mut!((*this).data).cast::<u8>().add(bytes.len());
+                    write_bytes(stale, 0, before - bytes.len());
+                }
                 write_volatile(addr_of_mut!((*this).len), bytes.len() as u32);
                 write_volatile(addr_of_mut!((*this).writer), writer);
             });
@@ -74,5 +81,21 @@ impl<const N: usize> Mapped<'_, Block<N>> {
             },
             None => Fetch::Busy,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ring::Zeroed;
+
+    #[test]
+    fn a_shorter_write_leaves_nothing_of_the_longer_one() {
+        let memory = Zeroed::<Block<8>>::new();
+        let block = memory.mapped();
+        block.publish(1, b"pin 1234").unwrap();
+        block.publish(1, b"ok").unwrap();
+        let data = unsafe { read_volatile(addr_of!((*block.as_ptr()).data)) };
+        assert_eq!(&data, b"ok\0\0\0\0\0\0");
     }
 }

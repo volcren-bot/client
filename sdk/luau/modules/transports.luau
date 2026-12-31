@@ -785,7 +785,7 @@ end
 function Transports.require_enabled(name: string)
 	if not Transports.is_enabled(name) then
 		error(
-			`this script needs the transport type "{name}", which is turned off for this account in the loader's Accounts`
+			`this script needs the transport type "{name}", which is turned off for this account in the game's Account Settings panel`
 		)
 	end
 end

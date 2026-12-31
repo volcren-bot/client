@@ -114,6 +114,10 @@ fn wine_command(location: &Location, helper: &Path) -> Command {
         .envs(location.env.iter().cloned())
         .env("WINEPREFIX", &location.prefix)
         .env("WINEDEBUG", "-all");
+    let folder = super::data_folder();
+    if let Some(folder) = folder.and_then(|dir| windows_path(&location.prefix, &dir).ok()) {
+        command.env(injector::account::DATA_VARIABLE, folder);
+    }
     command
 }
 

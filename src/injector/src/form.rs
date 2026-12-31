@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 
 pub const SCRIPT_PREFIX: &str = "\u{1e}SCRIPT ";
 pub const MODULES_PREFIX: &str = "\u{1e}MODULES ";
+pub const LINE_START: char = '\u{1e}';
 pub const PINS_PREFIX: &str = "\u{1e}PINS";
 pub const PIN_REQUEST_PREFIX: &str = "\u{1e}PINREQ ";
 pub const LAMP_REQUEST_PREFIX: &str = "\u{1e}LAMPREQ ";
@@ -1722,20 +1723,8 @@ pub fn pin_reply_line(answer: &Result<Option<String>, String>) -> String {
     answer_line("pin", answer)
 }
 
-pub fn lamp_request_line(hash: &str) -> String {
-    format!("{LAMP_REQUEST_PREFIX}{hash}")
-}
-
 pub fn lamp_reply_line(answer: &Result<Option<String>, String>) -> String {
     answer_line("skill", answer)
-}
-
-pub fn parse_lamp_reply(line: &str) -> Result<Option<String>, String> {
-    parse_answer(line, "lamp", "skill")
-}
-
-pub fn parse_pin_reply(line: &str) -> Result<Option<String>, String> {
-    parse_answer(line, "PIN", "pin")
 }
 
 fn answer_line(key: &str, answer: &Result<Option<String>, String>) -> String {
@@ -1747,13 +1736,13 @@ fn answer_line(key: &str, answer: &Result<Option<String>, String>) -> String {
     .to_string()
 }
 
-fn parse_answer(line: &str, what: &str, key: &str) -> Result<Option<String>, String> {
+pub fn parse_pin_reply(line: &str) -> Result<Option<String>, String> {
     let reply: Value = serde_json::from_str(line.trim())
-        .map_err(|e| format!("bad {what} reply from the loader: {e}"))?;
+        .map_err(|e| format!("bad PIN reply from the loader: {e}"))?;
     if let Some(error) = reply.get("error").and_then(Value::as_str) {
         return Err(error.to_owned());
     }
-    Ok(reply.get(key).and_then(Value::as_str).map(str::to_owned))
+    Ok(reply.get("pin").and_then(Value::as_str).map(str::to_owned))
 }
 
 #[cfg(test)]
@@ -1944,18 +1933,6 @@ mod tests {
             &json!({ "visible_when": { "any": [] } }),
             values(&[])
         ));
-    }
-
-    #[test]
-    fn lamp_replies_round_trip() {
-        for answer in [
-            Ok(Some("Slayer".to_owned())),
-            Ok(None),
-            Err("locked".to_owned()),
-        ] {
-            assert_eq!(parse_lamp_reply(&lamp_reply_line(&answer)), answer);
-        }
-        assert!(parse_lamp_reply("nonsense").is_err());
     }
 
     #[test]

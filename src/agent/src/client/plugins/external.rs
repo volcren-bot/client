@@ -5,6 +5,7 @@ use std::{
 };
 
 use decode::{
+    account::{Asked, Page},
     plugins::{self as wire, Drawing, Entry, Item, Listing},
     run_loot::Report,
 };
@@ -49,6 +50,7 @@ struct State {
     listing_sequence: Option<u32>,
     drawing_sequence: Option<u32>,
     loot_sequence: u32,
+    account_sequence: Option<u32>,
     listing: Option<Listing>,
     plugins: Vec<Arc<External>>,
     drawing: Arc<Drawing>,
@@ -107,6 +109,7 @@ impl State {
             listing_sequence: None,
             drawing_sequence: None,
             loot_sequence: shared.run_loot().sequence(),
+            account_sequence: Some(shared.account_page().sequence()),
             listing: None,
             plugins: Vec::new(),
             drawing: Arc::default(),
@@ -202,6 +205,50 @@ pub fn run_loot() -> Option<Report> {
     };
     state.loot_sequence = sequence;
     wire::decode(&bytes)
+}
+
+pub struct Received<T> {
+    pub connected: bool,
+    pub sent: Option<T>,
+}
+
+impl<T> Default for Received<T> {
+    fn default() -> Self {
+        Self {
+            connected: false,
+            sent: None,
+        }
+    }
+}
+
+pub fn account_page() -> Received<Page> {
+    with_state(|state| {
+        let fetched = state.shared.account_page().fetch(state.account_sequence);
+        let sent = match fetched {
+            Fetch::Changed {
+                sequence, bytes, ..
+            } => {
+                state.account_sequence = Some(sequence);
+                wire::decode(&bytes)
+            }
+            Fetch::Same | Fetch::Busy => None,
+        };
+        Received {
+            connected: state.host_lives(),
+            sent,
+        }
+    })
+    .unwrap_or_default()
+}
+
+pub fn ask_account(asked: &Asked) -> bool {
+    with_state(|state| {
+        let block = state.shared.account_asked();
+        let published = block.publish(std::process::id(), &wire::encode(asked));
+        state.wake();
+        published
+    })
+    .is_some_and(|published| published.is_ok())
 }
 
 #[derive(Clone, Copy, Default)]

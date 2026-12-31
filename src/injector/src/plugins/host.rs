@@ -26,6 +26,7 @@ use windows_sys::Win32::{
 };
 
 use super::{
+    account::AccountServer,
     action::Action,
     bundled::{self, Plugin},
     highlights,
@@ -468,6 +469,7 @@ pub fn host(pid: u32) -> Result<(), String> {
     let mut pressed = shared.pressed();
     let mut loaded = None;
     let mut answered = None;
+    let mut accounts = AccountServer::new(pid);
     while shared.agent_loaded() && shared.host() == own && process_lives(pid) {
         let wanted = shared.reloads();
         if loaded != Some(wanted) {
@@ -487,6 +489,9 @@ pub fn host(pid: u32) -> Result<(), String> {
             host.send(Some(press.shown), message);
         }
         host.pass_requests(own, &mut answered);
+        if let Err(error) = accounts.step(shared) {
+            log_to_agent(pid, "Account Settings", &format!("Not shown: {error}."));
+        }
         screen.link.wait(CHECK_MS);
     }
     Ok(())

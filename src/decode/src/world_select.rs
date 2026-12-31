@@ -1,8 +1,12 @@
-use ipc::state::Layout;
+use ipc::{
+    read::client,
+    state::{Layout, part},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::memory::{Memory, byte, read_string};
 
+pub const MEMBERSHIP_DAYS: usize = 1780;
 const MAX_WORLDS: i32 = 2048;
 const ENTRY_SIZE: u64 = 16;
 const ENTRY_WORLD: u64 = 8;
@@ -109,6 +113,14 @@ fn panel(memory: &impl Memory, layout: &Layout, switcher: u64) -> Option<Panel> 
         next: rect(memory, sizes + w.next as u64)?,
         shown: entries(memory, layout, shown_count, shown_data)?,
     })
+}
+
+pub fn current_world(memory: &impl Memory, layout: &Layout) -> Option<i32> {
+    let client = client(memory, layout)?;
+    layout
+        .has(part::WORLD_SELECT)
+        .then(|| memory.i32(client + layout.world_select.current_world as u64))
+        .flatten()
 }
 
 pub fn world_select(memory: &impl Memory, layout: &Layout, client: u64) -> Option<WorldSelect> {

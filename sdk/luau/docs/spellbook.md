@@ -6,7 +6,7 @@ Swaps the spellbook from anywhere, at the house's altar or one of the real ones,
 local Spellbook = require("@volcren/spellbook")
 ```
 
-- **The house.** `House.seen` says which altar is built: the account's House tab in the loader until a survey sees the inside. The Altar of the Occult ([OccultAltar](occult_altar.md)) gives every book. The Ancient, Lunar and Dark altars swap at once on "Venerate", without a dialogue.
+- **The house.** `House.seen` says which altar is built: the House tab of the game's Account Settings panel until a survey sees the inside. The Altar of the Occult ([OccultAltar](occult_altar.md)) gives every book. The Ancient, Lunar and Dark altars swap at once on "Venerate", without a dialogue.
 - **The real altars** (`PLACES`). The Ancient Pyramid's altar takes all prayer points with it. The Dark Altar in Arceuus only looks like one: its "Venerate" doesn't swap, so Tyss, who stands beside it, is asked instead.
 - **Back to standard.** An altar for one book gives that book, or the standard one when its book is already in use. So the way back to standard is one use of the current book's altar, or two of any other.
 

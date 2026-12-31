@@ -1,7 +1,7 @@
 use super::{
     controls::{Face, Font, Image, Label, Tabs},
     developer, overview,
-    panel::Panel,
+    panel::{Panel, TAB_MARGIN},
     renderer, Icon, Picture, Plugin,
 };
 
@@ -50,6 +50,7 @@ impl Plugin for Volcren {
             )
         });
         let (_, _, draw) = PAGES[panel.tabs(&OPEN, &tabs, |_| {})];
+        panel.gap(TAB_MARGIN);
         draw(panel);
     }
 }

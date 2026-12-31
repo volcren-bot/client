@@ -23,7 +23,6 @@ fn states() -> Vec<State> {
         editor::snapshots(),
         development::snapshots(),
         terminal_page::snapshots(),
-        accounts_page::snapshots(),
         antiban_page::snapshots(),
         feedback_page::snapshots(),
         inbox_page::snapshots(),

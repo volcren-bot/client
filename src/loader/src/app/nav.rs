@@ -172,14 +172,12 @@ impl LoaderApp {
             Page::Development(pid, _) => self.client_loaded(pid),
             Page::Run(RunPage::Overview) => self.run().is_some(),
             Page::Run(RunPage::Tools(_)) => self.run().is_some_and(Run::is_live),
-            Page::Account(index, _) => index < crate::script::read(&self.accounts).names().len(),
             Page::Settings(SettingsTab::Admin) => self.auth.me().is_some_and(Me::is_admin),
             Page::History
             | Page::Running
             | Page::Store(_)
             | Page::Editor
             | Page::Terminal
-            | Page::Accounts
             | Page::Feedback(_)
             | Page::Inbox
             | Page::Antiban

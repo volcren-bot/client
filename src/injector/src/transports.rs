@@ -34,13 +34,13 @@ pub const TYPES: &[(&str, &str)] = &[
 ];
 
 pub const FAIRY_RING_WAYS: &[(&str, &str)] = &[
-    ("ardougne_cloak", "Ardougne cloak to the monastery (DJP)"),
-    ("house", "Fairy ring in the player's house"),
-    ("quest_cape", "Quest point cape to the Legends' Guild (BLR)"),
-    ("glory", "Amulet of glory to Edgeville (DKR)"),
-    ("grand_exchange", "Grand Exchange teleport (DKR)"),
-    ("passage", "Necklace of passage to the Wizards' Tower (DIS)"),
-    ("quickest", "Quickest way, whatever it uses"),
+    ("ardougne_cloak", "Ardougne cloak (DJP)"),
+    ("house", "Ring in my house"),
+    ("quest_cape", "Quest point cape (BLR)"),
+    ("glory", "Amulet of glory (DKR)"),
+    ("grand_exchange", "Grand Exchange (DKR)"),
+    ("passage", "Necklace of passage (DIS)"),
+    ("quickest", "Quickest way"),
 ];
 
 pub fn fairy_ring_way(saved: &str) -> (&'static str, &'static str) {

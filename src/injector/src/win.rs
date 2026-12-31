@@ -672,6 +672,10 @@ pub fn game_state(pid: u32) -> Result<GameState, String> {
     Ok(worker::game_state(&memory, &layout))
 }
 
+pub fn launched_as(pid: u32) -> Result<Option<String>, String> {
+    ask_worker(pid, worker_kind::LAUNCHED_AS, [0; 4]).ok_or_else(|| no_frame("launcher name"))
+}
+
 pub fn varps(pid: u32) -> Result<Option<Vec<i32>>, String> {
     let (layout, memory) = reader(pid, part::VARPS, "the varps")?;
     Ok(state::varps(&memory, &layout))

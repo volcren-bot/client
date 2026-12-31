@@ -29,7 +29,6 @@ mod mcp;
 mod notifications;
 mod packet_defs;
 mod packets;
-mod paths;
 mod pipe;
 mod plugin_web;
 mod proxies;
@@ -43,7 +42,7 @@ mod session;
 mod storage;
 mod store;
 mod terminal;
-mod transports;
+mod travel;
 mod ui;
 mod update;
 mod vars;
@@ -52,6 +51,8 @@ mod whitelist;
 mod widgets;
 mod workspace;
 mod xp;
+
+use loader::paths;
 
 pub const APP_ID: &str = "Loader";
 
@@ -73,7 +74,6 @@ fn main() {
     if instance.alone() {
         update::cleanup();
     }
-    transports::start();
     let storage = storage::Storage::open();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)

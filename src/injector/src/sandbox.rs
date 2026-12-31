@@ -30,14 +30,14 @@ use crate::{
     ItemWatcher, PacketWatcher, ScriptWatcher, boat, cache_files, cache_locs, chat_messages,
     client_cycle, connection, draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path,
     game_state, game_val_names, ground_items, in_instance, item_container, item_names, item_params,
-    item_placeholder, item_stackable, item_two_handed, last_script_run, loc_model, loc_shown, locs,
-    map_regions, menu, menu_click, menu_layout, menu_open, menu_shift, movement, nav_plan,
-    npc_actions, npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npcs,
-    player_hitsplats, player_model, player_overhead_text, player_plane, players, project_from,
-    projectiles, raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route,
-    sea_room, sea_route, selected_widget, send_input, send_input_with, server_tile, spot_anims,
-    sub_interfaces, varbit, varc, varp_value, varps, wait_watchers, widget, widget_children,
-    widget_model, world_reach, world_route, world_select,
+    item_placeholder, item_stackable, item_two_handed, last_script_run, launched_as, loc_model,
+    loc_shown, locs, map_regions, menu, menu_click, menu_layout, menu_open, menu_shift, movement,
+    nav_plan, npc_actions, npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model,
+    npcs, player_hitsplats, player_model, player_overhead_text, player_plane, players,
+    project_from, projectiles, raw_packet_layouts, reach_route, reach_tiles, scene_collision,
+    scene_route, sea_room, sea_route, selected_widget, send_input, send_input_with, server_tile,
+    spot_anims, sub_interfaces, varbit, varc, varp_value, varps, wait_watchers, widget,
+    widget_children, widget_model, world_reach, world_route, world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -193,6 +193,7 @@ mod offline {
         fn players(u32) -> Vec<Player>;
         fn widget_children(u32, u16, u16) -> Option<Vec<Widget>>;
         fn world_select(u32) -> Option<WorldSelect>;
+        fn launched_as(u32) -> Option<String>;
         fn send_input(u32, &Input) -> ();
         fn send_input_with(u32, &Input, &dyn super::Pace) -> ();
         fn bank_pin_enter(u32, &(dyn super::Pace + Sync)) -> crate::bank_pin::Outcome;
@@ -325,6 +326,24 @@ pub(crate) fn to_lua<T: Serialize>(lua: &Lua, value: &T) -> mlua::Result<mlua::V
             .serialize_none_to_null(false)
             .serialize_unit_to_null(false)
             .set_array_metatable(false),
+    )
+}
+
+const MEMBERSHIP_DAYS: usize = decode::world_select::MEMBERSHIP_DAYS;
+
+fn world_choices(pid: u32) -> Result<Option<crate::worlds::Choices>, String> {
+    let Some(select) = world_select(pid)? else {
+        return Ok(None);
+    };
+    let state = game_state(pid)?;
+    let days = varp_value(pid, MEMBERSHIP_DAYS)?;
+    crate::worlds::choices(
+        pid,
+        select,
+        state,
+        days,
+        || launched_as(pid).ok().flatten(),
+        |account| Ok(crate::account::saved(account)?.unwrap_or_default().worlds),
     )
 }
 
@@ -2070,7 +2089,11 @@ fn install(
     s.set(
         "game_state",
         lua.create_function(move |lua, (): ()| -> mlua::Result<mlua::Value> {
-            let state = game_state(need_client(pid)?).map_err(mlua::Error::RuntimeError)?;
+            let pid = need_client(pid)?;
+            let state = game_state(pid).map_err(mlua::Error::RuntimeError)?;
+            if let Some(account) = &state.account_name {
+                crate::worlds::played(pid, account);
+            }
             to_lua(lua, &state)
         })?,
     )?;
@@ -2476,13 +2499,14 @@ fn install(
         })?,
     )?;
     s.read("account_settings", |pid| {
-        Ok(game_state(pid)?
-            .account_name
-            .as_deref()
-            .and_then(crate::account::settings_for))
+        let Some(account) = game_state(pid)?.account_name else {
+            return Ok(None);
+        };
+        Ok(crate::account::saved(&account)?.map(|entry| entry.settings()))
     })?;
+    s.read("world_choices", world_choices)?;
     s.read("lamp_skill", |pid| match game_state(pid)?.account_name {
-        Some(account) => crate::lamp::skill_for(&account),
+        Some(account) => crate::account::lamp_skill(&account),
         None => Ok(None),
     })?;
     s.set(
@@ -3897,6 +3921,106 @@ Certer.solve = function() return false, 'no answer fits the picture' end
 assert(Randoms.handle() == false, 'and it says so when it could not be')
 "#,
         );
+    }
+
+    const WORLDS: &str = r#"
+local Host = require('@volcren/host')
+local worlds = {
+    { id = 301, types = 0, players = 5, location = 0, activity = '-' },
+    { id = 302, types = 1, players = 5, location = 0, activity = '-' },
+    { id = 303, types = 1, players = 5, location = 0, activity = 'Blast Furnace' },
+    { id = 304, types = 5, players = 5, location = 0, activity = 'PvP World' },
+    { id = 305, types = 1, players = 5, location = 0, activity = '-' },
+}
+local stage = { current = 302, choices = { on = { 301, 304, 305 }, played = false } }
+Host.world_select = function() return { open = false, current = stage.current, worlds = worlds } end
+Host.world_choices = function() return stage.choices end
+"#;
+
+    #[test]
+    fn a_hop_without_a_preference_uses_the_worlds_the_user_has_on() {
+        let source = format!(
+            "{WORLDS}{}",
+            r#"
+Host.game_state = function() return { game_state = 30, skills = {} } end
+Host.widget = function() return { x = 0, y = 0, width = 100, height = 900, text = '' } end
+Host.widget_children = function(_, child)
+    local rows = {}
+    for i, world in worlds do
+        table.insert(rows, if child == 18
+            then { index = world.id, x = 0, y = i * 20, width = 100, height = 20 }
+            else { index = i, x = 0, y = i * 20, width = 20, height = 20, text = tostring(world.id), text_color = 0xf0f000 })
+    end
+    return rows
+end
+local Logout = require('@volcren/logout')
+Logout.shows_world_switcher = function() return true end
+local W = require('@volcren/worldswitcher')
+local function listed(which)
+    local ids = {}
+    for _, row in W.rows(which) or {} do table.insert(ids, row.world) end
+    return table.concat(ids, ' ')
+end
+assert(listed() == '301 304 305', listed())
+assert(listed('safe') == '301 302 303 305', listed('safe'))
+assert(listed('any') == '301 302 303 304 305', listed('any'))
+
+local hopped
+W.switch = function(world) hopped = world return true end
+for _ = 1, 40 do
+    assert(W.random() and (hopped == 304 or hopped == 305), 'a members world the user has on')
+    assert(W.random({ 303 }) and hopped == 303, 'a world the script names')
+end
+stage.choices = { on = { 305 }, played = true }
+assert(not W.random({ 304 }), 'a dangerous world the user has off')
+
+stage.choices = nil
+assert(listed() == '301 302 303 305', 'the safe ones when the account is unknown')
+assert(not W.random())
+"#
+        );
+        let (lines, result) = run_lines(&source);
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+    }
+
+    #[test]
+    fn signing_in_leaves_a_world_the_user_has_off_unless_the_run_chose_it() {
+        let source = format!(
+            "{WORLDS}{}",
+            r#"
+local state, screen = 10, 0
+Host.game_state = function() return { game_state = state, root_interface = 161, login = { screen = screen, panel_x = 0, scale = 1 } } end
+Host.sleep = function() end
+local TitleScreen = require('@volcren/titlescreen')
+local L = require('@volcren/login_world_switcher')
+local Survey = require('@volcren/recommend_survey')
+Survey.is_open = function() return false end
+local Login = require('@volcren/login')
+local moved, works = 0, true
+L.switch_random = function(ids) assert(ids == nil) moved += 1 return works end
+local closed = 0
+L.close = function() closed += 1 return true end
+Login.login = function() state = 30 return true end
+local function sign_in(choices, current)
+    state, moved, stage.choices, stage.current = 10, 0, choices, current
+    assert(Login.sign_in())
+    return moved
+end
+screen = TitleScreen.PLAY_NOW
+assert(sign_in({ on = { 301, 305 }, played = false }, 302) == 1, 'off')
+assert(sign_in({ on = { 301, 302 }, played = false }, 302) == 0, 'on')
+assert(sign_in({ on = { 301 }, played = true }, 302) == 0, 'back after a break')
+assert(sign_in(nil, 302) == 0, 'unknown account')
+assert(sign_in({ on = {}, played = false }, 302) == 0, 'nothing on')
+works = false
+assert(sign_in({ on = { 301 }, played = false }, 302) == 1 and closed == 1, 'it logs in anyway')
+state, stage.current = 10, 302
+assert(L.switch(302) and L.picked() == 302)
+assert(sign_in({ on = { 301 }, played = false }, 302) == 0, 'the world the script picked')
+"#
+        );
+        let (lines, result) = run_lines(&source);
+        assert!(result.is_ok(), "{result:?} {lines:?}");
     }
 
     #[test]

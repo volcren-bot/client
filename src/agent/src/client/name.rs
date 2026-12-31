@@ -7,6 +7,7 @@ use std::{
     },
 };
 
+use decode::state::display_name;
 use ipc::{
     read::{client, local_name_object, short_string, short_string_text, Memory, NAME_CLEAN},
     state::Layout,
@@ -22,6 +23,7 @@ use super::{
 
 pub const LONGEST: usize = 23;
 
+const HIDDEN: &str = "Hidden";
 const NOT_FOUND: &str = "Not found in this client version.";
 const LOGGED_OUT: &str = "Log in to set a name.";
 const OTHER_ACCOUNT: &str = "Shows on the account it was set for.";
@@ -123,6 +125,20 @@ fn keeper() -> MutexGuard<'static, Keeper> {
     KEEPER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+pub fn unless_hidden() -> Option<String> {
+    let layout = LAYOUT.get()?;
+    let object = local_name_object(&OwnMemory, layout)?;
+    let (_, account) = names(&OwnMemory, object)?;
+    if hides(keeper().kept.as_ref(), &account) {
+        return Some(HIDDEN.into());
+    }
+    display_name(&OwnMemory, layout)
+}
+
+fn hides(kept: Option<&Kept>, account: &[u8; 24]) -> bool {
+    kept.is_some_and(|kept| text(&kept.account) == text(account))
+}
+
 pub fn typed() -> String {
     keeper().typed.clone()
 }
@@ -219,5 +235,23 @@ fn restore(keeper: &mut Keeper, memory: &impl Memory, layout: &Layout) {
     };
     if text(&clean) == text(&kept.account) && text(&display) == text(&kept.display) {
         memory.write(object, &real);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_name_is_hidden_only_on_its_own_account() {
+        let string = |name: &str| short_string(name.as_bytes()).unwrap();
+        let kept = Kept {
+            display: string("Someone"),
+            account: string("mine"),
+            real: None,
+        };
+        assert!(hides(Some(&kept), &string("mine")));
+        assert!(!hides(Some(&kept), &string("other")));
+        assert!(!hides(None, &string("mine")));
     }
 }

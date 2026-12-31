@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
+	<defs>
+		<linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0.15" stop-color="#a39d90" />
+			<stop offset="0.5" stop-color="#716c62" />
+			<stop offset="0.85" stop-color="#45413a" />
+		</linearGradient>
+		<linearGradient id="dish" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0.1" stop-color="#3a3630" />
+			<stop offset="0.9" stop-color="#7d776b" />
+		</linearGradient>
+	</defs>
+	<g transform="translate(4.48 4.48) scale(0.68)">
+		<path d="M23.49 15.46 L28.08 17.04 L26.10 21.80 L21.74 19.68 L19.68 21.74 L21.80 26.10 L17.04 28.08 L15.46 23.49 L12.54 23.49 L10.96 28.08 L6.20 26.10 L8.32 21.74 L6.26 19.68 L1.90 21.80 L-0.08 17.04 L4.51 15.46 L4.51 12.54 L-0.08 10.96 L1.90 6.20 L6.26 8.32 L8.32 6.26 L6.20 1.90 L10.96 -0.08 L12.54 4.51 L15.46 4.51 L17.04 -0.08 L21.80 1.90 L19.68 6.26 L21.74 8.32 L26.10 6.20 L28.08 10.96 L23.49 12.54 Z M14 9.8 A4.2 4.2 0 0 0 14 18.2 A4.2 4.2 0 0 0 14 9.8 Z" fill="url(#steel)" fill-rule="evenodd" />
+		<path d="M14 6.6 A7.4 7.4 0 0 0 14 21.4 A7.4 7.4 0 0 0 14 6.6 Z M14 7.8 A6.2 6.2 0 0 1 14 20.2 A6.2 6.2 0 0 1 14 7.8 Z" fill="url(#dish)" fill-rule="evenodd" />
+	</g>
+</svg>

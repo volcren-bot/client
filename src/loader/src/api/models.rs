@@ -321,11 +321,6 @@ pub enum Achievement {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Announced {
-    pub delayed: bool,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Ended {
     #[serde(default)]
     pub charged: i64,

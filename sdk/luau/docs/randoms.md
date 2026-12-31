@@ -15,7 +15,7 @@ Handled events:
 - **Pillory Guard**: go quietly (`Pillory.accept`) and pick the key that fits each lock; `handle` finishes a pillory already under way first (`Pillory.complete`).
 - **Drunken Dwarf**: `Dismiss` with a `DISMISS_CHANCE` biometric chance, otherwise ignore him. The choice holds for about `DECISION_MS` (between `DECISION_MIN_MS` and `DECISION_MAX_MS`) so a dwarf who keeps following isn't re-rolled on every check; while ignored, `find` skips him. The choice lives for the run only.
 
-Lamps can't be banked, so lamp events always spend them on the skill set on the loader's Accounts page. Spending one can fail, so `handle` tries again on every later call while a lamp in `REWARDS` is held. `handle` has only run against a stubbed game; events can't be triggered on demand.
+Lamps can't be banked, so lamp events always spend them on the skill set in the game's Account Settings panel. Spending one can fail, so `handle` tries again on every later call while a lamp in `REWARDS` is held. `handle` has only run against a stubbed game; events can't be triggered on demand.
 
 ## Constants
 
@@ -128,7 +128,7 @@ Definition:
 function Randoms.lamp_skill(): Stats.SkillName?
 ```
 
-The skill set for lamps on the loader's Accounts page, Herblore when the account has none set. Nil (and logged) when unknown, or the loader can't say.
+The skill set for lamps in the game's Account Settings panel, Herblore when the account has none set. Nil (and logged) when unknown.
 
 Example:
 
@@ -144,7 +144,7 @@ Definition:
 function Randoms.use_lamps(): boolean
 ```
 
-Waits up to `LAMP_WAIT_MS` for a lamp (any of `Lamp.NAMES`), then spends every one held on `lamp_skill`, waiting for each to leave the inventory. Returns true when none is left; false when the loader gives no skill or one failed `LAMP_ATTEMPTS` times in a row.
+Waits up to `LAMP_WAIT_MS` for a lamp (any of `Lamp.NAMES`), then spends every one held on `lamp_skill`, waiting for each to leave the inventory. Returns true when none is left; false when no skill is known or one failed `LAMP_ATTEMPTS` times in a row.
 
 Example:
 

@@ -1,10 +1,9 @@
 use super::{
     super::hider::{self, hide},
-    controls::Label,
     panel::Panel,
 };
 
-const WARNING_GAP: i32 = 10;
+const SECTION_GAP: i32 = 12;
 const WARNING: &str = "Disabling rendering lowers CPU usage, but disabling things scripts need to interact with can break them as they won't be able to click them.";
 
 const GROUPS: [(&str, &[(u64, &str)]); 4] = [
@@ -87,9 +86,7 @@ pub fn category(label: &str) -> Option<u64> {
 
 pub fn draw(panel: &mut Panel) {
     if hider::available() {
-        panel.gap(WARNING_GAP);
-        panel.paragraph(Label::new(WARNING));
-        panel.gap(WARNING_GAP);
+        panel.note(WARNING);
         boxes(panel, hider::mask());
     } else {
         panel.label("Not supported on this game version.");
@@ -100,16 +97,8 @@ fn boxes(panel: &mut Panel, mask: u64) {
     let checkbox = |panel: &mut Panel, &(bit, label): &(u64, &str)| {
         panel.checkbox(label, mask & bit != 0, move |_| hider::toggle(bit));
     };
-    let [players, npcs, world, minimap] = GROUPS;
-    panel.columns(2, |panel, column| {
-        let (title, categories) = if column == 0 { players } else { npcs };
-        panel.header(title);
-        for category in categories {
-            checkbox(panel, category);
-        }
-    });
     let supported = hider::supported();
-    for (title, categories) in [world, minimap] {
+    for (title, categories) in GROUPS {
         let categories: Vec<_> = categories
             .iter()
             .filter(|(bit, _)| supported & bit != 0)
@@ -117,6 +106,7 @@ fn boxes(panel: &mut Panel, mask: u64) {
         if categories.is_empty() {
             continue;
         }
+        panel.gap(SECTION_GAP);
         panel.header(title);
         let per_column = categories.len().div_ceil(2);
         panel.columns(2, |panel, column| {

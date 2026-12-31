@@ -10,10 +10,10 @@ use super::{
     config::Config,
     error::{ApiError, ErrorBody},
     models::{
-        Achievement, AgentBeat, AgentSession, Announced, Ended, Heartbeat, Impersonation, Me,
-        MessageReplied, Messages, MessagesRead, Quote, RecentSession, RecentSessions, Redeemed,
-        Removed, Report, Reported, Scored, ScriptContent, ScriptList, ScriptManifest,
-        StartedSession, Stats, StoreScript,
+        Achievement, AgentBeat, AgentSession, Ended, Heartbeat, Impersonation, Me, MessageReplied,
+        Messages, MessagesRead, Quote, RecentSession, RecentSessions, Redeemed, Removed, Report,
+        Reported, Scored, ScriptContent, ScriptList, ScriptManifest, StartedSession, Stats,
+        StoreScript,
     },
 };
 
@@ -339,12 +339,7 @@ impl Api {
         }
     }
 
-    pub fn announce(
-        &self,
-        session_id: &str,
-        achievement: &Achievement,
-        named: bool,
-    ) -> Result<Announced, ApiError> {
+    pub fn announce(&self, session_id: &str, achievement: &Achievement) -> Result<(), ApiError> {
         #[derive(Serialize)]
         struct Body<'a> {
             #[serde(flatten)]
@@ -356,8 +351,12 @@ impl Api {
                 "/launcher/sessions/{}/achievements",
                 path_id(session_id, "session")?
             ),
-            &Body { achievement, named },
+            &Body {
+                achievement,
+                named: false,
+            },
         )
+        .map(|serde::de::IgnoredAny| ())
     }
 
     pub fn end_session(&self, session_id: &str) -> Result<Ended, ApiError> {

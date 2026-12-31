@@ -4,6 +4,7 @@ local game_state = Host.game_state
 type ClientState = Host.ClientState
 local GameState = require("@volcren/game_state")
 local Log = require("@volcren/log")
+local LoginWorldSwitcher = require("@volcren/login_world_switcher")
 local Mouse = require("@volcren/mouse")
 local RecommendSurvey = require("@volcren/recommend_survey")
 local TitleScreen = require("@volcren/titlescreen")
@@ -54,9 +55,30 @@ local function in_game(state: ClientState): boolean
 	return state.game_state == GameState.LOGGED_IN and root ~= nil and Toplevel.LAYOUT[root] ~= nil
 end
 
+local function leave_disabled_world()
+	local current = LoginWorldSwitcher.current()
+	local choices = Host.world_choices()
+	if
+		current == nil
+		or choices == nil
+		or choices.played
+		or #choices.on == 0
+		or current == LoginWorldSwitcher.picked()
+		or table.find(choices.on, current)
+	then
+		return
+	end
+	Log.log("Login", `world {current} is off in Account Settings, picking another`)
+	if not LoginWorldSwitcher.switch_random() then
+		Log.warn("Login", `couldn't pick another world, logging in to world {current}`)
+		LoginWorldSwitcher.close()
+	end
+end
+
 function Login.sign_in(timeout_ms: number?): boolean
 	local limit = timeout_ms or 60000
 	local elapsed = 0
+	local world_checked = false
 
 	local function wait(ms: number): boolean
 		Host.sleep(ms)
@@ -73,6 +95,14 @@ function Login.sign_in(timeout_ms: number?): boolean
 		if layout ~= nil and layout.screen == TitleScreen.INVALID_CREDENTIALS then
 			Log.log("Login", "invalid credentials")
 			return false
+		end
+		if
+			not world_checked
+			and layout ~= nil
+			and (layout.screen == TitleScreen.WELCOME or layout.screen == TitleScreen.PLAY_NOW)
+		then
+			world_checked = true
+			leave_disabled_world()
 		end
 		local pressed = Login.login() or WelcomeScreen.play()
 		if not wait(if pressed then PRESS_MS else POLL_MS) then

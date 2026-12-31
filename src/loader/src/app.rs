@@ -37,7 +37,6 @@ use crate::store::{Confirmed, Section, Store};
 use crate::update;
 use crate::wake::Wake;
 
-mod accounts_page;
 mod agent_log;
 mod antiban_page;
 mod chrome;
@@ -99,13 +98,6 @@ enum Event {
     XpState {
         run: u64,
         result: Result<GameState, String>,
-    },
-    AccountName(Result<Option<String>, String>),
-    HouseRead {
-        index: usize,
-        hash: String,
-        pid: u32,
-        result: Result<injector::house::Survey, String>,
     },
     Proxy {
         pid: u32,
@@ -257,7 +249,7 @@ enum Event {
     Announced {
         run: u64,
         achievement: crate::api::models::Achievement,
-        result: Result<crate::api::models::Announced, ApiError>,
+        result: Result<(), ApiError>,
     },
 }
 
@@ -645,7 +637,6 @@ const ICON_RUNNING: &str = "\u{f144}";
 const ICON_NETWORK: &str = "\u{f0e8}";
 const ICON_SYSTEM: &str = "\u{f085}";
 const ICON_INTERFACE: &str = "\u{f1fc}";
-const ICON_TRANSPORTATION: &str = "\u{f277}";
 const ICON_HTTP: &str = "\u{f0ac}";
 const ICON_PROXIES: &str = "\u{f0ec}";
 const ICON_ANNOUNCEMENTS: &str = "\u{f0a1}";
@@ -751,8 +742,6 @@ enum Page {
     Running,
     Run(RunPage),
     Terminal,
-    Accounts,
-    Account(usize, AccountTab),
     Feedback(FeedbackTab),
     Inbox,
     Antiban,
@@ -767,17 +756,10 @@ enum FeedbackTab {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum AccountTab {
-    House,
-    Transportation,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum SettingsTab {
     System,
     Interface,
     Network(NetworkTab),
-    Transportation,
     Admin,
 }
 
@@ -1306,8 +1288,6 @@ pub struct LoaderApp {
     plugins: Option<plugins::Plugins>,
     proxies: crate::proxies::Proxies,
     assigned_proxies: crate::proxies::Assigned,
-    accounts_ui: Option<crate::accounts::Ui>,
-    account_page: accounts_page::AccountPage,
     run_ui: run_page::Ui,
     ui_font: crate::ui::theme::UiFont,
     dev: Inspectors,
@@ -1322,7 +1302,7 @@ pub struct LoaderApp {
         gpui_kit::Entity<gpui_kit::component::input::InputState>,
         gpui_kit::Subscription,
     )>,
-    accounts: Arc<RwLock<crate::accounts::Accounts>>,
+    accounts: crate::accounts::Accounts,
     http_whitelist: Arc<RwLock<crate::whitelist::Whitelist>>,
     whitelist_page: crate::whitelist::Page,
     notifier: crate::notifications::Notifier,
@@ -1443,8 +1423,6 @@ impl LoaderApp {
             plugins: None,
             proxies: crate::proxies::Proxies::load(),
             assigned_proxies: crate::proxies::Assigned::default(),
-            accounts_ui: None,
-            account_page: accounts_page::AccountPage::default(),
             run_ui: run_page::Ui::default(),
             ui_font: storage.get(UI_FONT_KEY).unwrap_or_default(),
             dev: Inspectors::new(None),
@@ -1456,7 +1434,7 @@ impl LoaderApp {
             store_page: None,
             open_script: None,
             sidebar_search: None,
-            accounts: Arc::new(RwLock::new(crate::accounts::Accounts::load())),
+            accounts: crate::accounts::Accounts::saved(),
             http_whitelist: Arc::new(RwLock::new(crate::whitelist::Whitelist::new(
                 storage.get(HTTP_WHITELIST_KEY).unwrap_or_default(),
                 &config,
@@ -1525,6 +1503,12 @@ impl LoaderApp {
     }
 
     fn start(&mut self) {
+        if let Err(error) = crate::accounts::prepare() {
+            self.error(format!("Account settings: {error}"));
+        }
+        if let Err(error) = crate::travel::save() {
+            self.error(format!("Travel data: {error}"));
+        }
         self.scan();
         thread::spawn(feedback::prune);
         self.restore_sign_in();
@@ -2357,8 +2341,7 @@ impl LoaderApp {
         let bug = kind == ReportKind::Bug;
         let diagnostics =
             bug.then(|| feedback::diagnostics(&versions, self.settings.include_system_info));
-        let mut names: Vec<String> = self.runs.iter().flat_map(|r| r.names.clone()).collect();
-        names.extend(crate::script::read(&self.accounts).names());
+        let names: Vec<String> = self.runs.iter().flat_map(|r| r.names.clone()).collect();
         let log = bug.then(|| feedback::scrubbed_log(&self.loader_log.texts(), &names));
         let loaded: Vec<Target> = self
             .targets
@@ -3070,8 +3053,6 @@ impl LoaderApp {
                 event,
                 Event::OutlineFailed { .. }
                     | Event::XpState { .. }
-                    | Event::AccountName(_)
-                    | Event::HouseRead { .. }
                     | Event::Packets { .. }
                     | Event::PacketLayouts { .. }
                     | Event::Vars { .. }
@@ -3309,13 +3290,6 @@ impl LoaderApp {
                         self.assigned_proxies.answered(pid, result);
                     }
                 }
-                Event::AccountName(result) => crate::script::write(&self.accounts).client_name(result),
-                Event::HouseRead {
-                    index,
-                    hash,
-                    pid,
-                    result,
-                } => self.house_read(index, hash, pid, result),
                 Event::XpState { run: id, result } => {
                     let mut levels = Vec::new();
                     if let Some(run) = self.run_by_id_mut(id) {
@@ -3709,11 +3683,9 @@ impl LoaderApp {
 
     fn announce(&mut self, id: u64, event: &crate::notifications::Event) {
         let settings = &self.notifier.settings;
-        let named = match settings.discord {
-            crate::notifications::Announce::Off => return,
-            crate::notifications::Announce::Anonymous => false,
-            crate::notifications::Announce::Named => true,
-        };
+        if settings.discord == crate::notifications::Announce::Off {
+            return;
+        }
         let (levels, drops) = (settings.discord_levels, settings.discord_drops);
         let Some(run) = self
             .run_by_id(id)
@@ -3740,7 +3712,7 @@ impl LoaderApp {
             let session_id = session_id.clone();
             self.api_job(move |api| Event::Announced {
                 run: id,
-                result: api.announce(&session_id, &achievement, named),
+                result: api.announce(&session_id, &achievement),
                 achievement,
             });
         }
@@ -3750,23 +3722,19 @@ impl LoaderApp {
         &mut self,
         id: u64,
         achievement: &crate::api::models::Achievement,
-        result: Result<crate::api::models::Announced, ApiError>,
+        result: Result<(), ApiError>,
     ) {
         use crate::api::models::Achievement;
         let Some(run) = self.run_by_id_mut(id) else {
             return;
         };
         match result {
-            Ok(announced) => {
+            Ok(()) => {
                 let what = match achievement {
                     Achievement::Level { skill, level } => format!("level {level} {skill}"),
                     Achievement::Drop { .. } => "the drop".into(),
                 };
-                run.info(if announced.delayed {
-                    format!("Will announce {what} in the VOLCREN Discord within the hour.")
-                } else {
-                    format!("Announced {what} in the VOLCREN Discord.")
-                });
+                run.info(format!("Announced {what} in the VOLCREN Discord."));
             }
             Err(
                 ApiError::Refused(_)
@@ -3789,18 +3757,9 @@ impl LoaderApp {
         let Some(run) = self.run_by_id(id).filter(|run| run.notify) else {
             return;
         };
-        let hash = run.account.clone();
-        let saved_name = hash
-            .as_deref()
-            .and_then(|hash| crate::script::read(&self.accounts).name_for(hash));
         let notice = crate::notifications::Notice {
             event,
             script: Some(run.title.clone()),
-            account: crate::notifications::account_label(
-                self.notifier.settings.label,
-                hash.as_deref(),
-                saved_name,
-            ),
         };
         if let Err(error) = self.notifier.send(notice) {
             self.error(error);

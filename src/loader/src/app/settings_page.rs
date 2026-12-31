@@ -72,7 +72,6 @@ const KIND_URL_INDENT: Pixels = px(28.0);
 const MIN_VALUE_WIDTH: Pixels = px(150.0);
 const MIN_VALUE_STEP: f64 = 10_000.0;
 const MIN_VALUE_MAX: f64 = 2_147_483_647.0;
-const LABEL_TOOLTIP: &str = "What identifies the account in each message. The account's real name is never sent: a saved account shows the name you gave it under accounts/, and any other account the start of its hash.";
 
 const LOG_LINES_TOOLTIP: &str = "How many lines each output tab keeps. A tab lays out all of its lines again whenever one is added, so more lines cost more CPU and memory.";
 const AGENT_CREDITS_TOOLTIP: &str = "Agents can run store scripts through the MCP server. Unless this is on, a window asks you each time one would cost CREDIT. With it on, agents may start premium scripts when you don't expect it.";
@@ -427,7 +426,6 @@ impl LoaderApp {
         let (body, dialog) = match tab {
             SettingsTab::System => (self.render_system_settings(&inputs, window, cx), None),
             SettingsTab::Interface => (self.render_interface_settings(&inputs, window, cx), None),
-            SettingsTab::Transportation => (self.render_transport_settings(), None),
             SettingsTab::Admin => (self.render_admin_settings(&inputs, window, cx), None),
             SettingsTab::Network(sub) => {
                 let (body, dialog) = self.render_network(sub, &inputs, window, cx);
@@ -649,10 +647,7 @@ impl LoaderApp {
             .collect();
         let explanation = match settings.discord {
             Announce::Anonymous => Some(
-                "Anonymous posts won't mention your name but will report the exact level your account reached.",
-            ),
-            Announce::Named => Some(
-                "You'll be mentioned in the message, and it will only say you got a level and in which skill.",
+                "Posts never say who you are, but report the exact level your account reached.",
             ),
             Announce::Off => None,
         };
@@ -711,7 +706,7 @@ impl LoaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        use crate::notifications::{Kind, Label};
+        use crate::notifications::Kind;
         use crate::ui::fields;
         let unfocused = |input: &Entity<InputState>, window: &Window, cx: &App| {
             !input.read(cx).focus_handle(cx).is_focused(window)
@@ -760,20 +755,6 @@ impl LoaderApp {
             },
             None => None,
         };
-        let app = cx.entity().downgrade();
-        let labels = Label::ALL
-            .into_iter()
-            .map(|label| {
-                let app = app.clone();
-                widgets::Choice::new(label.text(), label == settings.label, move |_, cx| {
-                    app.update(cx, |app, cx| {
-                        app.notifier.settings.label = label;
-                        cx.notify();
-                    })
-                    .ok();
-                })
-            })
-            .collect();
         let threshold = |checkbox: Checkbox,
                          text: &'static str,
                          input: &Entity<InputState>,
@@ -800,7 +781,7 @@ impl LoaderApp {
                     .gap(theme::LINE_GAP)
                     .child(widgets::heading("Webhooks"))
                     .child(widgets::weak(
-                        "Messages about your runs, sent by this loader to a webhook of yours, such as a Discord channel's. Each kind can go to its own webhook. The URLs stay on this computer, and scripts can't reach them.",
+                        "Messages about your runs, which never say which account it was, sent by this loader to a webhook of yours, such as a Discord channel's. Each kind can go to its own webhook. The URLs stay on this computer, and scripts can't reach them.",
                     )),
             )
             .child(
@@ -810,17 +791,6 @@ impl LoaderApp {
                     .child(label("Webhook URL:", None))
                     .child(self.webhook_field(inputs, None, cx))
                     .children(status),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(label("Account in messages:", Some(LABEL_TOOLTIP)))
-                    .child(grid_cell().child(widgets::combo(
-                        "notifications-label",
-                        settings.label.text(),
-                        labels,
-                    ))),
             )
             .child(
                 div()
@@ -987,76 +957,17 @@ impl LoaderApp {
             )
             .children(admin.error.clone().map(widgets::error))
     }
-
-    fn render_transport_settings(&mut self) -> Div {
-        let data = crate::transports::status();
-        if data.busy {
-            self.wake.wake_after(Duration::from_millis(250));
-        }
-        let update_enabled = !data.busy;
-        let roll_back_enabled = data.can_roll_back && !data.busy;
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .child(widgets::heading("Transportation"))
-            .child(widgets::weak(
-                "The data scripts use to get around. Which types each account may use is on its page under accounts/.",
-            ))
-            .child(div().pt(px(6.0)).child(format!("Data: {}", data.version)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::ITEM_GAP)
-                    .child(
-                        widgets::button(
-                            "transports-update",
-                            "Check for update",
-                            update_enabled,
-                            |_, _, _| crate::transports::update_now(),
-                        )
-                        .when(update_enabled, |this| {
-                            this.tooltip(widgets::tooltip(
-                                "Asks for the newest data now. The loader also does this once a day.",
-                            ))
-                        }),
-                    )
-                    .child(
-                        widgets::button(
-                            "transports-roll-back",
-                            "Roll back",
-                            roll_back_enabled,
-                            |_, _, _| crate::transports::roll_back_now(),
-                        )
-                        .when(roll_back_enabled, |this| {
-                            this.tooltip(widgets::tooltip(
-                                "Goes back to the version before this one, if this one causes trouble.",
-                            ))
-                        }),
-                    )
-                    .when(data.busy, |this| this.child(Spinner::new().small())),
-            )
-            .when(!data.message.is_empty(), |this| {
-                this.child(widgets::weak(data.message.clone()))
-            })
-    }
 }
 
 const FIELD_GAP: Pixels = px(16.0);
 
-pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 5] = [
+pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
     (SettingsTab::System, ICON_SYSTEM, "System"),
     (SettingsTab::Interface, ICON_INTERFACE, "Interface"),
     (
         SettingsTab::Network(NetworkTab::Http),
         ICON_NETWORK,
         "Network",
-    ),
-    (
-        SettingsTab::Transportation,
-        ICON_TRANSPORTATION,
-        "Transportation",
     ),
     (SettingsTab::Admin, ICON_ADMIN, "Admin"),
 ];
@@ -1112,7 +1023,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("network-announcements", |app| {
             app.page = Page::Settings(SettingsTab::Network(NetworkTab::Announcements));
-            app.notifier.settings.discord = crate::notifications::Announce::Named;
             app.notifier.settings.discord_drops = false;
         }),
         ("network-webhooks", |app| {
@@ -1121,9 +1031,6 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.notifier.settings.min_value = 100_000;
             app.notifier.settings.drops_url = "https://discord.com/api/webhooks/2/token".into();
             app.notifier.settings.messages = false;
-        }),
-        ("settings-transportation", |app| {
-            app.page = Page::Settings(SettingsTab::Transportation)
         }),
         ("settings-admin", |app| {
             app.page = Page::Settings(SettingsTab::Admin);

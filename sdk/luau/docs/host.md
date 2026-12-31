@@ -1699,7 +1699,7 @@ export type AccountSettings = {
 	fairy_ring: string,
 }
 ```
-`off`: transport types the user turned off for the account. `house`: the `House.SAVED` pieces the user says the house has. `fairy_ring`: the preferred way to a fairy ring (see `Transports.choose`), empty from a loader without the setting.
+`off`: transport types the user turned off for the account. `house`: the `House.SAVED` pieces the user says the house has. `fairy_ring`: the preferred way to a fairy ring (see `Transports.choose`), empty when none was picked.
 
 ## Host.account_settings
 
@@ -1707,12 +1707,29 @@ Definition:
 ```luau
 Host.account_settings: () -> (AccountSettings?, string?)
 ```
-What the loader's Accounts page holds for the logged-in account (looked up by name hash, so no other account is reachable); can change mid-run. Nil when the account isn't saved, logged out or no loader; nil and a reason when there is no client. Use `Transports.is_enabled` and `House.seen`.
+What the game's Account Settings panel holds for the logged-in account (looked up by name hash, so no other account is reachable); can change mid-run. Nil when the account isn't saved, logged out or the agent wasn't loaded by the loader; nil and a reason when there is no client or the settings can't be read. Use `Transports.is_enabled` and `House.seen`.
 
 Example:
 ```luau
 local account = Host.account_settings()
 print(account and #account.off)
+```
+
+## Host.world_choices
+
+Definition:
+```luau
+export type WorldChoices = { on: { number }, played: boolean }
+Host.world_choices: () -> (WorldChoices?, string?)
+```
+`on`: the worlds the user has on for the account, on the Worlds tab of the game's Account Settings panel, without those it can't use (membership, total level). An account with nothing changed has the panel's defaults. `played`: whether this run has seen the account in the game.
+
+On the login screen the account is the one this run last saw or else the character the launcher started the client with, and until the account was seen in the game it counts as a member only when the selected world is a members one, with no total level. Nil when the account is unknown or the world list hasn't loaded; nil and a reason when there is no client. Use `WorldSwitcher.rows` and `LoginWorldSwitcher.enabled`.
+
+Example:
+```luau
+local choices = Host.world_choices()
+print(choices and #choices.on)
 ```
 
 ## Host.lamp_skill
@@ -1721,7 +1738,7 @@ Definition:
 ```luau
 Host.lamp_skill: () -> (string?, string?)
 ```
-The lamp skill set in the loader for the logged-in account (looked up by name hash, so no other account is reachable). The loader answers Herblore for an account with none set. Nil when logged out or no loader; nil and a reason when there is no client or the loader fails. Use `Randoms.lamp_skill`.
+The lamp skill set in the game's Account Settings panel for the logged-in account (looked up by name hash, so no other account is reachable). Herblore for an account with none set. Nil when logged out or the agent wasn't loaded by the loader; nil and a reason when there is no client or the settings can't be read. Use `Randoms.lamp_skill`.
 
 Example:
 ```luau
@@ -1935,7 +1952,7 @@ Definition:
 ```luau
 Host.transports: () -> TransportsData
 ```
-The loader's parsed Shortest Path transport data (BSD-2-Clause, github.com/Skretzo/shortest-path). Copies thousands of rows, so read once. `source` is the commit (`, part bundled` if a file was damaged), `bundled` or `none`; `version` bumps on new data. Each `Transport` has `kind`, `origin?`, `destination?`, `name`, `duration` (ticks), `wilderness?` (max level), `skills`, `quests`, `varbits`, `varps` (`{ id, op, value }`), `items`, `consumable`. `items` beside them are the item-variations groups, `{ name, ids, staves, offhands }`: the worn staves and offhands stand in for a rune group in any amount. Read via `Transports`.
+The parsed Shortest Path transport data (BSD-2-Clause, github.com/Skretzo/shortest-path). Copies thousands of rows, so read once. `source` is the commit (`, part bundled` if a file was damaged), `bundled` or `none`; `version` bumps on new data. Each `Transport` has `kind`, `origin?`, `destination?`, `name`, `duration` (ticks), `wilderness?` (max level), `skills`, `quests`, `varbits`, `varps` (`{ id, op, value }`), `items`, `consumable`. `items` beside them are the item-variations groups, `{ name, ids, staves, offhands }`: the worn staves and offhands stand in for a rune group in any amount. Read via `Transports`.
 
 Example:
 ```luau

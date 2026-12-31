@@ -17,7 +17,7 @@ use super::{
         total_xp,
         unload::HookCall,
     },
-    built_in,
+    account, built_in,
     controls::{Click, Control, Drag},
     external,
     game::{self, Game},
@@ -866,6 +866,7 @@ fn follow_external(redraw: &impl Fn(i32)) {
     if refreshed.drawing {
         NEXT_REFRESH.store(0, Ordering::Relaxed);
     }
+    account::follow(open_plugin().is_some_and(|plugin| plugin.name() == account::NAME));
     external::show(external_index(OPEN.load(Ordering::Relaxed)));
 }
 

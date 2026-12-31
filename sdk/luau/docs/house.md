@@ -6,7 +6,7 @@ The player's house. Its layout is the player's choice, so nothing here assumes a
 local House = require("@volcren/house")
 ```
 
-The transport data treats the whole house as one tile, `House.TILE`: every way in arrives there and every way out leaves from there (see `Transports.house`). From anywhere you can read the house's town, the Portal Nexus teleports and its left-click, and the jewellery box's left-click. The box's tier, mounted pieces, the pool, the altar and the armour stand only show inside: until `House.survey` sees them in a run, the account's House tab in the loader says which are built (`House.SAVED`). Struck-through box places only show in the box. [Spellbook](spellbook.md) uses the altar.
+The transport data treats the whole house as one tile, `House.TILE`: every way in arrives there and every way out leaves from there (see `Transports.house`). From anywhere you can read the house's town, the Portal Nexus teleports and its left-click, and the jewellery box's left-click. The box's tier, mounted pieces, the pool, the altar and the armour stand only show inside: until `House.survey` sees them in a run, the House tab of the game's Account Settings panel says which are built (`House.SAVED`). Struck-through box places only show in the box. [Spellbook](spellbook.md) uses the altar.
 
 ## Constants
 
@@ -52,7 +52,7 @@ House.SAVED = { "box", "glory", "cape", "talisman", "digsite", "fairy_ring", "sp
 - `BOX_VARBIT`: the box's left-click teleport: 0 for none, else the place's number in the ornate box's list (`House.box_left_click`). `BOX_TIERS`, `BOX_PLACES`: the tiers, lowest first, and the places each adds to the one below.
 - `MOUNTED_PLACES`: places of each mounted piece. `POOL_OPTION`: the pool's option.
 - `POOLS`: what each pool restores, by a word in its name, most first: `special` (all), `run` (revitalisation up), `prayer` (rejuvenation up), `stats` (fancy up, not hitpoints), `hitpoints` and `poison` (ornate, also its trailblazer skin; poison covers venom). `POOL_RUN_BELOW`: run energy under this counts as needing the pool.
-- `SAVED`: the `FURNITURE` kinds that can't be read from outside, so the loader keeps them per account (`Host.account_settings`); `box` there means a box of any tier, and `SAVED_BOX_TIERS` names the entry beside it for a fancy or ornate one. The loader's `injector::house::PIECES` lists the same kinds and name parts.
+- `SAVED`: the `FURNITURE` kinds that can't be read from outside, so they are saved per account (`Host.account_settings`); `box` there means a box of any tier, and `SAVED_BOX_TIERS` names the entry beside it for a fancy or ornate one. The loader's `injector::house::PIECES` lists the same kinds and name parts.
 
 ## House.Furniture
 
@@ -201,7 +201,7 @@ Definition:
 ```luau
 function House.seen(kind: string): boolean?
 ```
-Whether this `FURNITURE` kind was built at the last survey. Before any survey this run, a `SAVED` kind comes from the account's House tab in the loader; nil for other kinds, or when the account isn't saved.
+Whether this `FURNITURE` kind was built at the last survey. Before any survey this run, a `SAVED` kind comes from the House tab of the game's Account Settings panel; nil for other kinds, or when the account isn't saved.
 
 Example:
 ```luau
@@ -324,7 +324,7 @@ Definition:
 ```luau
 function House.box_tier(): BoxTier?
 ```
-The box's tier from the last survey. Until there is one, the higher of the tier picked on the account's House tab in the loader and the lowest tier that has the left-click's place: Burthorpe is on a basic box, the Monastery on a fancy one. Nil when a survey saw no box, or none of these knows of one.
+The box's tier from the last survey. Until there is one, the higher of the tier picked on the House tab of the game's Account Settings panel and the lowest tier that has the left-click's place: Burthorpe is on a basic box, the Monastery on a fancy one. Nil when a survey saw no box, or none of these knows of one.
 
 Example:
 ```luau

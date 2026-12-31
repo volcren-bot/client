@@ -50,6 +50,7 @@ impl Key {
 #[derive(Clone)]
 pub enum Change {
     Text(usize, Arc<dyn Fn(&str) + Send + Sync>),
+    Digits(usize, Arc<dyn Fn(&str) + Send + Sync>),
     Number(RangeInclusive<i32>, Arc<dyn Fn(i32) + Send + Sync>),
 }
 
@@ -59,6 +60,15 @@ pub struct Edit {
     pub text: String,
     pub change: Change,
     pub entered: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Edit {
+    pub fn shown(&self, text: &str) -> String {
+        match self.change {
+            Change::Digits(..) => "*".repeat(text.len()),
+            _ => text.to_owned(),
+        }
+    }
 }
 
 struct Field {
@@ -99,6 +109,7 @@ impl Field {
     fn accepts(&self, letter: char) -> bool {
         match &self.edit.change {
             Change::Text(..) => true,
+            Change::Digits(..) => letter.is_ascii_digit(),
             Change::Number(range, _) => {
                 let first = self.selected || self.caret == 0;
                 letter.is_ascii_digit() || letter == '-' && *range.start() < 0 && first
@@ -108,7 +119,7 @@ impl Field {
 
     fn longest(&self) -> usize {
         match &self.edit.change {
-            Change::Text(longest, _) => *longest,
+            Change::Text(longest, _) | Change::Digits(longest, _) => *longest,
             Change::Number(range, _) => {
                 let [low, high] = [range.start(), range.end()].map(|end| end.to_string().len());
                 low.max(high)
@@ -251,13 +262,15 @@ pub fn run(on_edit: impl Fn() -> bool) -> bool {
         drop(slot);
         let entered = edit.entered.as_ref().filter(|_| key == Key::Enter);
         match &edit.change {
-            Change::Text(_, change) if edit.text != text => change(&edit.text),
+            Change::Text(_, change) | Change::Digits(_, change) if edit.text != text => {
+                change(&edit.text)
+            }
             Change::Number(_, change) => {
                 if let Some(value) = number {
                     send(&edit.name, value, change.as_ref());
                 }
             }
-            Change::Text(..) => {}
+            Change::Text(..) | Change::Digits(..) => {}
         }
         if leaves {
             stop();
@@ -369,6 +382,14 @@ mod tests {
         let mut below = number("5", -20..=20);
         typed(&mut below, "-7");
         assert_eq!(below.number(&(-20..=20)), Some(-7));
+    }
+
+    #[test]
+    fn a_pin_takes_only_digits_and_is_never_shown() {
+        let mut field = field("", Change::Digits(4, Arc::new(|_| {})));
+        typed(&mut field, "1a2-345");
+        assert_eq!(field.edit.text, "1234");
+        assert_eq!(field.edit.shown(&field.edit.text), "****");
     }
 
     #[test]

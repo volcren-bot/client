@@ -1200,7 +1200,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("output-collapsed-run", |app| {
             run_with_log(app);
-            app.page = Page::Accounts;
+            app.page = Page::Antiban;
         }),
         ("output-loader-long", |app| {
             mixed_loader_log(app);

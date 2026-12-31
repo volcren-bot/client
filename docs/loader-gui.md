@@ -38,9 +38,9 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - Discord via Supabase, PKCE; listener on `127.0.0.1:5217`, redirect URL `http://localhost:5217/`. Login times out after 5 min.
 - **Log in as a user** (settings `admin/`, shown only to administrators): `POST /launcher/admin/impersonate` returns the user's session, which replaces the administrator's like a sign-in, keyring included, so `loader mcp` follows and the administrator returns by signing out. The swap happens only once the API answers, after `stop_all`, so the old account's sessions end under its own token. It is refused while a store start or its dialogs are pending.
-- Keyring service `volcren-loader`: `refresh-token` (shared with `loader mcp`) and `accounts-key` (AES-256-GCM key for `accounts.bin`, `proxies.bin` and run records). Never in `app.ron`.
+- Keyring service `volcren-loader`: `refresh-token` (shared with `loader mcp`), `accounts-key` (AES-256-GCM key for `proxies.bin` and run records) and `pin-key` (the secret that opens bank PINs). Never in `app.ron`.
 - `app.ron` keeps the folder (app id `Loader`) and RON map format eframe used and keeps keys it doesn't know, so existing installs keep their data. Written every 30 s and on exit, through a temporary file and a rename.
-- `accounts.bin` is `nonce || ciphertext || tag`. If it can't be opened (no keyring, wrong key) the page refuses to save so it isn't overwritten. Only `hash_name` of the account name is kept, normalised like the client.
+- Sealed files are `nonce || ciphertext || tag`. Only `hash_name` of an account name is kept, normalised like the client.
 - `layouts`: if unreadable (written by a newer loader) it is copied to `layouts-unreadable-<unix>.ron` and never saved over. Two open loaders still overwrite each other's storage.
 - Endpoints compiled from `src/loader/config.json`; `API_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SITE_URL`, `PRICES_URL` override at run time.
 
@@ -72,7 +72,6 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Signing in waits only for `GET /launcher/me`, never the script list. The sections fill in pages of `SCRIPT_PAGE` as they arrive; a new fetch bumps `Store::fetch` and pages from an older one are dropped. Restart and the queue check read the whole list in one request.
 - Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid, so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open.
 - `antiban/` changes are pushed at once to every running run, on top of the config that run was last sent, so break edits not yet sent with Update stay unsent. A task id the injector doesn't know is kept, not refused, so a newer loader's list never drops the whole config.
-- Transport types are per saved account; an account that isn't saved gets every type.
 - A script with the `quests` category is listed under `quests/` and nowhere else, whatever its other categories (`store::Section`, the webapp's `sections.ts` has the same rule). Only the section opened last lists its scripts in the sidebar, so a long quest list never takes rows from `scripts/`; a sidebar search lists the matches of both as one scrolling window.
 - The sidebar's script entries take only the rows the rest of the tree leaves (`app/script_list.rs`), so `settings/` stays in view, but never fewer than `MIN_SCRIPTS`: in a shorter window the whole sidebar scrolls instead, and the list passes the wheel on to it at either end. A gpui-component scroll area takes the wheel in the capture phase, before anything inside it, so the list's rows listen in capture too (`widgets::wheel_before_scroll_areas`). Nested scroll areas chain: the inner one takes the wheel until its end, then the one around it does. The room is counted in rows, so every sidebar row must stay `theme::interact_height()` tall.
 
@@ -103,7 +102,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 ## Scripts and settings
 
 - Each script runs as its own `injector run` process, so a crash can't take the app down. On Windows any console program the loader starts must use `backend::no_window`, or each opens a terminal.
-- The lines the loader writes before and after the script are the injector's `run` protocol ([injector-and-sandbox.md](injector-and-sandbox.md)). `ACCOUNTS` is pushed again whenever the saved accounts change; `PAUSE` goes only to a run that printed `PAUSABLE`.
+- The lines the loader writes before and after the script are the injector's `run` protocol ([injector-and-sandbox.md](injector-and-sandbox.md)). `PAUSE` goes only to a run that printed `PAUSABLE`.
 - Settings come from the script's `manifest.json`: the store's live revision through `GET /launcher/scripts/:id/manifest`, cached by script and revision, or the file beside an editor script. A script with settings opens a **configuring** run (no process, no session) whose Start quotes, starts the session and launches it, so nothing is billed while the form is open. Values are remembered per script title; layouts resolve to their contents when Start is pressed.
 - Every load runs `injector.exe load`, on Windows too, and the outdated check compares clients against `injector.exe agent-version`. Under Wine the long-lived `serve` processes are restarted when `injector.exe` changes on disk, or a rebuilt injector would keep loading the old agent.
 - `injector load` returns after 5 seconds even if the agent is still scanning, so the loader then follows the scan in the background until it can log how it ended. An agent that was unloaded or replaced meanwhile, as a store start does, ends that wait without a message.
@@ -129,21 +128,19 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - A store run's overview offers the rating as soon as the server calls the session `scorable`, running or ended. The server's charged minutes decide, not the loader's clock, which only holds back the asking until the 60th minute has started. Runs of `loader mcp` don't offer it: their record carries no session.
 - Only bug reports carry attachments: diagnostics and the run's log, game state and the settings it last sent (left out over 12 KiB), or for the client card diagnostics and the loader's log. Both also carry the agent log, as its own attachment: the run's client's, or every loaded client's for the client card. A run's agent log is read again when its record is sealed, so a report on an ended run keeps it after the client closes. Feature requests send only the description.
 - A report's game state has no account names and no skill XP, only levels, so it can't identify the account through hiscores.
-- Account names are scrubbed (`feedback::scrub`): every name seen during the run, in any case and separator, becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
+- Account names are scrubbed (`feedback::scrub`): every name seen during the run, in any case and separator, becomes `[account]`. The loader's log is scrubbed of every run's names.
 - On store run end, before ending the session, a record is sealed to `<data>/runs/<session id>.bin` under the accounts key, so a report on an ended session can include its log. Pruned after 24 h, the server's window.
 
-## Account house
+## Account settings
 
-- The House tab keeps only what can't be read from outside the house (`injector::house::PIECES`). Scripts read the Nexus and town from varbits themselves. The jewellery box's tier is picked there (`BoxTier`) and saved as `box`, with `fancy_box` or `ornate_box` beside it for those tiers. The spellbook altar is picked there too (`Altar`), because a house has room for one, and saved as that altar's piece.
-- "Read from client" runs `injector house <pid>` only after the client's account matches the entry's hash, and replaces the saved pieces only when the player is inside a house. It can't tell whose house it is.
+The user changes them in the game's Account Settings panel, and the plugins process saves them ([plugins.md](plugins.md#account-settings)). The loader (`accounts.rs`) reads the files whenever a run needs them, and holds what opens a PIN.
+
+- `prepare` runs at every start of the window and of `loader mcp`. It makes the PIN key pair once, keeps the secret in the keyring and writes the public key to `<data>/accounts/pin.key`. A lost keyring means a new pair, and PINs locked with the old one count as not saved.
+- `pin.key` missing means the accounts were never moved, so `prepare` then copies those in `accounts.bin`, the sealed file older versions used. It leaves that file as it was.
+- The backend gives `injector.exe` the data folder in `VOLCREN_DATA`, as a Windows path under Wine, so every Wine prefix shares it.
+- An account is saved with its first change; until then it has the defaults, with every transport type on. Settings belong to the hash of the account name, so a renamed account starts over.
+- The house keeps only what can't be read from outside it (`injector::house::PIECES`). Scripts read the Nexus and town from varbits themselves. The jewellery box's tier (`BoxTier`) is saved as `box`, with `fancy_box` or `ornate_box` beside it for those tiers. The spellbook altar (`Altar`) is a single choice, because a house has room for one, and is saved as that altar's piece.
 - A run's own survey wins for that run and is never written back.
-
-## Transports
-
-- Upstream commit checked daily; the last 3 versions are kept under `<data>/transports/`. A version is used only when fully downloaded and parsed; a running script keeps its data. Rolling back ends at the bundled copy, and the daily check won't re-take a rolled-back commit.
-- Upstream rows we know are wrong are fixed by `CORRECTIONS`, applied to every copy, so the bundled files stay as upstream had them. A correction can move a destination, add varbit tests, or add a copy of the row under another name with its own tests (the Varrock tablet lands at the Grand Exchange when the account's default says so). A row whose end is on a tile nobody can stand on goes in `MISPLACED`: the planner drops a shortcut that starts on a blocked tile, so it would only be used in the other direction. A file upstream can't be trusted with at all goes in `BUNDLED_ONLY`.
-- `GUARDS` adds a gated `Talk-to <npc> <id>` row for each NPC that guards an open way in, since upstream has none; the injector treats them as gates, not links ([transports.md](../sdk/luau/docs/transports.md)).
-- `DARK_ENTRANCES` adds `LIGHT_SOURCE=1` to rows into dark areas, or `SAFE_LIGHT=1` (no naked flame) for the Lumbridge Swamp Caves. Not covered, for want of known rows: the Abandoned Mine, Sophanem Dungeon, Temple of Ikov, Kruk's Dungeon, the Mole Hole and fairy ring AJQ.
 
 ## Layouts
 
@@ -163,7 +160,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ### VOLCREN Discord announcements
 
-- On by default and anonymous (`discord` in the notifications settings: `Anonymous`, `Named` or `Off`; `discord_levels` and `discord_drops` pick what is sent). Unless off, a store run's level-ups and script drops are also posted to `POST /launcher/sessions/:id/achievements` with `named` set by the choice (anonymous posts go out at once, named ones within the hour), whatever the user's webhook URLs and filters say. Agent runs and the queue's log-out run never announce.
+- On by default and anonymous (`discord` in the notifications settings: `Anonymous` or `Off`; `discord_levels` and `discord_drops` pick what is sent). Unless off, a store run's level-ups and script drops are also posted to `POST /launcher/sessions/:id/achievements` with `named` always false, whatever the user's webhook URLs and filters say. Agent runs and the queue's log-out run never announce.
 - Only what the live revision's manifest lists under `announcements` is posted: level-ups in its `skills`, and drops whose item id is in its `drops` or `uniques`. The manifest is the one cached for the session's revision; a run whose revision doesn't match the cache announces nothing. A drop needs the item id from `Notify.drop`, which revisions pinned to releases before it don't send.
 - The request carries only the session, the skill and level or the item id and quantity. The server checks them, names and values the drop, picks the thresholds and writes the message, so nothing a script or the loader says reaches the channel as text, and no account name or hash is ever sent.
 - A refusal (422) is normal, such as a level below the server's threshold, and is dropped silently. Any other failure is a warning in the run's log once per run.
@@ -174,11 +171,11 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - The URLs are kept in `app.ron` and never pass through the whitelist: putting a webhook's host on it would let every script post to any webhook on that host. Scripts reach the user's channels only through `NOTIFY` lines, and the loader decides what is sent. The URLs are never logged.
 - The window's own runs and MCP runs notify, through the window's notifier, which `loader mcp` doesn't have: not the queue's log-out run or runs the user stopped. MCP runs announce nothing to the Discord, since the window doesn't know their store session. A read whose account hash differs from the run's last one sends no level-up, so switching accounts can't look like one.
 - Script notifications are capped at `SCRIPT_LIMIT` per run per minute, counting only those the user's filters would send. Texts go through `feedback::scrub` and are escaped as Discord markdown with `allowed_mentions` empty, so nothing a script sends can ping or format.
-- The account label is never the real name, and a hash is cut to 12 characters: the full hash would let anyone match it to a name.
+- A message never says which account it is about, not even by hash.
 
 ## Proxies
 
-- Saved in `proxies.bin`, sealed like `accounts.bin` with its own AAD, since it holds passwords. If it can't be opened the section refuses to save. A proxy a client uses can't be deleted.
+- Saved in `proxies.bin`, sealed under the accounts key with its own AAD, since it holds passwords. If it can't be opened the section refuses to save. A proxy a client uses can't be deleted.
 - A client's choice is kept in memory by pid only, since pids change each launch. The agent keeps applying it after the loader exits.
 - The setting is written before every load. A pinned release's agent replaces this one for a run, so the quote asks that release's `injector.exe proxy-version`; a release without proxy support gets a warning before it starts. The loader loads its own agent back when the run ends, which shuts down the connections made meanwhile.
 

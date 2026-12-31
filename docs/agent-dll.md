@@ -91,6 +91,16 @@ The VOLCREN plugin (`plugins/volcren.rs`) holds all our tools as tabs. **To add 
 - Icons have hard edges because the game draws half-transparent pixels with a white fringe.
 - Unload closes a panel we opened, then redraws the strip without our entries, before anything is unhooked.
 
+### Account Settings (`plugins/account.rs`)
+
+The settings of the logged-in account: bank PIN, lamp skill, house, transportation and worlds. The plugins process keeps them ([plugins.md](plugins.md#account-settings)), so the panel works with the loader closed; the agent only shows the page that process writes and asks for changes.
+
+- Blocks of the plugins mapping carry it, all `decode::account` types: `account_asked` and `account_page`, both with the plugins process. The page brings its own options and labels, so the agent keeps no list of skills, furniture or transports.
+- A change stays in `account_asked` until the page answers its number. Until then the panel previews it (`Page::preview`), so a click shows at once.
+- Changes nobody can answer are dropped, so a typed PIN never waits in memory.
+- A page is shown only for the account it names, and a half-typed PIN is dropped when the account changes.
+- `Panel::digits` draws what is typed as stars. `Block::publish` clears what a longer write left behind, so an answered PIN doesn't stay in the mapping.
+
 ### Overview tab (`plugins/overview.rs`)
 
 The agent owns everything on this tab; neither the injector nor the loader knows about it.

@@ -15,6 +15,18 @@ mod imp;
 mod imp;
 pub use imp::*;
 
+pub fn data_folder() -> Option<PathBuf> {
+    crate::paths::project_dirs().map(|dirs| dirs.data_dir().to_path_buf())
+}
+
+pub fn travel_folder() -> Option<PathBuf> {
+    data_folder().map(|data| data.join("transports"))
+}
+
+pub fn accounts_folder() -> Option<PathBuf> {
+    data_folder().map(|data| data.join("accounts"))
+}
+
 fn run_args(
     command: &mut std::process::Command,
     script: Option<impl AsRef<std::ffi::OsStr>>,
@@ -92,6 +104,8 @@ pub struct Settings {
     pub log_timestamps: bool,
     #[serde(skip)]
     pub script_debugging: bool,
+    #[serde(skip)]
+    pub pinned: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +122,7 @@ impl Default for Settings {
             log_lines: *LOG_LINES.start(),
             log_timestamps: true,
             script_debugging: false,
+            pinned: false,
         }
     }
 }
@@ -139,8 +154,10 @@ fn detect(exe_dir: &Path, name: &str) -> String {
 
 impl Settings {
     pub fn with_helper(&self, helper: &Path) -> Self {
+        let helper = helper.display().to_string();
         Self {
-            helper: helper.display().to_string(),
+            pinned: self.pinned || helper != self.helper,
+            helper,
             ..self.clone()
         }
     }

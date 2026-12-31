@@ -39,7 +39,7 @@ while time() - started < TIMEOUT_MS do
 		if entered ~= "entered" then
 			print(
 				if entered == "no_pin"
-					then "no saved PIN for this account (or the loader is too old to be asked): save it on the Accounts page"
+					then "no saved PIN for this account (or the loader is too old to be asked): save it in the Account Settings panel"
 					else "stopping"
 			)
 			return

@@ -3,6 +3,7 @@ pub use postcard;
 use ipc::state::game_state;
 use serde::{Deserialize, Serialize};
 
+pub mod account;
 pub mod camera;
 pub mod chat;
 #[cfg(windows)]

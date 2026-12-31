@@ -185,6 +185,33 @@ function LoginWorldSwitcher.is_available(world: World): boolean
 	return world.players ~= LoginWorldSwitcher.OFFLINE and world.players <= LoginWorldSwitcher.FULL
 end
 
+function LoginWorldSwitcher.enabled(): { number }?
+	local choices = Host.world_choices()
+	return choices and choices.on
+end
+
+function LoginWorldSwitcher.is_enabled(id: number): boolean
+	return table.find(LoginWorldSwitcher.enabled() or {}, id) ~= nil
+end
+
+function LoginWorldSwitcher.like_current(ids: { number }): { number }
+	local select = Host.world_select()
+	if select == nil then
+		return ids
+	end
+	local members: { [number]: boolean } = {}
+	for _, world in select.worlds do
+		members[world.id] = LoginWorldSwitcher.has_type(world, LoginWorldSwitcher.MEMBERS)
+	end
+	local alike: { number } = {}
+	for _, id in ids do
+		if members[id] == members[select.current] then
+			table.insert(alike, id)
+		end
+	end
+	return if #alike > 0 then alike else ids
+end
+
 local function world_button(s: Screen): Box
 	local b = WORLD_BUTTON
 	return scaled(s, b.x1, TITLE_HEIGHT + b.y1, b.x2 - b.x1, b.y2 - b.y1)
@@ -372,11 +399,18 @@ local function hovering(index: number): boolean
 	end, HOVER_TIMEOUT_MS)
 end
 
+local picked: number? = nil
+
+function LoginWorldSwitcher.picked(): number?
+	return picked
+end
+
 function LoginWorldSwitcher.switch(id: number): boolean
 	local current = LoginWorldSwitcher.current()
 	if current == nil then
 		return false
 	end
+	picked = id
 	if current == id then
 		return true
 	end
@@ -386,7 +420,11 @@ function LoginWorldSwitcher.switch(id: number): boolean
 		return false
 	end
 	local world = found.world
-	if not LoginWorldSwitcher.allow_dangerous_worlds and LoginWorldSwitcher.is_dangerous(world) then
+	if
+		not LoginWorldSwitcher.allow_dangerous_worlds
+		and LoginWorldSwitcher.is_dangerous(world)
+		and not LoginWorldSwitcher.is_enabled(id)
+	then
 		Log.log(
 			"LoginWorldSwitcher",
 			`world {id} is a dangerous world ({world.activity}): set LoginWorldSwitcher.allow_dangerous_worlds if this is intentional`
@@ -413,19 +451,23 @@ function LoginWorldSwitcher.switch(id: number): boolean
 	return true
 end
 
-function LoginWorldSwitcher.switch_random(ids: { number }): boolean
-	if #ids == 0 then
+function LoginWorldSwitcher.switch_random(ids: { number }?): boolean
+	local worlds = ids or LoginWorldSwitcher.enabled() or {}
+	if #worlds == 0 then
 		return false
 	end
 	local current = LoginWorldSwitcher.current()
 	if current == nil then
 		return false
 	end
-	if table.find(ids, current) then
+	if table.find(worlds, current) then
 		return true
 	end
+	if ids == nil then
+		worlds = LoginWorldSwitcher.like_current(worlds)
+	end
 	for _ = 1, SWITCH_ATTEMPTS do
-		if LoginWorldSwitcher.switch(ids[math.random(#ids)]) then
+		if LoginWorldSwitcher.switch(worlds[math.random(#worlds)]) then
 			return true
 		end
 	end

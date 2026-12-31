@@ -149,26 +149,9 @@ impl Chrome {
     }
 }
 
-impl LoaderApp {
-    fn account_children(&self) -> Vec<Node> {
-        crate::script::read(&self.accounts)
-            .names()
-            .into_iter()
-            .enumerate()
-            .map(|(index, name)| {
-                Node::new(
-                    (Page::Account(index, AccountTab::House), None),
-                    format!("{name}/"),
-                )
-            })
-            .collect()
-    }
-}
-
 pub(super) fn sidebar_pick(page: Page, active_run: Option<u64>) -> Pick {
     match page {
         Page::Run(_) => (page, active_run),
-        Page::Account(index, _) => (Page::Account(index, AccountTab::House), None),
         _ => (page, None),
     }
 }
@@ -378,9 +361,6 @@ impl LoaderApp {
 
     pub(super) fn left_sidebar_nodes(&self, query: &str) -> Vec<Node> {
         let unsupported = !self.client_supported();
-        let mut accounts = Node::new((Page::Accounts, None), "\u{f007} accounts/");
-        accounts.folds = true;
-        accounts.children = self.account_children();
         let queue_page = self
             .selected_client()
             .filter(|_| !unsupported)
@@ -438,7 +418,6 @@ impl LoaderApp {
         );
         inbox.color = (unread > 0).then_some(theme::YELLOW);
         let mut nodes = vec![
-            accounts,
             inbox,
             Node::new((Page::Antiban, None), format!("{ICON_ANTIBAN} antiban/")),
             self.client_entry(),
@@ -1207,12 +1186,7 @@ impl LoaderApp {
             self.log_collapsed = self.log_kept_collapsed
                 || matches!(
                     self.page,
-                    Page::Accounts
-                        | Page::Account(..)
-                        | Page::Settings(_)
-                        | Page::Feedback(_)
-                        | Page::Inbox
-                        | Page::Antiban
+                    Page::Settings(_) | Page::Feedback(_) | Page::Inbox | Page::Antiban
                 );
             self.log_tab = followed.1.map_or(LogTab::Loader, LogTab::Run);
         }
@@ -1268,8 +1242,6 @@ impl LoaderApp {
                 .into_any_element(),
             Page::Run(sub) => self.render_run(sub, window, cx),
             Page::Terminal => self.render_terminal(window, cx),
-            Page::Accounts => self.render_accounts(window, cx),
-            Page::Account(index, tab) => self.render_account_page(index, tab, window, cx),
             Page::Feedback(tab) => self.render_feedback(tab, window, cx),
             Page::Inbox => self.render_inbox(window, cx),
             Page::Antiban => self.render_antiban(cx),
@@ -1567,7 +1539,7 @@ mod tests {
         let mut settings = Node::page(pick, "\u{f013} settings");
         settings.folds = true;
         settings.children = vec![Node::page(pick, "\u{f108} system"), network];
-        vec![Node::page(pick, "\u{f007} accounts"), settings]
+        vec![Node::page(pick, "\u{f187} inbox"), settings]
     }
 
     fn labels(nodes: &[Node]) -> Vec<String> {

@@ -580,6 +580,7 @@ pub mod worker_kind {
     pub const MENU: u32 = 14;
     pub const MODEL: u32 = 15;
     pub const LOCS: u32 = 16;
+    pub const LAUNCHED_AS: u32 = 17;
 }
 
 pub mod worker_status {

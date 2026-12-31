@@ -599,10 +599,6 @@ fn apply_setting(line: &str) -> bool {
         if let Some(url) = prices::parse_url(payload) {
             prices::set_url(url);
         }
-    } else if let Some(payload) = line.strip_prefix(injector::account::PREFIX) {
-        if let Some(accounts) = injector::account::parse(payload) {
-            injector::account::set(accounts);
-        }
     } else if let Some(payload) = line.strip_prefix(form::DEBUG_PREFIX) {
         if let Some(on) = form::parse_flag(payload) {
             form::set_debugging(on);
@@ -710,11 +706,12 @@ fn run_script(args: &[&str]) -> ExitCode {
                     form::set_resume(plan);
                 }
             }
-            line if line.starts_with(transports::PREFIX) => {
-                if let Some(data) = transports::parse(&line[transports::PREFIX.len()..]) {
-                    transports::set(data);
-                }
+            line if line.starts_with(form::MODULES_PREFIX)
+                || line.starts_with(form::SCRIPT_PREFIX) =>
+            {
+                break;
             }
+            line if line.starts_with(form::LINE_START) => {}
             _ => break,
         }
         first.clear();
@@ -722,6 +719,8 @@ fn run_script(args: &[&str]) -> ExitCode {
             return unreadable("script");
         }
     }
+    let travel = injector::account::travel_folder();
+    transports::set(injector::travel::current(travel.as_deref()));
     let mut modules = HashMap::new();
     if let Some(len) = first
         .strip_prefix(form::MODULES_PREFIX)
@@ -800,10 +799,6 @@ fn run_script(args: &[&str]) -> ExitCode {
                 let pin_replies = replies.clone();
                 injector::bank_pin::set_lookup(Box::new(move |hash| {
                     form::parse_pin_reply(&ask(&pin_replies, form::pin_request_line(hash))?)
-                }));
-                let lamp_replies = replies.clone();
-                injector::lamp::set_lookup(Box::new(move |hash| {
-                    form::parse_lamp_reply(&ask(&lamp_replies, form::lamp_request_line(hash))?)
                 }));
             }
             if loader_has_http {

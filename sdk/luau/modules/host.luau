@@ -548,6 +548,11 @@ export type AccountSettings = {
 	fairy_ring: string,
 }
 
+export type WorldChoices = {
+	on: { number },
+	played: boolean,
+}
+
 export type ServerTile = {
 	x: number,
 	y: number,
@@ -1152,6 +1157,7 @@ return {
 	act = g.act :: (spec: ActSpec) -> ActResult,
 	bank_pin_enter = g.bank_pin_enter :: () -> string,
 	account_settings = g.account_settings :: () -> (AccountSettings?, string?),
+	world_choices = g.world_choices :: () -> (WorldChoices?, string?),
 	lamp_skill = g.lamp_skill :: () -> (string?, string?),
 	http_request = g.http_request :: (options: HttpRequest) -> (HttpResponse?, string?),
 	item_prices = g.item_prices :: (items: { number | string }) -> ({ ItemPrice? }?, string?),

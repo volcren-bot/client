@@ -112,6 +112,8 @@ pub struct Plugins {
     request: Bytes,
     answer: Bytes,
     run_loot: Bytes,
+    account_asked: Bytes,
+    account_page: Bytes,
 }
 
 pub const SIZE: usize = size_of::<Plugins>();
@@ -231,6 +233,14 @@ impl<'a> Mapped<'a, Plugins> {
 
     pub fn run_loot(self) -> Mapped<'a, Bytes> {
         unsafe { self.part(addr_of_mut!((*self.as_ptr()).run_loot)) }
+    }
+
+    pub fn account_asked(self) -> Mapped<'a, Bytes> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).account_asked)) }
+    }
+
+    pub fn account_page(self) -> Mapped<'a, Bytes> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).account_page)) }
     }
 }
 

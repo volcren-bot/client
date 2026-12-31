@@ -1,25 +1,28 @@
 use std::{
+    fs::{self, File as DiskFile},
     path::{Path, PathBuf},
     sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use decode::account::Travel;
 use serde::{Deserialize, Serialize};
 
-use injector::transports::{self, Clause, Data, ItemName, Tile, Transport};
+use crate::{
+    transports::{self, Clause, Data, ItemName, Tile, Transport},
+    web,
+};
 
-use crate::script::lock;
-
-const BUNDLED_COMMIT: &str = "4fd7d4a220c06781145dd7ba21e9a1e46ed0fc27";
+const BUNDLED: &str = "bundled";
 const REPO: &str = "Skretzo/shortest-path";
-const TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_FILE: u64 = 1 << 20;
+const MAX_FILE: usize = 1 << 20;
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
 const KEPT_VERSIONS: usize = 3;
+const LOCK_FILE: &str = "update.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -31,7 +34,6 @@ struct File {
     name: &'static str,
     path: &'static str,
     kind: Kind,
-    bundled: &'static str,
     keep: Option<fn(&Transport) -> bool>,
     climbs: Option<fn(&Transport) -> bool>,
 }
@@ -272,7 +274,6 @@ macro_rules! transports_file {
             name: $name,
             path: concat!("transports/", $name, ".tsv"),
             kind: Kind::Transports,
-            bundled: include_str!(concat!("../data/transports/", $name, ".tsv")),
             keep: $keep,
             climbs: $climbs,
         }
@@ -306,7 +307,6 @@ const FILES: &[File] = &[
         name: "item-variations",
         path: "item-variations.tsv",
         kind: Kind::ItemNames,
-        bundled: include_str!("../data/item-variations.tsv"),
         keep: None,
         climbs: None,
     },
@@ -340,8 +340,18 @@ fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 
-fn root_dir() -> Option<PathBuf> {
-    crate::paths::project_dirs().map(|dirs| dirs.data_dir().join("transports"))
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let fresh = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&fresh, bytes).map_err(|e| e.to_string())?;
+    fs::rename(&fresh, path).map_err(|e| e.to_string())
+}
+
+fn unix_secs() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
 }
 
 fn read_versions(root: &Path) -> Versions {
@@ -354,7 +364,7 @@ fn read_versions(root: &Path) -> Versions {
 }
 
 fn read_local(path: &Path) -> Option<String> {
-    if std::fs::metadata(path).ok()?.len() > MAX_FILE {
+    if std::fs::metadata(path).ok()?.len() > MAX_FILE as u64 {
         return None;
     }
     std::fs::read_to_string(path).ok()
@@ -364,13 +374,21 @@ fn bundled_only(file: &File) -> bool {
     BUNDLED_ONLY.contains(&file.name)
 }
 
-fn agent() -> ureq::Agent {
-    crate::http::user_agent_builder(TIMEOUT).build().into()
+pub fn file_names() -> impl Iterator<Item = &'static str> {
+    FILES.iter().map(|file| file.name)
+}
+
+pub fn save_bundled(root: &Path, name: &str, text: &str) -> Result<(), String> {
+    let path = root.join(BUNDLED).join(format!("{name}.tsv"));
+    if read_local(&path).as_deref() == Some(text) {
+        return Ok(());
+    }
+    write_atomic(&path, text.as_bytes()).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn write_versions(root: &Path, versions: &Versions) -> Result<(), String> {
     let text = serde_json::to_string_pretty(versions).map_err(|e| e.to_string())?;
-    crate::paths::write_atomic(&root.join("versions.json"), text.as_bytes())
+    write_atomic(&root.join("versions.json"), text.as_bytes())
 }
 
 fn parse_latest(body: &str) -> Result<Version, String> {
@@ -390,35 +408,19 @@ fn parse_latest(body: &str) -> Result<Version, String> {
     })
 }
 
-fn get(agent: &ureq::Agent, url: &str) -> Result<String, String> {
-    agent
-        .get(url)
-        .call()
-        .map_err(|e| e.to_string())?
-        .body_mut()
-        .with_config()
-        .limit(MAX_FILE)
-        .read_to_string()
-        .map_err(|e| e.to_string())
+fn latest() -> Result<Version, String> {
+    let url = format!(
+        "https://api.github.com/repos/{REPO}/commits?sha=master&path=src/main/resources&per_page=1"
+    );
+    parse_latest(&web::get(&url, MAX_FILE)?)
 }
 
-fn latest(agent: &ureq::Agent) -> Result<Version, String> {
-    parse_latest(&get(
-        agent,
-        &format!(
-            "https://api.github.com/repos/{REPO}/commits?sha=master&path=src/main/resources&per_page=1"
-        ),
-    )?)
-}
-
-fn download(agent: &ureq::Agent, commit: &str, file: &File) -> Result<String, String> {
-    get(
-        agent,
-        &format!(
-            "https://raw.githubusercontent.com/{REPO}/{commit}/src/main/resources/{}",
-            file.path
-        ),
-    )
+fn download(commit: &str, file: &File) -> Result<String, String> {
+    let url = format!(
+        "https://raw.githubusercontent.com/{REPO}/{commit}/src/main/resources/{}",
+        file.path
+    );
+    web::get(&url, MAX_FILE)
 }
 
 enum Parsed {
@@ -469,41 +471,41 @@ fn validate(file: &File, text: &str) -> Result<Parsed, String> {
     }
 }
 
-fn load(version: Option<(&Path, &str)>) -> Data {
+fn read_file(dir: &Path, file: &File) -> Option<Parsed> {
+    let text = read_local(&dir.join(format!("{}.tsv", file.name)))?;
+    validate(file, &text).ok()
+}
+
+pub fn current(root: Option<&Path>) -> Data {
     let mut data = Data::default();
-    let mut whole = version.is_some();
+    let Some(root) = root else {
+        return data;
+    };
+    let versions = read_versions(root);
+    let version = versions.kept.first();
+    let mut whole = true;
     for file in FILES {
-        let local = version.filter(|_| !bundled_only(file));
-        let kept = local
-            .and_then(|(dir, _)| read_local(&dir.join(format!("{}.tsv", file.name))))
-            .and_then(|text| validate(file, &text).ok());
-        if kept.is_none() && local.is_some() {
+        let updated = version.filter(|_| !bundled_only(file));
+        let kept = updated.and_then(|version| read_file(&root.join(&version.commit), file));
+        if kept.is_none() && updated.is_some() {
             eprintln!("transports: {}: using the bundled copy", file.name);
             whole = false;
         }
-        let parsed =
-            kept.unwrap_or_else(|| validate(file, file.bundled).expect("the bundled file parses"));
-        match parsed {
-            Parsed::Transports(rows, climbs) => {
+        match kept.or_else(|| read_file(&root.join(BUNDLED), file)) {
+            Some(Parsed::Transports(rows, climbs)) => {
                 data.transports.extend(rows);
                 data.climbs.extend(climbs);
             }
-            Parsed::ItemNames(names) => data.items = names,
+            Some(Parsed::ItemNames(names)) => data.items = names,
+            None => eprintln!("transports: {}: missing, open the loader", file.name),
         }
     }
     data.source = match version {
-        Some((_, commit)) if whole => short(commit).to_owned(),
-        Some((_, commit)) => format!("{}, part bundled", short(commit)),
-        None => "bundled".to_owned(),
+        Some(version) if whole => short(&version.commit).to_owned(),
+        Some(version) => format!("{}, part bundled", short(&version.commit)),
+        None => BUNDLED.to_owned(),
     };
     data
-}
-
-fn load_current(root: Option<&Path>, versions: &Versions) -> Data {
-    match (root, versions.kept.first()) {
-        (Some(root), Some(version)) => load(Some((&root.join(&version.commit), &version.commit))),
-        _ => load(None),
-    }
 }
 
 fn prune(root: &Path, versions: &Versions) {
@@ -559,7 +561,7 @@ fn update(
     }
     let dir = root.join(&new.commit);
     for (name, text) in &texts {
-        crate::paths::write_atomic(&dir.join(format!("{name}.tsv")), text.as_bytes())?;
+        write_atomic(&dir.join(format!("{name}.tsv")), text.as_bytes())?;
     }
     versions.kept.retain(|v| v.commit != new.commit);
     versions.kept.insert(0, new.clone());
@@ -585,139 +587,120 @@ fn roll_back(root: &Path) -> Result<String, String> {
     ))
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Status {
-    pub version: String,
-    pub checked_at: u64,
-    pub can_roll_back: bool,
-    pub busy: bool,
-    pub message: String,
-}
-
-static LOADED: Mutex<Option<String>> = Mutex::new(None);
-static STATUS: Mutex<Option<Status>> = Mutex::new(None);
+static MESSAGE: Mutex<String> = Mutex::new(String::new());
 static BUSY: AtomicBool = AtomicBool::new(false);
+static REVISION: AtomicU64 = AtomicU64::new(0);
 
-fn reload(root: Option<&Path>, message: Option<String>) {
-    let versions = root.map(read_versions).unwrap_or_default();
-    let data = load_current(root, &versions);
-    eprintln!(
-        "transports: {} rows, {} item names ({})",
-        data.transports.len(),
-        data.items.len(),
-        data.source
-    );
-    *lock(&LOADED) = Some(transports::line(&data));
-    let mut status = lock(&STATUS);
-    let status = status.get_or_insert_with(Status::default);
-    status.version = versions.kept.first().map_or_else(
-        || format!("bundled ({})", short(BUNDLED_COMMIT)),
-        |v| format!("{} ({})", short(&v.commit), v.date),
-    );
-    status.checked_at = versions.checked_at;
-    status.can_roll_back = !versions.kept.is_empty();
-    if let Some(message) = message {
-        status.message = message;
-    }
+fn say(message: String) {
+    *MESSAGE.lock().unwrap_or_else(PoisonError::into_inner) = message;
 }
 
-fn check(root: &Path, by_hand: bool) {
-    let agent = agent();
-    let message = match update(
-        root,
-        by_hand,
-        crate::paths::unix_secs(),
-        || latest(&agent),
-        |commit, file| download(&agent, commit, file),
-    ) {
+fn check(root: &Path, by_hand: bool) -> String {
+    match update(root, by_hand, unix_secs(), latest, download) {
         Ok(Checked::New(version)) => format!(
             "Updated to {}. Scripts started from now on use it.",
             short(&version.commit)
         ),
         Ok(Checked::UpToDate) => "Already up to date.".to_owned(),
         Ok(Checked::Skipped) => "The newest version is the one rolled back from.".to_owned(),
-        Err(why) => {
-            eprintln!("transports: update failed: {why}");
-            format!("Update failed, nothing changed: {why}")
-        }
-    };
-    reload(Some(root), Some(message));
+        Err(why) => format!("Update failed, nothing changed: {why}"),
+    }
 }
 
-fn run_if_idle(job: impl FnOnce()) {
+fn alone<T>(root: &Path, job: impl FnOnce() -> T) -> Result<T, String> {
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let lock = DiskFile::create(root.join(LOCK_FILE)).map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|_| "another client is changing it".to_owned())?;
+    Ok(job())
+}
+
+fn run(root: &Path, job: impl FnOnce(&Path) -> String) {
+    say(alone(root, || job(root)).unwrap_or_else(|why| format!("Nothing changed: {why}.")));
+}
+
+fn spawn_job(root: PathBuf, job: impl FnOnce(&Path) -> String + Send + 'static) {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
-    job();
-    BUSY.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        run(&root, job);
+        BUSY.store(false, Ordering::SeqCst);
+        REVISION.fetch_add(1, Ordering::SeqCst);
+    });
 }
 
-fn spawn_job(job: impl FnOnce() + Send + 'static) {
-    if BUSY.load(Ordering::SeqCst) {
-        return;
-    }
-    std::thread::spawn(move || run_if_idle(job));
+fn is_due(root: &Path) -> bool {
+    unix_secs().saturating_sub(read_versions(root).checked_at) >= CHECK_EVERY.as_secs()
 }
 
-pub fn start() {
-    std::thread::spawn(|| {
-        let root = root_dir();
-        reload(root.as_deref(), None);
-        let Some(root) = root else { return };
+pub fn keep_updated(root: PathBuf) {
+    std::thread::spawn(move || {
         loop {
-            let due = crate::paths::unix_secs().saturating_sub(read_versions(&root).checked_at)
-                >= CHECK_EVERY.as_secs();
-            if due {
-                run_if_idle(|| check(&root, false));
+            if is_due(&root) {
+                spawn_job(root.clone(), |root| {
+                    if is_due(root) {
+                        check(root, false)
+                    } else {
+                        String::new()
+                    }
+                });
             }
             std::thread::sleep(LOOK_EVERY);
         }
     });
 }
 
-pub fn update_now() {
-    spawn_job(|| {
-        if let Some(root) = root_dir() {
-            check(&root, true);
-        }
+pub fn update_now(root: PathBuf) {
+    spawn_job(root, |root| check(root, true));
+}
+
+pub fn roll_back_now(root: PathBuf) {
+    spawn_job(root, |root| match roll_back(root) {
+        Ok(now) => format!("Rolled back to {now}. Scripts started from now on use it."),
+        Err(why) => format!("Couldn't roll back: {why}"),
     });
 }
 
-pub fn roll_back_now() {
-    spawn_job(|| {
-        let Some(root) = root_dir() else { return };
-        let message = match roll_back(&root) {
-            Ok(now) => format!("Rolled back to {now}. Scripts started from now on use it."),
-            Err(why) => format!("Couldn't roll back: {why}"),
-        };
-        reload(Some(&root), Some(message));
-    });
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::SeqCst)
 }
 
-pub fn status() -> Status {
-    let mut status = lock(&STATUS).clone().unwrap_or_default();
-    status.busy = BUSY.load(Ordering::SeqCst);
-    status
-}
-
-pub fn line() -> String {
-    if let Some(line) = lock(&LOADED).as_ref() {
-        return line.clone();
+pub fn status(root: Option<&Path>) -> Travel {
+    let versions = root.map(read_versions).unwrap_or_default();
+    Travel {
+        version: versions.kept.first().map_or_else(
+            || BUNDLED.to_owned(),
+            |v| format!("{} ({})", short(&v.commit), v.date),
+        ),
+        message: MESSAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
+        busy: BUSY.load(Ordering::SeqCst),
+        can_roll_back: !versions.kept.is_empty(),
     }
-    let root = root_dir();
-    let versions = root.as_deref().map(read_versions).unwrap_or_default();
-    transports::line(&load_current(root.as_deref(), &versions))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const COMMIT: &str = "4fd7d4a220c06781145dd7ba21e9a1e46ed0fc27";
+
     fn temp(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("volcren-transports-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        for file in FILES {
+            save_bundled(&dir, file.name, &bundled(file)).unwrap();
+        }
         dir
+    }
+
+    fn bundled(file: &File) -> String {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../loader/data");
+        fs::read_to_string(data.join(file.path)).unwrap()
     }
 
     fn good(file: &File) -> String {
@@ -731,11 +714,20 @@ mod tests {
     }
 
     #[test]
+    fn two_clients_never_change_the_data_at_once() {
+        let root = temp("lock");
+        let inner = alone(&root, || alone(&root, || ()));
+        assert!(inner.unwrap().is_err());
+        assert_eq!(alone(&root, || 7), Ok(7));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn the_bundled_files_parse() {
         for file in FILES {
-            assert!(validate(file, file.bundled).is_ok(), "{}", file.name);
+            assert!(validate(file, &bundled(file)).is_ok(), "{}", file.name);
             if file.kind == Kind::Transports {
-                let (_, skipped) = transports::parse_file(file.name, file.bundled).unwrap();
+                let (_, skipped) = transports::parse_file(file.name, &bundled(file)).unwrap();
                 assert!(skipped.is_empty(), "{}: {skipped:?}", file.name);
             }
         }
@@ -745,7 +737,7 @@ mod tests {
     fn misplaced_tiles_are_moved_at_both_ends() {
         for fix in MISPLACED {
             let file = FILES.iter().find(|f| f.name == fix.file).unwrap();
-            let Ok(Parsed::Transports(_, climbs)) = validate(file, file.bundled) else {
+            let Ok(Parsed::Transports(_, climbs)) = validate(file, &bundled(file)) else {
                 panic!("parses");
             };
             let ends = |tile: Tile| {
@@ -768,7 +760,7 @@ mod tests {
             .find(|file| file.name == "teleportation_spells")
             .unwrap();
         let upstream = "Destination\tDisplay info\n2546 3112 0\tWatchtower Teleport\n2584 3097 0\tWatchtower Teleport: Yanille\n";
-        for text in [file.bundled, upstream] {
+        for text in [&bundled(file), upstream] {
             let Ok(Parsed::Transports(rows, _)) = validate(file, text) else {
                 panic!("parses");
             };
@@ -801,7 +793,7 @@ mod tests {
     fn dark_entrances_need_a_light_in_every_copy() {
         let file = FILES.iter().find(|file| file.name == "transports").unwrap();
         let upstream = "Origin\tDestination\tmenuOption menuTarget objectID\tItems\n3169 3171 0\t3169 9571 0\tClimb-down Dark hole 5947\t\n2562 3024 0\t2523 3070 0\tEnter Cave entrance 2805\tSKAVID_MAP=1|7=1\n3169 9571 0\t3169 3171 0\tClimb Climbing rope 5946\t\n";
-        for text in [file.bundled, upstream] {
+        for text in [&bundled(file), upstream] {
             let Ok(Parsed::Transports(rows, climbs)) = validate(file, text) else {
                 panic!("parses");
             };
@@ -830,7 +822,7 @@ mod tests {
     fn guards_are_gates_in_every_copy() {
         let file = FILES.iter().find(|file| file.name == "transports").unwrap();
         let upstream = "Origin\tDestination\tmenuOption menuTarget objectID\n3169 3171 0\t3169 9571 0\tClimb-down Dark hole 5947\n";
-        for text in [file.bundled, upstream] {
+        for text in [&bundled(file), upstream] {
             let Ok(Parsed::Transports(rows, climbs)) = validate(file, text) else {
                 panic!("parses");
             };
@@ -859,7 +851,7 @@ mod tests {
             .find(|file| file.name == "item-variations")
             .unwrap();
         let upstream = "#name\tids\nCOINS\t995\nLIGHT_SOURCE\t1\n";
-        for text in [file.bundled, upstream] {
+        for text in [&bundled(file), upstream] {
             let Ok(Parsed::ItemNames(names)) = validate(file, text) else {
                 panic!("parses");
             };
@@ -877,7 +869,7 @@ mod tests {
             .iter()
             .find(|file| file.name == "teleportation_items")
             .unwrap();
-        let Ok(Parsed::Transports(rows, _)) = validate(file, file.bundled) else {
+        let Ok(Parsed::Transports(rows, _)) = validate(file, &bundled(file)) else {
             panic!("parses");
         };
         let default = |name: &str| {
@@ -927,7 +919,7 @@ mod tests {
     fn a_good_version_is_used_and_kept() {
         let root = temp("good");
         assert_eq!(take(&root, 1), Ok(Checked::New(version(1))));
-        let data = load_current(Some(&root), &read_versions(&root));
+        let data = current(Some(&root));
         assert_eq!(data.source, "1111111");
         let levers = |t: &&Transport| t.kind == "teleportation_levers";
         assert_eq!(
@@ -995,7 +987,7 @@ mod tests {
     #[test]
     fn three_versions_are_kept_and_older_folders_go() {
         let root = temp("three");
-        std::fs::create_dir_all(root.join(BUNDLED_COMMIT)).unwrap();
+        std::fs::create_dir_all(root.join(COMMIT)).unwrap();
         std::fs::create_dir_all(root.join("mine")).unwrap();
         for n in 1..=4 {
             take(&root, n).unwrap();
@@ -1005,10 +997,7 @@ mod tests {
             [version(4).commit, version(3).commit, version(2).commit]
         );
         assert!(!root.join(version(1).commit).exists());
-        assert!(
-            !root.join(BUNDLED_COMMIT).exists(),
-            "the old layout's folder"
-        );
+        assert!(!root.join(COMMIT).exists(), "the old layout's folder");
         assert!(
             root.join("mine").exists(),
             "not named like a commit, so not ours"
@@ -1032,15 +1021,9 @@ mod tests {
         take(&root, 1).unwrap();
         take(&root, 2).unwrap();
         assert_eq!(roll_back(&root), Ok("1111111".to_owned()));
-        assert_eq!(
-            load_current(Some(&root), &read_versions(&root)).source,
-            "1111111"
-        );
+        assert_eq!(current(Some(&root)).source, "1111111");
         assert_eq!(take(&root, 2), Ok(Checked::Skipped));
-        assert_eq!(
-            load_current(Some(&root), &read_versions(&root)).source,
-            "1111111"
-        );
+        assert_eq!(current(Some(&root)).source, "1111111");
         assert_eq!(
             take(&root, 3),
             Ok(Checked::New(version(3))),
@@ -1055,10 +1038,7 @@ mod tests {
         );
         assert_eq!(roll_back(&root), Ok("1111111".to_owned()));
         assert_eq!(roll_back(&root), Ok("the bundled data".to_owned()));
-        assert_eq!(
-            load_current(Some(&root), &read_versions(&root)).source,
-            "bundled"
-        );
+        assert_eq!(current(Some(&root)).source, "bundled");
         assert!(roll_back(&root).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1068,7 +1048,7 @@ mod tests {
         let root = temp("damaged");
         take(&root, 1).unwrap();
         std::fs::write(root.join(version(1).commit).join("boats.tsv"), "junk").unwrap();
-        let data = load_current(Some(&root), &read_versions(&root));
+        let data = current(Some(&root));
         assert_eq!(data.source, "1111111, part bundled");
         assert!(data.transports.iter().any(|t| t.kind == "boats"));
         let _ = std::fs::remove_dir_all(root);
@@ -1080,7 +1060,7 @@ mod tests {
         assert_eq!(
             parse_latest(good),
             Ok(Version {
-                commit: BUNDLED_COMMIT.to_owned(),
+                commit: COMMIT.to_owned(),
                 date: "2026-11-03".to_owned()
             })
         );
@@ -1090,19 +1070,13 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     #[ignore = "reaches upstream"]
     fn takes_the_real_newest_version() {
         let root = temp("real");
-        let agent = agent();
-        let checked = update(
-            &root,
-            true,
-            1,
-            || latest(&agent),
-            |c, f| download(&agent, c, f),
-        );
+        let checked = update(&root, true, 1, latest, download);
         println!("{checked:?}");
-        let data = load_current(Some(&root), &read_versions(&root));
+        let data = current(Some(&root));
         println!(
             "{} rows, {} climbs, {} items ({})",
             data.transports.len(),
@@ -1116,7 +1090,9 @@ mod tests {
 
     #[test]
     fn with_no_version_everything_is_bundled() {
-        let data = load(None);
+        let root = temp("bundled");
+        let data = current(Some(&root));
+        fs::remove_dir_all(root).unwrap();
         assert_eq!(data.source, "bundled");
         assert!(data.transports.iter().any(|t| t.name == "Varrock Teleport"));
         assert!(data.transports.iter().any(|t| t.kind == "charter_ships"));

@@ -70,7 +70,21 @@ To mark a component we draw over it and don't change it: the client rebuilds its
 
 - The agent writes which plugin is open, how many reloads were asked for, and the ring of presses. The process writes the listing and the open plugin's drawing, both `decode::plugins` types as postcard.
 - Every reload has a new `generation`, and a drawing or a press for another one is ignored.
+- The `account_` blocks aren't for plugins: they belong to the Account Settings panel ([agent-dll.md](agent-dll.md)).
 - One web request at a time is in the mapping, and the loader polls for it (`src/loader/src/plugin_web.rs`) and writes the answer back. Both are JSON and carry the request's id.
 - A press carries a number and, from an edit box, its text.
 - A press names the drawing it was made on, and the runner keeps the last few drawings' callbacks, so a click on a panel that has just changed still runs what the user saw.
 - The agent takes the plugins out of the strip when the process dies.
+
+## Account settings
+
+The process also serves the agent's Account Settings panel (`plugins/account.rs`), because it lives as long as the client and the loader may be closed. `accounts.rs` is the store it shares with the loader.
+
+- One file per account, `<hash>.json` in `accounts/` of the data folder the loader names in `VOLCREN_DATA`. Script runs read it too (`account::saved`), so a change reaches a running script without the loader. Only this process changes one, and an account is logged in on one client at a time, so nothing is overwritten. An agent loaded without the loader has no folder, and its panel says so.
+- Everything but the PIN is readable, since none of it is secret. The PIN is sealed to the public key in `pin.key` (`SealedPin`), together with the account's hash so that it opens for no other account. **The secret is only ever in the loader and the keyring: never give it to this process or the agent**, which can replace a PIN but not read one back.
+- Each change carries a number, and the page answers with the last one applied, so a change is applied once however often it is read. Every value is checked against what the panel offers (`edit_for`).
+- `travel.rs` keeps the travel data scripts use: it checks for new data once a day and does Update and Roll back, all without the loader. The clients share one folder, so a file lock lets only one change it at a time.
+- Reading the house replaces the saved pieces only when the logged-in account is still the one that asked and is inside a house. It can't tell whose house it is.
+- `worlds.rs` decides which worlds start on: game modes, dangerous worlds and total level worlds start off. A file keeps only the worlds changed from that, so a new world, or one whose type changes, follows the rule. `Host.world_choices` applies the same rule for scripts, so the panel and the hoppers never disagree. The SDK's own `is_safe` only serves scripts that ask for `"safe"` worlds.
+- Worlds the account can't use are greyed out and forced off by `Page::bar_worlds`, live and only in the shown page: the saved choice stays and returns with membership or the level. Membership is varp 1780, the days left. On its last day that may read 0, so being on a members world counts too.
+- The client's world list has one region for the whole US. The game's own switcher splits it by enum 4992 (`LONGITUDES`), and so do we.

@@ -1,3 +1,4 @@
+mod account;
 mod color;
 #[cfg_attr(not(feature = "control-gallery"), allow(dead_code))]
 mod controls;
@@ -26,6 +27,7 @@ mod strip;
 mod typing;
 mod volcren;
 mod wordmark;
+mod worlds;
 mod xp;
 
 pub use external::{close as close_external, create as create_external};
@@ -64,6 +66,7 @@ trait Plugin {
 fn built_in() -> Vec<Arc<dyn Plugin>> {
     vec![
         Arc::new(volcren::Volcren),
+        Arc::new(account::AccountSettings),
         Arc::new(xp::XpTracker),
         Arc::new(loot::LootTools),
         Arc::new(hiscores::Hiscores),
