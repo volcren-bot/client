@@ -33,6 +33,24 @@ pub const TYPES: &[(&str, &str)] = &[
     ("shortcuts", "Agility shortcuts"),
 ];
 
+pub const FAIRY_RING_WAYS: &[(&str, &str)] = &[
+    ("ardougne_cloak", "Ardougne cloak to the monastery (DJP)"),
+    ("house", "Fairy ring in the player's house"),
+    ("quest_cape", "Quest point cape to the Legends' Guild (BLR)"),
+    ("glory", "Amulet of glory to Edgeville (DKR)"),
+    ("grand_exchange", "Grand Exchange teleport (DKR)"),
+    ("passage", "Necklace of passage to the Wizards' Tower (DIS)"),
+    ("quickest", "Quickest way, whatever it uses"),
+];
+
+pub fn fairy_ring_way(saved: &str) -> (&'static str, &'static str) {
+    FAIRY_RING_WAYS
+        .iter()
+        .copied()
+        .find(|(id, _)| *id == saved)
+        .unwrap_or(FAIRY_RING_WAYS[0])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,

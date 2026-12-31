@@ -140,6 +140,14 @@ Transports.ITEM_NOT_TELEPORT = {
 }
 Transports.UNDERGROUND = 6400
 Transports.PREFER_HOUSE_NEAR = 20
+Transports.FAIRY_RING_WAY = "ardougne_cloak"
+Transports.FAIRY_RING_WAYS = {
+	ardougne_cloak = { "Ardougne cloak: Kandarin Monastery" },
+	quest_cape = { "Quest point cape: Legends' Guild" },
+	glory = { "Amulet of glory: Edgeville" },
+	grand_exchange = { "Varrock Teleport: Grand Exchange" },
+	passage = { "Necklace of passage: Wizards' Tower" },
+} :: { [string]: { string } }
 Transports.NOT_REPLACED_BY_HOUSE = { passages = true, gates = true, levers = true, house = true }
 
 export type Options = {
@@ -780,6 +788,22 @@ function Transports.require_enabled(name: string)
 			`this script needs the transport type "{name}", which is turned off for this account in the loader's Accounts`
 		)
 	end
+end
+
+local function fairy_ring_way(): string
+	local account = Host.account_settings()
+	local chosen = if account then account.fairy_ring else nil
+	return if chosen == nil or chosen == "" then Transports.FAIRY_RING_WAY else chosen
+end
+
+local function leads_to_ring(way: string, t: Transport): boolean
+	if way == "house" then
+		return t.origin == nil
+			and is_house(t.destination :: Host.TransportTile)
+			and lib("@volcren/house").seen("fairy_ring") == true
+	end
+	local names = Transports.FAIRY_RING_WAYS[way]
+	return names ~= nil and table.find(names, t.name) ~= nil
 end
 
 local note_ok: (t: Transport, c: Check) -> boolean
@@ -1740,6 +1764,7 @@ type Edge = {
 	finish: HubEnd?,
 	items: string?,
 	random: boolean?,
+	ring_way: boolean?,
 }
 
 local gate_results: { [string]: { ok: boolean, at: number } } = {}
@@ -1892,7 +1917,7 @@ local function prefer_house(nodes: { Node }, out: { [number]: { Edge } }, house:
 		if from ~= house then
 			local kept: { Edge } = {}
 			for _, edge in ipairs(edges) do
-				if not (replaced_by_house(edge) and lands_near_house_trip(edge)) then
+				if edge.ring_way or not (replaced_by_house(edge) and lands_near_house_trip(edge)) then
 					table.insert(kept, edge)
 				end
 			end
@@ -1994,7 +2019,15 @@ function Transports.walkable(from: Tile, goal: Tile, options: Options?): boolean
 	return foot_route(from, goal, opts) or planner_reaches(from, goal, opts)
 end
 
-type Graph = { nodes: { Node }, out: { [number]: { Edge } }, walks: string?, known: { boolean }, groups: { number } }
+type Graph = {
+	nodes: { Node },
+	out: { [number]: { Edge } },
+	walks: string?,
+	known: { boolean },
+	groups: { number },
+	ring_way: boolean,
+	split: { Graph }?,
+}
 
 local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: boolean): Graph
 	local House = lib("@volcren/house")
@@ -2046,6 +2079,8 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		end
 		table.insert(list, edge)
 	end
+	local way = fairy_ring_way()
+	local ring_way = false
 	for _, family in ipairs(FAMILIES) do
 		for _, route in ipairs(routes_of(family)) do
 			local excluded = opts.exclude and (opts.exclude[route.group] or opts.exclude[route.name])
@@ -2053,14 +2088,19 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 				not excluded
 				and not off[route.setting or route.group]
 				and not_failed(route.id)
-				and not lands_beside(route.transport)
 				and family.usable(route, check)
 			then
 				local t = route.transport
+				local leads = leads_to_ring(way, t)
+				ring_way = ring_way or leads
+				if lands_beside(t) then
+					continue
+				end
 				add(if t.origin ~= nil then node(t.origin) else nil, {
 					to = node(t.destination :: Host.TransportTile),
 					cost = t.duration + route.slack,
 					route = route,
+					ring_way = leads,
 				})
 			end
 		end
@@ -2082,6 +2122,7 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		walks = if reach then reach.walks else nil,
 		known = if reach then reach.known else table.create(#nodes, false),
 		groups = if reach then reach.groups else table.create(#nodes, 0),
+		ring_way = ring_way,
 	}
 end
 
@@ -2235,6 +2276,65 @@ local function path_to(search: Search, n: number): { Step }
 	return steps
 end
 
+local function is_ring(edge: Edge): boolean
+	return edge.hub ~= nil and edge.hub.kind == "fairy_rings"
+end
+
+local function is_other_teleport(edge: Edge): boolean
+	return edge.route ~= nil and edge.route.transport.origin == nil and not edge.ring_way
+end
+
+local function strays(path: { Step }): boolean
+	local first = if path[1] ~= nil then path[1].edge else false
+	if not first or not is_other_teleport(first) then
+		return false
+	end
+	for _, step in ipairs(path) do
+		if step.edge and is_ring(step.edge) then
+			return true
+		end
+	end
+	return false
+end
+
+local function without(g: Graph, dropped: (Edge) -> boolean): Graph
+	local out: { [number]: { Edge } } = {}
+	for from, edges in pairs(g.out) do
+		local kept: { Edge } = {}
+		for _, edge in ipairs(edges) do
+			if not dropped(edge) then
+				table.insert(kept, edge)
+			end
+		end
+		out[from] = kept
+	end
+	local made = table.clone(g)
+	made.out = out
+	return made
+end
+
+local function searches(g: Graph, legs: Legs, goals: number): { Search }
+	local all = shortest(g, legs, goals)
+	local strayed = false
+	if g.ring_way then
+		for n = 2, 1 + goals do
+			strayed = strayed or (cost_to(all, n) ~= math.huge and strays(path_to(all, n)))
+		end
+	end
+	if not strayed then
+		return { all }
+	end
+	local split = g.split or { without(g, is_ring), without(g, is_other_teleport) }
+	g.split = split
+	return { shortest(split[1], legs, goals), shortest(split[2], legs, goals) }
+end
+
+local function cheapest(g: Graph, legs: Legs): Search
+	local found = searches(g, legs, 1)
+	local other = found[2]
+	return if other ~= nil and cost_to(other, 2) < cost_to(found[1], 2) then other else found[1]
+end
+
 function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { number }
 	local House = lib("@volcren/house")
 	local inside = House.inside()
@@ -2243,10 +2343,15 @@ function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { num
 		from = House.TILE
 	end
 	local g = build_graph(from, goals, options or {}, inside)
-	local search = shortest(g, {}, #goals)
+	local found = searches(g, {}, #goals)
 	local costs: { number } = {}
 	for i = 1, #goals do
-		costs[i] = if g.known[1 + i] then cost_to(search, 1 + i) else math.huge
+		costs[i] = math.huge
+		for _, search in ipairs(found) do
+			if g.known[1 + i] then
+				costs[i] = math.min(costs[i], cost_to(search, 1 + i))
+			end
+		end
 	end
 	return costs
 end
@@ -2320,7 +2425,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 			best, ticks = path, total
 		end
 	end
-	local search = shortest(g, legs, 1)
+	local search = cheapest(g, legs)
 	for _ = 1, Transports.PLANNED_WALK_SEARCHES do
 		if cost_to(search, 2) == math.huge then
 			break
@@ -2336,7 +2441,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		if not fresh then
 			break
 		end
-		search = shortest(g, legs, 1)
+		search = cheapest(g, legs)
 	end
 	if cost_to(search, 2) ~= math.huge then
 		keep(path_to(search, 2))

@@ -10,6 +10,7 @@ pub const PREFIX: &str = "\u{1e}ACCOUNTS ";
 pub struct Settings {
     pub off: Vec<String>,
     pub house: Vec<String>,
+    pub fairy_ring: String,
 }
 
 pub type Accounts = BTreeMap<String, Settings>;
@@ -49,6 +50,7 @@ mod tests {
         let saved = Settings {
             off: vec!["items".into()],
             house: vec!["glory".into()],
+            fairy_ring: "passage".into(),
         };
         let accounts = Accounts::from([(crate::bank_pin::hash_name("some_name"), saved.clone())]);
         let line = line(&accounts);

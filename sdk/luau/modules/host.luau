@@ -545,6 +545,7 @@ export type ScriptRun = {
 export type AccountSettings = {
 	off: { string },
 	house: { string },
+	fairy_ring: string,
 }
 
 export type ServerTile = {

@@ -325,6 +325,20 @@ impl LoaderApp {
                     }))
             })
             .collect();
+        let (way, shown) = injector::transports::fairy_ring_way(&entry.fairy_ring);
+        let ways = injector::transports::FAIRY_RING_WAYS
+            .iter()
+            .map(|&(id, label)| {
+                let app = cx.entity().downgrade();
+                widgets::Choice::new(label, id == way, move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        crate::script::write(&app.accounts).set_fairy_ring(index, id);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            })
+            .collect();
         div()
             .flex()
             .flex_col()
@@ -333,6 +347,19 @@ impl LoaderApp {
                 "What scripts may use to get around on this account. A script that needs one that is off stops with an error saying so.",
             ))
             .child(div().mt(px(6.0)).child(shared::two_columns(toggles)))
+            .child(
+                div()
+                    .mt(px(6.0))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(theme::LINE_GAP)
+                    .child("Fairy rings:")
+                    .child(widgets::combo("fairy-ring-way", shown, ways)),
+            )
+            .child(widgets::weak(
+                "Scripts take the quickest way when this one can't be used.",
+            ))
     }
 
     fn read_client_name(&mut self) {

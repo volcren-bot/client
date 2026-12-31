@@ -1696,9 +1696,10 @@ Definition:
 export type AccountSettings = {
 	off: { string },
 	house: { string },
+	fairy_ring: string,
 }
 ```
-`off`: transport types the user turned off for the account. `house`: the `House.SAVED` pieces the user says the house has.
+`off`: transport types the user turned off for the account. `house`: the `House.SAVED` pieces the user says the house has. `fairy_ring`: the preferred way to a fairy ring (see `Transports.choose`), empty from a loader without the setting.
 
 ## Host.account_settings
 

@@ -71,6 +71,8 @@ pub struct Entry {
     pub transports_off: Vec<String>,
     #[serde(default)]
     pub house: Vec<String>,
+    #[serde(default)]
+    pub fairy_ring: String,
 }
 
 impl Entry {
@@ -327,6 +329,9 @@ impl Accounts {
                     injector::account::Settings {
                         off: entry.transports_off.clone(),
                         house: entry.house.clone(),
+                        fairy_ring: injector::transports::fairy_ring_way(&entry.fairy_ring)
+                            .0
+                            .to_owned(),
                     },
                 )
             })
@@ -339,6 +344,10 @@ impl Accounts {
 
     pub fn set_transport(&mut self, index: usize, name: &str, on: bool) {
         self.change_saved(index, |entry| toggle(&mut entry.transports_off, name, !on));
+    }
+
+    pub fn set_fairy_ring(&mut self, index: usize, way: &str) {
+        self.change_saved(index, |entry| way.clone_into(&mut entry.fairy_ring));
     }
 
     pub fn set_house_piece(&mut self, index: usize, kind: &str, built: bool) {
@@ -407,6 +416,7 @@ impl Accounts {
             lamp_skill: String::new(),
             transports_off: Vec::new(),
             house: Vec::new(),
+            fairy_ring: String::new(),
         };
         self.entries.push(entry.clone());
         self.working.push(entry);
@@ -1160,12 +1170,17 @@ mod tests {
         let expected = injector::account::Settings {
             off: vec!["items".into()],
             house: vec!["glory".into()],
+            fairy_ring: "ardougne_cloak".into(),
         };
         assert_eq!(
             accounts.settings(),
             injector::account::Accounts::from([("set".to_owned(), expected)])
         );
         assert!(Accounts::locked("no keyring").settings().is_empty());
+
+        let mut accounts = accounts;
+        accounts.entries[0].fairy_ring = "house".into();
+        assert_eq!(accounts.settings()["set"].fairy_ring, "house");
     }
 
     #[test]

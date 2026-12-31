@@ -4588,6 +4588,68 @@ assert(T.choose(home, there) == nil, 'from safety, still no')
     }
 
     #[test]
+    fn fairy_rings_are_reached_the_way_the_account_prefers() {
+        chooser_test(
+            r#"
+local Fairyring = require('@volcren/fairyring')
+local House = require('@volcren/house')
+Fairyring.unlocked = function() return true end
+Fairyring.needs_staff = function() return false end
+local monastery, tower, goal = tile(2607, 3221), tile(3114, 3179), tile(3423, 2000)
+local from = tile(3000, 4500)
+local function ring(at, code)
+    table.insert(stage.rows, row('fairy_rings', '', at, nil, { menu = 'Configure Fairy ring 29495' }))
+    table.insert(stage.rows, row('fairy_rings', code, nil, at))
+end
+stage.rows = {
+    row('teleportation_items', 'Ardougne cloak: Kandarin Monastery', nil, monastery, { items = '13122=1' }),
+    row('teleportation_items', "Necklace of passage: Wizards' Tower", nil, tower, { items = '21146=1', consumable = true }),
+}
+ring(tile(2658, 3230), 'D J P')
+ring(tile(3108, 3149), 'D I S')
+ring(goal, 'D L Q')
+local cloak, necklace = { id = 13122, quantity = 1, slot = 0 }, { id = 21146, quantity = 5, slot = 1 }
+local way = nil
+Host.account_settings = function() return if way then { off = {}, house = {}, fairy_ring = way } else nil end
+local function first(at, to)
+    local c = T.choose(at, to)
+    return c and (c.kind == 'item' and c.spell or c.kind)
+end
+stage.inventory = { cloak, necklace }
+way = 'quickest'
+assert(first(from, goal) == 'Necklace of passage', 'the necklace lands nearest to a ring')
+local quickest = T.costs(from, { goal })[1]
+way = nil
+assert(first(from, goal) == 'Ardougne cloak', 'an account that is not saved prefers the cloak')
+assert(T.costs(from, { goal })[1] > quickest, 'and the costs are those of the way it takes')
+way = 'ardougne_cloak'
+assert(first(monastery, goal) == 'fairy_rings', 'once there, it walks to the ring')
+assert(first(from, tile(3110, 3190)) == 'Necklace of passage', 'a trip without a ring is left alone')
+way = 'passage'
+assert(first(from, goal) == 'Necklace of passage', 'as chosen')
+way = 'ardougne_cloak'
+stage.inventory = { necklace }
+assert(first(from, goal) == 'Necklace of passage', 'without the cloak, the quickest')
+table.insert(stage.rows, row('teleportation_items', 'Teleport to House tablet: Inside the house', nil, tile(1858, 7051), { items = '8013=1', consumable = true }))
+assert(T.FAIRY_RING_WAYS.house == nil and House.seen('fairy_ring') ~= true, 'no ring seen in the house')
+way = 'house'
+assert(first(from, goal) == 'Necklace of passage', 'so the house is no way to one')
+"#,
+        );
+    }
+
+    #[test]
+    fn every_fairy_ring_way_the_loader_offers_is_known_to_the_sdk() {
+        for (id, _) in crate::transports::FAIRY_RING_WAYS {
+            chooser_test(&format!(
+                "assert(T.FAIRY_RING_WAYS['{id}'] or '{id}' == 'house' or '{id}' == 'quickest')"
+            ));
+        }
+        let default = crate::transports::fairy_ring_way("").0;
+        chooser_test(&format!("assert(T.FAIRY_RING_WAY == '{default}')"));
+    }
+
+    #[test]
     fn preferring_the_house_drops_trips_it_can_replace() {
         chooser_test(
             r#"
