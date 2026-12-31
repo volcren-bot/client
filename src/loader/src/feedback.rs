@@ -27,6 +27,7 @@ const MAX_LOG_BYTES: usize = 256 * 1024;
 const MAX_SETTINGS_BYTES: usize = 12 * 1024;
 pub const MAX_DESCRIPTION_CHARS: usize = 2000;
 pub const REFRESH_EVERY: Duration = Duration::from_secs(60);
+const SCORABLE_AFTER: Duration = Duration::from_secs(59 * 60);
 const REDACTED: &str = "[account]";
 pub const CLIENT: &str = "client";
 
@@ -657,6 +658,27 @@ impl Page {
             .children(cards)
     }
 
+    pub fn wants_scorable(&self, session_id: &str, run_time: Duration, now: Instant) -> bool {
+        run_time >= SCORABLE_AFTER && self.scorable(session_id).is_none() && self.stale(now)
+    }
+
+    fn scorable(&self, session_id: &str) -> Option<&RecentSession> {
+        self.sessions
+            .iter()
+            .find(|s| s.session_id == session_id && s.scorable)
+    }
+
+    pub fn render_run_rating(&self, session_id: &str, on_rate: OnRate) -> Option<Stateful<Div>> {
+        let empty = Rating::default();
+        self.scorable(session_id).map(|session| {
+            rating_ui(
+                session,
+                self.ratings.get(session_id).unwrap_or(&empty),
+                on_rate,
+            )
+        })
+    }
+
     fn layout(
         &self,
         intro: &'static str,
@@ -1204,6 +1226,21 @@ mod tests {
         page.finish(Ok(vec![short]), Instant::now());
         assert!(page.rate("a", 10).is_none());
         assert!(page.rating("a").pending.is_none());
+    }
+
+    #[test]
+    fn a_run_asks_whether_it_can_be_rated_from_its_sixtieth_minute_until_it_can() {
+        let mut page = Page::default();
+        let now = Instant::now();
+        assert!(!page.wants_scorable("a", SCORABLE_AFTER - Duration::from_secs(1), now));
+        assert!(page.wants_scorable("a", SCORABLE_AFTER, now));
+        let mut short = session("a", "x", None);
+        short.scorable = false;
+        page.finish(Ok(vec![short]), now);
+        assert!(!page.wants_scorable("a", SCORABLE_AFTER, now));
+        assert!(page.wants_scorable("a", SCORABLE_AFTER, now + REFRESH_EVERY));
+        page.finish(Ok(vec![session("a", "x", None)]), now);
+        assert!(!page.wants_scorable("a", SCORABLE_AFTER, now + REFRESH_EVERY));
     }
 
     #[test]

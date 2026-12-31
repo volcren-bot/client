@@ -3294,6 +3294,7 @@ impl LoaderApp {
                 Event::SessionEnded(result) => match result {
                     Ok(ended) => {
                         self.script_info(format!("Session ended, {} charged for the last minutes.", crate::api::models::credits_label(ended.charged as f64)));
+                        self.feedback.fetched_at = None;
                         if self.auth.me().is_some() {
                             self.api_job(|api| Event::Me(api.me()));
                         }

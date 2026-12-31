@@ -79,7 +79,9 @@ impl LoaderApp {
         }
     }
 
-    fn feedback_rates(cx: &mut Context<Self>) -> impl Fn(&str) -> feedback::OnRate + use<> {
+    pub(super) fn feedback_rates(
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&str) -> feedback::OnRate + use<> {
         let app = cx.entity().downgrade();
         move |session_id| {
             let (app, session_id) = (app.clone(), session_id.to_owned());
@@ -186,7 +188,7 @@ impl LoaderApp {
 }
 
 #[cfg(test)]
-fn session(
+pub(super) fn session(
     id: &str,
     title: &str,
     score: Option<u8>,

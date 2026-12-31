@@ -312,6 +312,7 @@ impl LoaderApp {
                     .flex()
                     .flex_col()
                     .gap(OVERVIEW_GAP)
+                    .children(self.render_run_rating(run_id, cx))
                     .child(self.render_run_overview(run_id))
                     .when(!waiting, |this| {
                         this.child(
@@ -389,6 +390,21 @@ impl LoaderApp {
             .child(body)
             .overflow_y_scrollbar()
             .into_any_element()
+    }
+
+    fn render_run_rating(&mut self, run_id: u64, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.auth.me()?;
+        let run = self.run_by_id(run_id)?;
+        let session_id = run.session_id()?.to_owned();
+        let run_time = run.run_time();
+        if self
+            .feedback
+            .wants_scorable(&session_id, run_time, Instant::now())
+        {
+            self.fetch_sessions();
+        }
+        let on_rate = Self::feedback_rates(cx)(&session_id);
+        self.feedback.render_run_rating(&session_id, on_rate)
     }
 
     fn render_run_overview(&self, run_id: u64) -> Div {
@@ -944,6 +960,18 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                 },
             ]);
         }),
+        ("run-rating", |app| {
+            let id = fakes::add_run(app, Some(Script::idle(false)), true);
+            fakes::on_page(app, id, RunPage::Overview);
+            fakes::rateable(app, id, None);
+        }),
+        ("run-rating-ended", |app| {
+            let id = fakes::add_run(app, Some(Script::idle(false)), true);
+            fakes::on_page(app, id, RunPage::Overview);
+            fakes::rateable(app, id, Some(8));
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.script.as_mut().expect("just added").finish_now();
+        }),
         ("run-loot-tracker", |app| {
             let id = fakes::running(app, RunPage::Overview);
             app.prices
@@ -1350,6 +1378,21 @@ mod fakes {
     pub(super) fn on_page(app: &mut LoaderApp, id: u64, sub: RunPage) {
         app.active_run = Some(id);
         app.page = Page::Run(sub);
+    }
+
+    pub(super) fn rateable(app: &mut LoaderApp, id: u64, score: Option<u8>) {
+        let run = run_in(&mut app.runs, Some(id)).expect("just added");
+        run.started = Instant::now() - Duration::from_secs(5400);
+        app.feedback.finish(
+            Ok(vec![super::super::feedback_page::session(
+                "snapshot-session",
+                "Snapshot script",
+                score,
+                true,
+                false,
+            )]),
+            Instant::now(),
+        );
     }
 
     pub(super) fn running(app: &mut LoaderApp, sub: RunPage) -> u64 {
