@@ -51,6 +51,14 @@ pub mod flag {
     }
 }
 
+const LOCKED_DOORS: [u32; 15] = [
+    1600, 1601, 2154, 2155, 4631, 4632, 4640, 7454, 9563, 17973, 21341, 21400, 55096, 55097, 60228,
+];
+
+pub fn is_locked_door(id: u32) -> bool {
+    LOCKED_DOORS.binary_search(&id).is_ok()
+}
+
 const SETTING_BLOCKED: u8 = 1;
 const SETTING_BRIDGE: u8 = 2;
 const SETTING_HAS_FLOOR: u8 = 0x80;
@@ -321,7 +329,10 @@ impl<T: Cell> WorldCollision<T> {
             if walked < 0 {
                 continue;
             }
-            let Some(def) = defs(loc.id) else { continue };
+            let Some(mut def) = defs(loc.id) else {
+                continue;
+            };
+            def.door &= !is_locked_door(loc.id);
             self.add_loc(
                 walked,
                 base_x + loc.x as i32,
@@ -561,6 +572,37 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_locked_door_stays_a_wall_for_paths() {
+        assert!(LOCKED_DOORS.is_sorted());
+        let settings = Box::new([[[0u8; 64]; 64]; PLANES]);
+        let door = |id: u32, y: u8| Placement {
+            id,
+            x: 5,
+            y,
+            plane: 0,
+            shape: 0,
+            rotation: 2,
+        };
+        let defs = |_: u32| {
+            Some(LocDef {
+                door: true,
+                ..LocDef::default()
+            })
+        };
+        let mut world = WorldCollision::<Movement>::default();
+        world.add_square(region_id(50, 50));
+        world.add_terrain_and_locs(
+            region_id(50, 50),
+            &settings,
+            &[door(1, 5), door(LOCKED_DOORS[0], 7)],
+            &defs,
+        );
+        let opened = |y: i32| world.flags(0, 50 * 64 + 5, 50 * 64 + y).unwrap().opened().0;
+        assert_eq!(opened(5) & flag::WALL_EAST as u16, 0);
+        assert_ne!(opened(7) & flag::WALL_EAST as u16, 0);
     }
 
     #[test]

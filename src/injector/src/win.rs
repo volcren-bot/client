@@ -2165,7 +2165,7 @@ fn map_square_files(regions: &[u32]) -> Vec<[i32; 2]> {
 }
 
 const WORLD_SQUARE_BATCH: usize = 16;
-const WORLD_FORMAT: u64 = 8;
+const WORLD_FORMAT: u64 = 9;
 
 type WorldMovement = Arc<crate::collision::WorldCollision<crate::collision::Movement>>;
 static WORLD: Mutex<Option<(u64, u32, WorldMovement)>> = Mutex::new(None);

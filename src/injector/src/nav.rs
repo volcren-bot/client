@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     Loc,
-    collision::{self, flag, turned, wall_marks},
+    collision::{self, flag, is_locked_door, turned, wall_marks},
     pathfinding::{DIRECTIONS, step_cost, step_open},
     projection::{GAME_OBJECT, WALL},
     scene_graph::mix,
@@ -138,10 +138,11 @@ pub fn scene_locs<'a>(
     request: &Request,
 ) -> (Vec<Door>, Vec<Climbable>) {
     let (mut doors, mut climbables) = (Vec::new(), Vec::new());
-    for loc in locs
-        .iter()
-        .filter(|l| l.clickable && !request.avoid.contains(&(l.id, l.x, l.y, l.plane)))
-    {
+    for loc in locs.iter().filter(|l| {
+        l.clickable
+            && !is_locked_door(l.id as u32)
+            && !request.avoid.contains(&(l.id, l.x, l.y, l.plane))
+    }) {
         let Some((def, text)) = defs(loc.id) else {
             continue;
         };
@@ -927,6 +928,25 @@ mod tests {
         };
         let (doors, _) = scene_locs(&flags, &locs, &lookup_def, &request);
         assert_eq!(doors.len(), 1);
+    }
+
+    #[test]
+    fn a_locked_door_is_no_way_through() {
+        let rows: &[&str] = &["...", ".D.", "..."];
+        let (planes, w, h) = world(&[rows]);
+        let open = def(2, &["Open"]);
+        let found = |id: i32| {
+            let locs = [loc(id, WALL, 1, 1, Some(0), Some(2), true)];
+            let (doors, climbables) = scene_locs(
+                &lookup(&planes, w, h),
+                &locs,
+                &|_| Some(&open),
+                &Request::default(),
+            );
+            (doors.len(), climbables.len())
+        };
+        assert_eq!(found(1), (1, 0));
+        assert_eq!(found(55096), (0, 0));
     }
 
     #[test]
