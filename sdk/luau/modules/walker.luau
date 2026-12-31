@@ -2030,9 +2030,9 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 				break
 			end
 			local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }
-			local used, failed = Transports.travel(here, goal, choices :: any)
+			local used, failed, random = Transports.travel(here, goal, choices :: any)
 			if used then
-				hops += 1
+				hops += if random then 0 else 1
 			elseif failed then
 				failures += 1
 				if failures >= Walker.TRANSPORT_FAILURES then

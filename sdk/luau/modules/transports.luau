@@ -74,6 +74,7 @@ Transports.ATTEMPTS = 3
 Transports.RETRY_PAUSE_MS = 1500
 Transports.ABOARD_NEAR = 15
 Transports.HUB_TIMEOUT_MS = 20000
+Transports.RANDOM_TIMEOUT_MS = 10000
 Transports.RIDE_SLACK_TICKS = 8
 Transports.RIDE_TIMEOUT_MS = 45000
 Transports.RIDE_POLL_MS = 200
@@ -1379,11 +1380,12 @@ type Hub = {
 	label: (name: string) -> string?,
 	object_start: boolean?,
 	gate: (() -> (boolean, string?))?,
+	random: (() -> boolean)?,
 	end_usable: ((m: any, label: string) -> boolean)?,
 	items: ((m: any, label: string) -> string?)?,
 	consumable: boolean?,
 	furniture: string?,
-	go: (m: any, label: string, at: Loc?) -> (boolean, string?, boolean?),
+	go: (m: any, label: string, at: Loc?, random: boolean?) -> (boolean, string?, boolean?),
 }
 
 local function prefers_quick(): boolean
@@ -1471,11 +1473,13 @@ local HUBS: { Hub } = {
 		radius = 6,
 		slack = 12,
 		label = numbered_name,
-		gate = function(): (boolean, string?)
-			local ok = lib("@volcren/diaries").tier("wilderness", "hard") == true
-			return ok, if ok then nil else "the obelisks need the Wilderness hard diary to set a destination"
+		random = function(): boolean
+			return lib("@volcren/diaries").tier("wilderness", "hard") ~= true
 		end,
-		go = function(m: any, label: string): (boolean, string?, boolean?)
+		go = function(m: any, label: string, _at: Loc?, random: boolean?): (boolean, string?, boolean?)
+			if random then
+				return m.activate(), "couldn't activate it and get on the grid", nil
+			end
 			if not m.open() then
 				return false, "the list didn't open", nil
 			end
@@ -1735,6 +1739,7 @@ type Edge = {
 	start: HubStart?,
 	finish: HubEnd?,
 	items: string?,
+	random: boolean?,
 }
 
 local gate_results: { [string]: { ok: boolean, at: number } } = {}
@@ -1820,6 +1825,8 @@ local function add_hub_edges(
 				needs[finish] = need :: string
 			end
 		end
+		local random = hub.random ~= nil and hub.random()
+		local tries = if random then #data.ends else 1
 		for _, start in ipairs(starts) do
 			local from = node(start.rep)
 			local slack = hub.slack + (if House.is_tile(start.rep) then Transports.HOUSE_SLACK_TICKS else 0)
@@ -1832,11 +1839,12 @@ local function add_hub_edges(
 				then
 					add(from, {
 						to = node(finish.tile),
-						cost = finish.duration + slack,
+						cost = (finish.duration + slack) * tries,
 						hub = hub,
 						start = start,
 						finish = finish,
 						items = needs[finish],
+						random = random,
 					})
 				end
 			end
@@ -2382,6 +2390,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		duration = finish.duration,
 		items = first.items or "",
 		consumable = hub.consumable == true,
+		random = first.random == true,
 	}
 	return {
 		kind = hub.kind,
@@ -2624,7 +2633,12 @@ local function walk_near(tile: Host.TransportTile, near: number): boolean
 	)
 end
 
-local function wait_to_land(name: string, to: Host.TransportTile, timeout_ms: number): (boolean, boolean?)
+local function wait_to_land(
+	name: string,
+	to: Host.TransportTile,
+	timeout_ms: number,
+	before: Tile?
+): (boolean, boolean?)
 	if is_house(to) then
 		local House = lib("@volcren/house")
 		if
@@ -2649,7 +2663,7 @@ local function wait_to_land(name: string, to: Host.TransportTile, timeout_ms: nu
 		return true, nil
 	end
 	local Player = lib("@volcren/player")
-	local last = Player.position()
+	local last = before or Player.position()
 	local deadline = time() + timeout_ms
 	while time() < deadline do
 		local now = Player.position()
@@ -2787,7 +2801,8 @@ function Transports.hub(choice: Choice): (boolean, boolean?)
 	elseif not walk_near(from, Transports.DOCK_NEAR) then
 		return fail(id, "couldn't walk to the start"), nil
 	end
-	local ok, went, why, final = pcall(hub.go, lib(hub.module), label, at)
+	local before = if t.random then lib("@volcren/player").position() else nil
+	local ok, went, why, final = pcall(hub.go, lib(hub.module), label, at, t.random)
 	if not ok then
 		return fail(id, tostring(went)), nil
 	end
@@ -2797,7 +2812,12 @@ function Transports.hub(choice: Choice): (boolean, boolean?)
 	end
 	local landed = if is_house(from) and not is_house(to)
 		then wait_to_leave_house(Transports.HUB_TIMEOUT_MS)
-		else wait_to_land(id, to, Transports.HUB_TIMEOUT_MS)
+		else wait_to_land(
+			id,
+			to,
+			if t.random then Transports.RANDOM_TIMEOUT_MS else Transports.HUB_TIMEOUT_MS,
+			before
+		)
 	if not landed then
 		return fail(id, "the trip didn't happen"), nil
 	end
@@ -3964,13 +3984,13 @@ function Transports.use(choice: Choice): boolean
 	return false
 end
 
-function Transports.travel(from: Tile, goal: Tile, options: Options?): (boolean, boolean)
+function Transports.travel(from: Tile, goal: Tile, options: Options?): (boolean, boolean, boolean)
 	if not Transports.ENABLED then
-		return false, false
+		return false, false, false
 	end
 	local choice = Transports.choose(from, goal, options)
 	if choice == nil then
-		return false, false
+		return false, false, false
 	end
 	stepping = options and options.on_step
 	local ok, used = pcall(Transports.use, choice)
@@ -3978,10 +3998,8 @@ function Transports.travel(from: Tile, goal: Tile, options: Options?): (boolean,
 	if not ok then
 		error(used, 0)
 	end
-	if used then
-		return true, false
-	end
-	return false, true
+	local random = (choice.transport :: any).random == true
+	return used, not used, random
 end
 
 return Transports

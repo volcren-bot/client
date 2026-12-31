@@ -153,9 +153,9 @@ local Transports = require("@volcren/transports")
 
 Definition:
 ```luau
-function Transports.travel(from: Tile, goal: Tile, options: Options?): (boolean, boolean)
+function Transports.travel(from: Tile, goal: Tile, options: Options?): (boolean, boolean, boolean)
 ```
-Takes the best transport toward `goal` if one is worth it. Returns whether one was used and whether one failed all its attempts. `options.on_step` is passed to the walks to the transport's start, as `Walker.walk`'s `on_step`. After a failure the caller plans again from where it is: the failed one is out of the new plan, so another way is chosen. `Walker.walk` does this.
+Takes the best transport toward `goal` if one is worth it. Returns whether one was used, whether one failed all its attempts, and whether its landing was random, so the caller has to plan again from wherever that was. `options.on_step` is passed to the walks to the transport's start, as `Walker.walk`'s `on_step`. After a failure the caller plans again from where it is: the failed one is out of the new plan, so another way is chosen. `Walker.walk` does this.
 
 Example:
 ```luau
@@ -404,6 +404,8 @@ function Transports.hub(choice: Choice): boolean
 Takes a trip of one of the networks whose data lists the starts and the ends apart: the quetzals (`quetzals`), spirit trees (`spirit_trees`), the Lovakengj minecarts (`minecarts`), magic mushtrees (`magic_mushtrees`), gnome gliders (`gnome_gliders`), hot air balloons (`hot_air_balloons`) and fairy rings (`fairy_rings`). It walks to the start tile beside the tree, ring or pilot, has the interface module choose the destination by its name, and waits to land. A quetzal trip to the game's last site mostly uses "Last-destination" on Renu instead of the map (see `Transports.whistle` for how often). A quetzal site whose landing site isn't built (`Quetzal.is_built`) is left out. A spirit tree place that is drawn grey (not unlocked), or a mushtree that isn't in the list (not grown), fails the trip. False when it didn't work; `Transports.use` then decides what to do.
 
 The chooser pairs the starts and the ends as it plans, at the end row's duration plus the interface's slack (none for the spirit trees: the trip takes about a tick, so the rows' 3 ticks already cover the list): every start goes to every end not within the network's radius of it (5 tiles; 6 for the gliders and rings, 7 for the balloons). The rows around one tree (within 4 tiles with the same click) are one start. A start or end the player can't use is left out, and the Wilderness follows the rule under `Transports.choose`. A balloon is only used with its log in the inventory (`Balloon.holds_log`), because logs in storage can't be read before a flight; `Transports.BALLOON_STORAGE = true` counts on those too (`Balloon.has_log`). A network can also have a gate of its own: `Fairyring.can_use` for the rings, and Bone Voyage for the mushtrees, whose rows name no quest; the answer is kept for `VALID_FOR_MS`.
+
+**Random landings.** Without the Wilderness hard diary, the Wilderness obelisks (`wilderness_obelisks`) land at any of the six with equal odds. A trip to one of them then costs as many activations as there are obelisks, the average until it comes up, so it is only taken when that beats walking. Landing at another obelisk counts as a trip: the walk plans again from there, and activates again only if that is still the best way.
 
 Example:
 ```luau

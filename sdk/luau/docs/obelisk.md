@@ -1,6 +1,6 @@
 # Obelisk
 
-The Wilderness obelisks: four stones around a 3 x 3 grid; activating one teleports everyone on the grid. A known landing needs "Set Destination" (Wilderness hard diary), a row of the list (group 187 or 947, the generic lists `LISTS` holds, told apart from other menus by `TITLE_TEXT`), then "Teleport to Destination" from the grid; plain "Activate" is random, so the chooser skips the network without the diary. Another player activating first decides for everyone. House obelisks aren't supported.
+The Wilderness obelisks: four stones around a 3 x 3 grid; activating one teleports everyone on the grid. A known landing needs "Set Destination" (Wilderness hard diary), a row of the list (group 187 or 947, the generic lists `LISTS` holds, told apart from other menus by `TITLE_TEXT`), then "Teleport to Destination" from the grid; plain "Activate" picks any of the six at random, the one you stand at included, and the chooser weighs it that way (see `Transports.hub`). Another player activating first decides for everyone. A Tele Block stops you being teleported. House obelisks aren't supported.
 
 ```luau
 local Obelisk = require("@volcren/obelisk")
@@ -18,14 +18,16 @@ Obelisk.TITLE_TEXT = "Select Obelisk destination"
 Obelisk.OBJECT = "Obelisk"
 Obelisk.SET = "Set Destination"
 Obelisk.TELEPORT = "Teleport to Destination"
+Obelisk.ACTIVATE = "Activate"
 Obelisk.RANGE = 8
 Obelisk.OPEN_TIMEOUT_MS = 5000
 Obelisk.CLOSE_TIMEOUT_MS = 3000
 Obelisk.POLL_MS = 50
 Obelisk.SETTLE_MS = { 250, 500 }
 Obelisk.GRID_TIMEOUT_MS = 4000
+Obelisk.START_TIMEOUT_MS = 6000
 ```
-Widget ids of both lists, the title, object name and options, stone search radius in tiles, open/close waits, poll rate, settle after opening, and the walk-back timeout.
+Widget ids of both lists, the title, object name and options, stone search radius in tiles, open/close waits, poll rate, settle after opening, the walk-back timeout, and how long a click may take to activate the stones.
 
 ## Obelisk.Level
 
@@ -134,9 +136,22 @@ Definition:
 ```luau
 function Obelisk.teleport(): boolean
 ```
-Uses "Teleport to Destination" on the nearest stone, then walks back to the grid centre if the click walked you off. True when you end on the grid; false when fewer than four stones are in range. The trip follows a few seconds later.
+Uses "Teleport to Destination" on the nearest stone, waits until the stones are active (they stop offering the option; walking sooner would cancel the click), then walks back to the grid centre if the click walked you off. True when you end on the grid or have already been teleported; false when fewer than four stones are in range or they didn't activate. The trip follows a few seconds later.
 
 Example:
 ```luau
 print(Obelisk.teleport())
+```
+
+## Obelisk.activate
+
+Definition:
+```luau
+function Obelisk.activate(): boolean
+```
+The same with "Activate", for a random landing.
+
+Example:
+```luau
+print(Obelisk.activate())
 ```

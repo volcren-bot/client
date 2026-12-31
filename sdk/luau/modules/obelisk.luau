@@ -30,12 +30,14 @@ Obelisk.TITLE_TEXT = "Select Obelisk destination"
 Obelisk.OBJECT = "Obelisk"
 Obelisk.SET = "Set Destination"
 Obelisk.TELEPORT = "Teleport to Destination"
+Obelisk.ACTIVATE = "Activate"
 Obelisk.RANGE = 8
 Obelisk.OPEN_TIMEOUT_MS = 5000
 Obelisk.CLOSE_TIMEOUT_MS = 3000
 Obelisk.POLL_MS = 50
 Obelisk.SETTLE_MS = { 250, 500 }
 Obelisk.GRID_TIMEOUT_MS = 4000
+Obelisk.START_TIMEOUT_MS = 6000
 
 export type Level =
 	"Level 13 Wilderness"
@@ -174,21 +176,55 @@ function Obelisk.on_grid(): boolean
 	return here.x > x1 and here.x < x2 and here.y > y1 and here.y < y2
 end
 
-function Obelisk.teleport(): boolean
-	local stones = Obelisk.stones()
-	if #stones < 4 or not Objects.interact(stones[1], Obelisk.TELEPORT) then
-		return false
+local function offered(option: string): boolean
+	local ids: { number } = {}
+	for _, stone in ipairs(Obelisk.stones()) do
+		table.insert(ids, stone.id)
 	end
-	if Obelisk.on_grid() then
-		return true
+	for _, view in ipairs(Host.loc_shown(ids) or {}) do
+		for _, action in ipairs(view.actions) do
+			if action == option then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function start(option: string): boolean
+	local stones = Obelisk.stones()
+	if #stones < 4 then
+		return false
 	end
 	local x, y = 0, 0
 	for _, stone in ipairs(stones) do
 		x += stone.x
 		y += stone.y
 	end
-	Walker.walk_tile({ x = x // #stones, y = y // #stones }, Obelisk.GRID_TIMEOUT_MS)
-	return Obelisk.on_grid()
+	local centre = { x = x // #stones, y = y // #stones }
+	if not Objects.interact(stones[1], option) then
+		return false
+	end
+	local started = Widgets.wait_for(function(): boolean
+		return not offered(option)
+	end, Obelisk.START_TIMEOUT_MS, Obelisk.POLL_MS)
+	if not started then
+		return false
+	end
+	if not Obelisk.on_grid() then
+		Walker.walk_tile(centre, Obelisk.GRID_TIMEOUT_MS)
+	end
+	local here = Player.position()
+	local left = here ~= nil and Walker.distance(here, centre) > Obelisk.RANGE
+	return left or Obelisk.on_grid()
+end
+
+function Obelisk.teleport(): boolean
+	return start(Obelisk.TELEPORT)
+end
+
+function Obelisk.activate(): boolean
+	return start(Obelisk.ACTIVATE)
 end
 
 return Obelisk

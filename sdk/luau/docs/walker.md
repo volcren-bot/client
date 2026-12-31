@@ -269,7 +269,7 @@ function Walker.walk(to: Tile, options: WalkOptions?): boolean
 ```
 Walks to a tile on any plane, using transports, doors, ladders, stairs and agility shortcuts. Returns `false` when it times out, is stopped, can't plan, or stops getting closer. `Walker.DEBUG = true` logs each step.
 
-**A goal with no way raises `no way from ... to ...`** (stopping the script unless caught with `pcall`): before moving, it takes usable transports (`Transports.travel`, up to `Walker.TRANSPORT_HOPS`), then asks `Transports.walkable`, and tries `climb_toward` once when the goal is on another plane (up only within `CLIMB_UP_RANGE` tiles of the goal: a ladder far away leads to some other building's upper floor). With `transports = false` or `straight` it skips all that and returns `false` instead.
+**A goal with no way raises `no way from ... to ...`** (stopping the script unless caught with `pcall`): before moving, it takes usable transports (`Transports.travel`, up to `Walker.TRANSPORT_HOPS`, random obelisk landings not counted), then asks `Transports.walkable`, and tries `climb_toward` once when the goal is on another plane (up only within `CLIMB_UP_RANGE` tiles of the goal: a ladder far away leads to some other building's upper floor). With `transports = false` or `straight` it skips all that and returns `false` instead.
 
 **A walk from safety into the Wilderness raises `won't walk ... into the Wilderness`** unless `options.wilderness` (default `Transports.WILDERNESS`, false) is on. Transports are tried first, so a trip that lands inside, like a ring of dueling to Ferox Enclave, still works; only the walk is refused. Scripts that fight or travel in the Wilderness turn it on for those walks.
 

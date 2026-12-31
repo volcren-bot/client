@@ -4554,21 +4554,35 @@ assert(T.choose(home, far) == nil, 'and so can the user')
     }
 
     #[test]
-    fn obelisks_need_the_diary_and_the_wilderness() {
+    fn obelisks_are_random_without_the_diary_and_only_start_in_the_wilderness() {
         chooser_test(
             r#"
 local Diaries = require('@volcren/diaries')
-local here, there = tile(3156, 3620), tile(3307, 3916)
-local start = row('wilderness_obelisks', '', tile(3155, 3620), nil, { menu = 'Activate Obelisk 14829' })
-stage.rows = { start, row('wilderness_obelisks', '6: Level 50 Wilderness', nil, there) }
+local Obelisk = require('@volcren/obelisk')
+local here, near, there = tile(3156, 3620), tile(3227, 3667), tile(3307, 3916)
+stage.rows = { row('wilderness_obelisks', '', tile(3155, 3620), nil, { menu = 'Activate Obelisk 14829' }) }
+for i, at in { here, near, tile(3035, 3732), tile(3106, 3794), tile(2980, 3866), there } do
+    table.insert(stage.rows, row('wilderness_obelisks', `{i}: Obelisk {i}`, nil, at))
+end
 local hard = false
 Diaries.tier = function() return hard end
-assert(T.choose(here, there) == nil, 'without the diary the landing is random')
-hard = true
-T.VALID_FOR_MS = -1
 local c = T.choose(here, there)
-assert(c and c.kind == 'wilderness_obelisks' and c.transport.label == 'Level 50 Wilderness', 'with it, a trip')
+assert(c and c.transport.label == 'Obelisk 6' and c.transport.random, 'far enough to be worth trying until it lands')
+local tried = c.ticks
+assert(T.choose(here, near) == nil, 'six tries on average cost more than a short walk')
 assert(T.choose(home, there) == nil, 'from safety, no')
+local activated, landing = 0, tile(3035, 3732)
+Obelisk.activate = function() activated += 1 Player.position = function() return landing end return true end
+Player.position = function() return here end
+T.settle = function() end
+local used, failed, random = T.travel(here, there)
+assert(used and not failed and random and activated == 1, 'landing at another obelisk is a trip, to plan again from')
+hard = true
+c = T.choose(here, there)
+assert(c and not c.transport.random and tried > c.ticks * 5, 'with the diary, one sure trip')
+c = T.choose(here, near)
+assert(c and c.transport.label == 'Obelisk 2', 'which is worth it for less')
+assert(T.choose(home, there) == nil, 'from safety, still no')
 "#,
         );
     }
