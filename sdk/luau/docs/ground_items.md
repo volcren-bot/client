@@ -283,10 +283,10 @@ end
 Definition:
 
 ```luau
-function GroundItems.take_pile(tile: Tile): (number, string?)
+function GroundItems.take_pile(tile: Tile, wanted: ((GroundItem) -> boolean)?): (number, string?)
 ```
 
-Clears the tile by repeatedly left-clicking its pile, taking whatever the game puts on top, with no right-click menu. Re-hovers only when the top entry isn't Take on a pile item, waits for each item to leave, then pauses `PILE_REACTION_MS`. Returns the count taken and nil when the tile is empty, `"full"` when the top item doesn't `fit`, or `"failed"` when it can't hover, the left click isn't Take, or `PILE_ATTEMPTS` clicks took nothing. For only some items, `interact` each with "Take".
+Clears the tile by repeatedly left-clicking its pile, taking whatever the game puts on top, with no right-click menu. Re-hovers only when the top entry isn't Take on a pile item, waits for each item to leave, then pauses `PILE_REACTION_MS`. Returns the count taken and nil when the tile is empty, `"full"` when the top item doesn't `fit`, or `"failed"` when it can't hover, the left click isn't Take, or `PILE_ATTEMPTS` clicks took nothing. For only some items, `interact` each with "Take". With `wanted`, it stops with `"unwanted"` once the left click would take an item `wanted` turns down; take what is left with [GroundItems.interact](#grounditemsinteract).
 
 Example:
 

@@ -240,7 +240,7 @@ local function left_click_item(pile: { GroundItem }): GroundItem?
 	return nil
 end
 
-function GroundItems.take_pile(tile: Tile): (number, string?)
+function GroundItems.take_pile(tile: Tile, wanted: ((GroundItem) -> boolean)?): (number, string?)
 	local taken, misses = 0, 0
 	while true do
 		local pile = pile_at(tile)
@@ -257,6 +257,9 @@ function GroundItems.take_pile(tile: Tile): (number, string?)
 		if item == nil then
 			Log.log("GroundItems", `the left click on the pile at {tile.x},{tile.y} isn't Take`)
 			return taken, "failed"
+		end
+		if wanted and not wanted(item) then
+			return taken, "unwanted"
 		end
 		if not GroundItems.fits(item) then
 			return taken, "full"
