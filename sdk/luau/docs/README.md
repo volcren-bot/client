@@ -120,6 +120,7 @@
 - [Chartering](chartering.md)
 - [Depositbox](depositbox.md)
 - [Fairyring](fairyring.md)
+- [FarmingTools](farming_tools.md)
 - [Gnomeglider](gnomeglider.md)
 - [Grandexchange](grandexchange.md)
 - [Gravestone](gravestone.md)
