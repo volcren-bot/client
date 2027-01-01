@@ -671,8 +671,8 @@ function Walker.click_tile(tile: Tile): boolean
 	return walked
 end
 
-function Walker.tap_tile(tile: Tile): boolean
-	local ok = click_projected(tile, nil, false, nil, true)
+function Walker.tap_tile(tile: Tile, menu: boolean?): boolean
+	local ok = click_projected(tile, nil, menu == true, nil, true)
 	return ok
 end
 
@@ -1045,13 +1045,63 @@ local function project_quads(tiles: { NavTile }, here: NavTile): { [number]: Geo
 	end
 	local screen = if #points > 0 then Projection.points(points) else nil
 	for n, i in ipairs(wanted) do
-		local c = if screen then screen[n * 4 - 3] else nil
-		if c then
-			local corners = screen :: { Geometry.Point }
-			quads[i] = Geometry.Quad.new(c, corners[n * 4 - 2], corners[n * 4 - 1], corners[n * 4])
+		local corners = (screen or {}) :: { [number]: Geometry.Point? }
+		local a, b, c, d = corners[n * 4 - 3], corners[n * 4 - 2], corners[n * 4 - 1], corners[n * 4]
+		if a and b and c and d then
+			quads[i] = Geometry.Quad.new(a, b, c, d)
 		end
 	end
 	return quads
+end
+
+local function behind_ground(
+	tiles: { NavTile },
+	quads: { [number]: Geometry.Quad },
+	here: NavTile
+): { [number]: boolean }
+	local hidden: { [number]: boolean } = {}
+	local camera, base = game_state().camera, Projection.base()
+	if camera == nil or base == nil then
+		return hidden
+	end
+	local between: { NavTile } = {}
+	local index: { [string]: number } = {}
+	local in_front: { [number]: { number } } = {}
+	for n in quads do
+		local t = tiles[n]
+		local x, y = tile_centre(t, base.x, base.y)
+		local dx, dy = camera.x - x, camera.y - y
+		local steps = math.ceil(math.max(math.abs(dx), math.abs(dy)) * 2 / Projection.TILE)
+		local front: { number } = {}
+		for step = 1, steps do
+			local at: NavTile = {
+				x = base.x + (x + dx * step / steps) // Projection.TILE,
+				y = base.y + (y + dy * step / steps) // Projection.TILE,
+				plane = t.plane,
+			}
+			if at.x ~= t.x or at.y ~= t.y then
+				local key = `{at.x},{at.y}`
+				if index[key] == nil then
+					table.insert(between, at)
+					index[key] = #between
+				end
+				table.insert(front, index[key])
+			end
+		end
+		in_front[n] = front
+	end
+	local covers = project_quads(between, here)
+	for n, quad in quads do
+		local centre = Geometry.Quad.mean(quad)
+		for _, i in ipairs(in_front[n]) do
+			local cover = covers[i]
+			if cover and Geometry.Quad.contains(cover, centre) then
+				hidden[n] = true
+				break
+			end
+		end
+	end
+	return hidden
 end
 
 type Nearby = { tile: NavTile, along: number }
@@ -1726,9 +1776,12 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				local function look()
 					shown_at, shown_without_windows = {}, {}
 					local panels = Toplevel.panel_blockers()
-					for n, quad in project_quads(table.move(p.tiles, from, last, 1, {}), here) do
-						shown_at[from + n - 1] = quad_on_screen(quad, view, blockers)
-						shown_without_windows[from + n - 1] = quad_on_screen(quad, view, panels)
+					local stretch = table.move(p.tiles, from, last, 1, {} :: { NavTile })
+					local quads = project_quads(stretch, here)
+					local hidden = behind_ground(stretch, quads, here)
+					for n, quad in quads do
+						shown_at[from + n - 1] = not hidden[n] and quad_on_screen(quad, view, blockers)
+						shown_without_windows[from + n - 1] = not hidden[n] and quad_on_screen(quad, view, panels)
 					end
 				end
 				local origin: Tile = if server and server.plane == here.plane then server :: Tile else here
@@ -1762,6 +1815,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				local function nearby(): { Nearby }
 					local tiles, along = beside_path(p.tiles, from, last)
 					local quads = project_quads(tiles, here)
+					local hidden = behind_ground(tiles, quads, here)
 					local found: { Nearby } = {}
 					for n, t in ipairs(tiles) do
 						if #found >= Walker.MINIMAP_AFTER - misses then
@@ -1770,6 +1824,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						local quad = quads[n]
 						if
 							quad
+							and not hidden[n]
 							and quad_on_screen(quad, view, blockers)
 							and not (moving and Walker.distance(t, here) <= Walker.SETTLE_TILES)
 							and reaches(t, along[n])
