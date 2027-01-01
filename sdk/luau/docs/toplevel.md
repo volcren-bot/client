@@ -102,6 +102,23 @@ Example:
 Toplevel.escape_clear()
 ```
 
+## Toplevel.wait_reopen
+
+Definition:
+```luau
+function Toplevel.wait_reopen()
+```
+Waits until a full server tick has passed since `close` or `escape_clear` last closed something; returns at once when it already has. Call it before a click that opens an interface: when the close and the click reach the server in the same tick, the close is applied last, so the new interface never opens or shuts again at once.
+
+Example:
+```luau
+local Inventory = require("@volcren/inventory")
+
+Toplevel.escape_clear()
+Toplevel.wait_reopen()
+Inventory.interact("Huntsman's kit", "View")
+```
+
 ## Toplevel.has_interface
 
 Definition:

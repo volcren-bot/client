@@ -118,6 +118,8 @@ local ESC_TO_CLOSE_VARBIT = 4681
 local CLOSE_POLL_MS = 100
 local CLOSE_TIMEOUT_MS = 1800
 local CLOSE_CLEAR_MS = 600
+local REOPEN_GAP_MS = { 620, 800 }
+local last_closed_at = -math.huge
 
 local function wait_for(closed: () -> boolean, timeout_ms: number): boolean
 	local waited = 0
@@ -125,10 +127,19 @@ local function wait_for(closed: () -> boolean, timeout_ms: number): boolean
 		sleep(CLOSE_POLL_MS)
 		waited += CLOSE_POLL_MS
 		if closed() then
+			last_closed_at = Host.time()
 			return true
 		end
 	end
 	return false
+end
+
+function Toplevel.wait_reopen()
+	local gap = Random.range(REOPEN_GAP_MS[1], REOPEN_GAP_MS[2])
+	local left = last_closed_at + gap - Host.time()
+	if left > 0 then
+		sleep(left)
+	end
 end
 
 Toplevel.ESCAPE_TRIES = 3

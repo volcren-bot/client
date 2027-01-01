@@ -2,7 +2,7 @@
 
 The huntsman's kit (item 29309) and its interface (group 871, "View" on the kit): stored items on the right, Fill and Empty buttons, and the inventory left in place beside it. The kit holds up to 32 kinds of hunter gear (traps, nets, jars, the guild hunter outfit and more), never whistles, coins, pouches or chinchompas. Items come out stacked: 50 box traps take one inventory slot.
 
-The contents are item container 855, which the client only fills while the interface is open and clears when it closes, so `items` needs the kit open. `last_seen` keeps the last contents read in this script for deciding what to take without opening it again.
+The contents are item container 855, which the client only fills while the interface is open and clears when it closes, so `items` needs the kit open. An empty kit has no container even while it is open, so a missing container counts as empty only once the grid is drawn with nothing but `EMPTY_SLOT` fillers; until then the contents haven't arrived. `last_seen` keeps the last contents read in this script for deciding what to take without opening it again.
 
 ```luau
 local HuntsmansKit = require("@volcren/huntsmans_kit")
@@ -79,7 +79,7 @@ Definition:
 ```luau
 function HuntsmansKit.items(): { Stored }?
 ```
-The kit's contents with names, in kit order. Nil while the interface is closed.
+The kit's contents with names, in kit order; an empty list when the kit is empty. Nil while the interface is closed or its contents haven't arrived.
 
 ## HuntsmansKit.last_seen
 
@@ -111,7 +111,7 @@ Definition:
 ```luau
 function HuntsmansKit.open(): boolean
 ```
-Uses "View" on the kit in the inventory and waits for its contents. True once open, also if it already was.
+Uses "View" on the kit in the inventory, after [Toplevel.wait_reopen](toplevel.md#toplevelwait_reopen), and waits for its contents, also when it is already open. True once they can be read, for an empty kit too.
 
 ## HuntsmansKit.close
 

@@ -97,11 +97,21 @@ function HuntsmansKit.is_open(): boolean
 	return Toplevel.is_open(HuntsmansKit.GROUP)
 end
 
+local function shows_empty_grid(): boolean
+	local cells = widget_children(HuntsmansKit.GROUP, HuntsmansKit.ITEMS) or {}
+	for _, cell in ipairs(cells) do
+		if cell.item_id ~= HuntsmansKit.EMPTY_SLOT then
+			return false
+		end
+	end
+	return #cells > 0
+end
+
 function HuntsmansKit.items(): { Stored }?
 	if not HuntsmansKit.is_open() then
 		return nil
 	end
-	local slots = Host.item_container(HuntsmansKit.CONTAINER)
+	local slots = Host.item_container(HuntsmansKit.CONTAINER) or (if shows_empty_grid() then {} else nil)
 	if slots == nil then
 		return nil
 	end
@@ -143,11 +153,11 @@ function HuntsmansKit.quantity(item: Item): number?
 end
 
 function HuntsmansKit.open(): boolean
-	if HuntsmansKit.is_open() then
-		return true
-	end
-	if not Inventory.interact(HuntsmansKit.ID, HuntsmansKit.OPTION) then
-		return false
+	if not HuntsmansKit.is_open() then
+		Toplevel.wait_reopen()
+		if not Inventory.interact(HuntsmansKit.ID, HuntsmansKit.OPTION) then
+			return false
+		end
 	end
 	return Widgets.wait_within(function(): boolean
 		return HuntsmansKit.items() ~= nil
