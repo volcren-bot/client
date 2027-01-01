@@ -1339,6 +1339,35 @@ type Using = {
 	landing: NavTile?,
 }
 
+local function stuck_state(aimed: Tile?): string
+	local function at(t: { x: number, y: number }?): string
+		return if t then `{t.x}, {t.y}` else "none"
+	end
+	local last = Minimenu.clicked()
+	local click = "none"
+	if last then
+		local label = string.gsub(`{last.entry.option} {last.entry.target}`, "<[^>]+>", "")
+		click = `"{label}" on {at(last.entry)} with the mouse at {at(last)}`
+	end
+	local open: { string } = {}
+	for _, interface in ipairs(Toplevel.interfaces() or {}) do
+		table.insert(open, tostring(interface.group))
+	end
+	local target = Player.attacking()
+	local parts = {
+		`aimed at {at(aimed)}`,
+		`last click {click}`,
+		`mouse now at {at(Mouse.position())}`,
+		`walk flag {at(Player.destination())}`,
+		`menu open {Minimenu.is_open()}`,
+		`interfaces {if #open > 0 then table.concat(open, ", ") else "none"}`,
+		`animation {Player.animation() or "unknown"}`,
+		`attacking {if target then target.name else "nothing"}`,
+		`attacked {Player.is_attacked()}`,
+	}
+	return `state when stuck: {table.concat(parts, "; ")}`
+end
+
 local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	local Objects = lazy("@volcren/objects")
 	local Clickbox = lazy("@volcren/clickbox")
@@ -1466,6 +1495,8 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			"Walker",
 			`couldn't get closer to {to.x}, {to.y} than {Walker.distance(here, to)} tiles: {why}; drawn at {here.x}, {here.y}, server at {server_at}; the plan from {from} has {#p.tiles} tiles and {#p.actions} actions, {reaches} and ends at {ends}`
 		)
+		local read, state = pcall(stuck_state, if clicked_at then clicked_tile_at else nil)
+		Log.log("Walker", if read then state else `couldn't read the state when stuck: {state}`)
 	end
 
 	local function failed(a: NavAction, why: string)
