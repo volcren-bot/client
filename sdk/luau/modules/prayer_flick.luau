@@ -339,6 +339,7 @@ local function count_miss(active: boolean)
 	if S.misses >= PrayerFlick.MAX_MISSES then
 		S.misses = 0
 		if S.tried < #PrayerFlick.OFFSETS_MS then
+			S.misses = 1
 			S.tried += 1
 			S.offset = S.offset % #PrayerFlick.OFFSETS_MS + 1
 			Log.log(TAG, `The clicks miss their tick: flicking {PrayerFlick.OFFSETS_MS[S.offset]} ms later in it`)
