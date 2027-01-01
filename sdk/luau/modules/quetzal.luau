@@ -749,7 +749,15 @@ local function take_meat(picks: Picks): (Stash?, string?)
 	return stash, nil
 end
 
+function Quetzal.at_guild(): boolean
+	local me = Walker.position()
+	return me ~= nil and Walker.distance(me, Quetzal.PITRI.tile) <= Quetzal.GUILD_RADIUS
+end
+
 local function fly_to_guild(): boolean
+	if Quetzal.at_guild() then
+		return true
+	end
 	if (Quetzal.charges(true) or 0) < 1 then
 		return false
 	end
@@ -762,10 +770,7 @@ local function fly_to_guild(): boolean
 		Quetzal.close()
 		return false
 	end
-	return Widgets.wait_within(function(): boolean
-		local me = Walker.position()
-		return me ~= nil and Walker.distance(me, Quetzal.PITRI.tile) <= Quetzal.GUILD_RADIUS
-	end, Quetzal.LAND_TIMEOUT_MS, Quetzal.POLL_MS)
+	return Widgets.wait_within(Quetzal.at_guild, Quetzal.LAND_TIMEOUT_MS, Quetzal.POLL_MS)
 end
 
 local function walk_to(tile: Host.NavTile, what: string): (boolean, string?)
@@ -840,20 +845,29 @@ local function restore(stash: Stash?, picks: Picks, at_guild: boolean)
 	end
 end
 
+local function charges_short(capacity: Capacity): number
+	return capacity.max - (Quetzal.charges(true) or 0) - meat_charges(unnoted_meat())
+end
+
 function Quetzal.recharge(): (boolean, string?)
 	local whistle, capacity = Quetzal.whistle()
 	if whistle == nil or capacity == nil then
 		return false, "no whistle that takes charges is held"
 	end
-	local needed = capacity.max - (Quetzal.charges(true) or 0) - meat_charges(unnoted_meat())
 	Log.log("Quetzal", `Recharging the {whistle}`)
 	local stash: Stash? = nil
 	local picks: Picks = {}
-	if needed > 0 then
+	if charges_short(capacity) > 0 then
+		if Bankmain.nearest() == nil and fly_to_guild() then
+			local walked, why = walk_to(Quetzal.GUILD_BANK, "the Hunter Guild's bank")
+			if not walked then
+				return false, why
+			end
+		end
 		if not Bankmain.open(nil, WALK) then
 			return false, "couldn't open a bank"
 		end
-		picks = meat_picks(needed)
+		picks = meat_picks(charges_short(capacity))
 		local why: string? = nil
 		if #picks > 0 then
 			stash, why = take_meat(picks)

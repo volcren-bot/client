@@ -2335,6 +2335,55 @@ local function cheapest(g: Graph, legs: Legs): Search
 	return if other ~= nil and cost_to(other, 2) < cost_to(found[1], 2) then other else found[1]
 end
 
+local function remember_leg(legs: Legs, u: number, v: number, ticks: number | false)
+	local row = legs[u]
+	if row == nil then
+		row = {}
+		legs[u] = row
+	end
+	row[v] = ticks
+end
+
+local function plan_leg(g: Graph, legs: Legs, u: number, v: number, opts: Options): boolean
+	local row = legs[u]
+	if row ~= nil and row[v] ~= nil then
+		return false
+	end
+	local ticks: number? = nil
+	if walk_ticks(g, u, v) ~= math.huge then
+		local a, b = g.nodes[u], g.nodes[v]
+		ticks = planned_walk_ticks(a, b, opts) or climbing_walk_ticks(a, b, opts)
+	end
+	remember_leg(legs, u, v, ticks or false)
+	return true
+end
+
+local function plan_path(g: Graph, legs: Legs, path: { Step }, opts: Options): boolean
+	local fresh = false
+	for _, step in ipairs(path) do
+		if not step.edge and plan_leg(g, legs, step.from, step.to, opts) then
+			fresh = true
+		end
+	end
+	return fresh
+end
+
+local function nearest_path(g: Graph, found: { Search }, goals: number): { Step }?
+	local best: { Step }? = nil
+	local best_cost = math.huge
+	for n = 2, 1 + goals do
+		if g.known[n] then
+			for _, search in ipairs(found) do
+				local cost = cost_to(search, n)
+				if cost < best_cost then
+					best, best_cost = path_to(search, n), cost
+				end
+			end
+		end
+	end
+	return best
+end
+
 function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { number }
 	local House = lib("@volcren/house")
 	local inside = House.inside()
@@ -2342,8 +2391,17 @@ function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { num
 		House.survey()
 		from = House.TILE
 	end
-	local g = build_graph(from, goals, options or {}, inside)
-	local found = searches(g, {}, #goals)
+	local opts: Options = options or {}
+	local g = build_graph(from, goals, opts, inside)
+	local legs: Legs = {}
+	local found: { Search } = searches(g, legs, #goals)
+	for _ = 1, Transports.PLANNED_WALK_SEARCHES do
+		local path = nearest_path(g, found, #goals)
+		if path == nil or not plan_path(g, legs, path, opts) then
+			break
+		end
+		found = searches(g, legs, #goals)
+	end
 	local costs: { number } = {}
 	for i = 1, #goals do
 		costs[i] = math.huge
@@ -2369,33 +2427,11 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 	end
 	local plane = goal.plane or from.plane or 0
 	local g = build_graph(from, { { x = goal.x, y = goal.y, plane = plane } }, opts, inside)
-	local nodes = g.nodes
 	local legs: Legs = {}
-	local function remember(u: number, v: number, ticks: number | false)
-		local row = legs[u]
-		if row == nil then
-			row = {}
-			legs[u] = row
-		end
-		row[v] = ticks
-	end
 	local function walked(u: number, v: number): number
 		local row = legs[u]
 		local ticks = if row ~= nil then row[v] else nil
 		return if ticks then ticks else walk_ticks(g, u, v)
-	end
-	local function plan(u: number, v: number): boolean
-		local row = legs[u]
-		if row ~= nil and row[v] ~= nil then
-			return false
-		end
-		local a, b = nodes[u], nodes[v]
-		local ticks = if walk_ticks(g, u, v) == math.huge then nil else planned_walk_ticks(a, b, opts)
-		if ticks == nil and walk_ticks(g, u, v) ~= math.huge then
-			ticks = climbing_walk_ticks(a, b, opts)
-		end
-		remember(u, v, ticks or false)
-		return true
 	end
 
 	local base = walk_ticks(g, 1, 2)
@@ -2406,7 +2442,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		then climbing_walk_ticks(from, goal, opts)
 		else nil
 	local direct = planned or climbing or base
-	remember(1, 2, if planned ~= nil or climbing ~= nil then direct else false)
+	remember_leg(legs, 1, 2, if planned ~= nil or climbing ~= nil then direct else false)
 
 	local best: { Step }? = nil
 	local ticks = math.huge
@@ -2417,7 +2453,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 			if edge then
 				total += edge.cost
 			else
-				plan(step.from, step.to)
+				plan_leg(g, legs, step.from, step.to, opts)
 				total += walked(step.from, step.to)
 			end
 		end
@@ -2431,12 +2467,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 			break
 		end
 		local path = path_to(search, 2)
-		local fresh = false
-		for _, step in ipairs(path) do
-			if not step.edge and plan(step.from, step.to) then
-				fresh = true
-			end
-		end
+		local fresh = plan_path(g, legs, path, opts)
 		keep(path)
 		if not fresh then
 			break
@@ -3810,7 +3841,8 @@ function Transports.whistle(choice: Choice): (boolean, boolean?)
 			return true, nil
 		end
 		Log.log("Transports", `{t.name}: no recharge ({why or "unknown"}), flying on what's left`)
-		if within(lib("@volcren/player").position(), to, Transports.ARRIVED_NEAR) then
+		local at_goal = label == Quetzal.Site.HunterGuild and Quetzal.at_guild()
+		if at_goal or within(lib("@volcren/player").position(), to, Transports.ARRIVED_NEAR) then
 			return true, nil
 		end
 	end

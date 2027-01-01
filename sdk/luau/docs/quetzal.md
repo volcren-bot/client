@@ -12,7 +12,7 @@ Six sites (`BUILDABLE`) must be built before a quetzal lands there, from Renu or
 
 The client never receives the whistle's charges except as chat lines ("Your quetzal whistle has N charges remaining." after every flight or "Check", "Your whistle has no charges." when empty), so `Quetzal.charges` reads and tracks them from chat. "Last-destination" flies to the site in varbit 9950 (1 is the map's first marker), so it survives manual flights and restarts.
 
-Every whistle flight the walker takes recharges first when `recharge_due` says so (`Transports.whistle`), so no script handles charges itself. The recharge point is picked once per whistle and recharge: the basic whistle recharges at 2 charges 40% of the time, the enhanced at 2 to 5 and the perfected at 5 to 10 (`Biometrics.random_mode_integer`, so most often the low end), and all of them on the last charge. The imbued perfected whistle has no charges to track. The meat comes from the nearest bank, before the trip to Soar Leader Pitri, so the last charge flies to the Hunter Guild; an empty whistle walks there.
+Every whistle flight the walker takes recharges first when `recharge_due` says so (`Transports.whistle`), so no script handles charges itself. The recharge point is picked once per whistle and recharge: the basic whistle recharges at 2 charges 40% of the time, the enhanced at 2 to 5 and the perfected at 5 to 10 (`Biometrics.random_mode_integer`, so most often the low end), and all of them on the last charge. The imbued perfected whistle has no charges to track. With no bank in reach around the player, a whistle with a charge left flies to the Hunter Guild first and takes the meat from the guild's own bank, so it never travels to another bank only to fly to the guild afterwards. Next to a bank the meat comes from there before the flight, and an empty whistle gets it from the quickest bank to get to.
 
 ## Constants
 
@@ -317,13 +317,28 @@ if Quetzal.recharge_due() then
 end
 ```
 
+## Quetzal.at_guild
+
+Definition:
+```luau
+function Quetzal.at_guild(): boolean
+```
+Whether the player is within `GUILD_RADIUS` tiles of Soar Leader Pitri, which counts as having landed at the Hunter Guild.
+
+Example:
+```luau
+if Quetzal.at_guild() then
+	print("at the Hunter Guild")
+end
+```
+
 ## Quetzal.recharge
 
 Definition:
 ```luau
 function Quetzal.recharge(): (boolean, string?)
 ```
-Fills the whistle up at Soar Leader Pitri. Unnoted meat already held counts first; the rest is withdrawn at the nearest bank, most charges per item first, with one more item when that falls short. When the meat needs more slots than are free, everything but the whistle is deposited first and noted. Then it flies to the Hunter Guild while a charge is left, walks to Pitri and uses `Recharge-whistle`. Afterwards the guild's bank, walked to because a teleport to another bank can look a tick or two quicker, takes back withdrawn meat Pitri didn't use and gives back what was deposited, noted items as notes. Items are withdrawn in their old slot order, a run of the same item in one withdrawal, so the bank fills the slots as they were; `InventoryLayout.reorder` then fixes any left out of place (around a slot that was empty). Walks never use the whistle. Raises when the deposited items can't be taken back. False and the reason when no bank opens, the bank has no meat (`recharge_due` is false from then on), the walk fails or Pitri takes nothing.
+Fills the whistle up at Soar Leader Pitri. Unnoted meat already held counts first; the rest is withdrawn at a bank, most charges per item first, with one more item when that falls short. When the meat needs more slots than are free, everything but the whistle is deposited first and noted. The bank is one already in reach around the player, else the guild's after flying there, else with no charge left the quickest to get to. Then it flies to the Hunter Guild if it isn't there yet and a charge is left, walks to Pitri and uses `Recharge-whistle`. Afterwards the guild's bank, walked to because a teleport to another bank can look a tick or two quicker, takes back withdrawn meat Pitri didn't use and gives back what was deposited, noted items as notes. Items are withdrawn in their old slot order, a run of the same item in one withdrawal, so the bank fills the slots as they were; `InventoryLayout.reorder` then fixes any left out of place (around a slot that was empty). Walks never use the whistle. Raises when the deposited items can't be taken back. False and the reason when no bank opens, the bank has no meat (`recharge_due` is false from then on), the walk fails or Pitri takes nothing.
 
 Example:
 ```luau
