@@ -1254,6 +1254,10 @@ pub fn stacked(field: &Value) -> bool {
         .unwrap_or(false)
 }
 
+pub fn tooltip(field: &Value) -> Option<&str> {
+    field.get("tooltip").and_then(Value::as_str)
+}
+
 pub fn heading(field: &Value) -> Option<u64> {
     field.get("heading").and_then(Value::as_u64)
 }
@@ -1587,6 +1591,9 @@ pub fn validate(spec: &Value) -> Result<(), String> {
                 "field {}: `stacked` is true or false, on a number",
                 i + 1
             ));
+        }
+        if field.get("tooltip").is_some() && !(kind == "check" && tooltip(field).is_some()) {
+            return Err(format!("field {}: `tooltip` is a text, on a check", i + 1));
         }
         if stacked(field) && box_first(field) {
             return Err(format!(
@@ -2331,7 +2338,13 @@ mod tests {
             validate(&json!({ "fields": [{ "id": "a", "kind": "number", "stacked": true }] })),
             Ok(())
         );
+        assert_eq!(
+            validate(&json!({ "fields": [{ "id": "a", "kind": "check", "tooltip": "Why" }] })),
+            Ok(())
+        );
         for bad in [
+            json!({ "id": "a", "kind": "check", "tooltip": true }),
+            json!({ "id": "a", "kind": "number", "tooltip": "Why" }),
             json!({ "id": "a", "kind": "check", "stacked": true }),
             json!({ "id": "a", "kind": "number", "stacked": "yes" }),
             json!({ "id": "a", "kind": "number", "stacked": true, "box_first": true }),

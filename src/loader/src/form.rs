@@ -878,6 +878,9 @@ fn field_ui(
                 })
             },
         )
+        .when_some(spec_form::tooltip(field), |this, tooltip| {
+            this.tooltip(tooltip.to_owned())
+        })
         .into_any_element(),
         ("number", Some(FieldValue::Number(n))) => {
             let range = Range::new(bounds.0..=bounds.1);
