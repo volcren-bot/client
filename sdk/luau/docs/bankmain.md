@@ -67,7 +67,7 @@ Definition:
 function Bankmain.wait_open(timeout_ms: number?): boolean
 ```
 
-Polls `is_open` every 50 ms for up to `timeout_ms` (3 seconds by default). A PIN keypad in the way is handled by `is_open`.
+Polls `is_open` every 50 ms for up to `timeout_ms` (3 seconds by default). A PIN keypad in the way is handled by `is_open`. The bank counts as open a frame before its inventory panel has slots, so it then waits up to 1.2 seconds for those, and a deposit right after it finds its slot.
 
 ## Bankmain.nearest
 

@@ -317,7 +317,14 @@ function Bankmain.open_tab(tab: number, timeout_ms: number?): boolean
 end
 
 function Bankmain.wait_open(timeout_ms: number?): boolean
-	return Widgets.wait_for(Bankmain.is_open, timeout_ms or OPEN_TIMEOUT_MS, POLL_MS)
+	if not Widgets.wait_for(Bankmain.is_open, timeout_ms or OPEN_TIMEOUT_MS, POLL_MS) then
+		return false
+	end
+	Widgets.wait_for(function(): boolean
+		local slots = inventory.boxes()
+		return slots ~= nil and next(slots) ~= nil
+	end, REDRAW_MS, POLL_MS)
+	return Bankmain.is_open()
 end
 
 local function walk_cost(at: Tile, plane: number?): number?
