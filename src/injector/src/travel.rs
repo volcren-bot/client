@@ -152,6 +152,40 @@ const MISPLACED: &[Misplaced] = &[Misplaced {
     right: plain(3715, 2969),
 }];
 
+struct WrongObject {
+    file: &'static str,
+    near: Tile,
+    wrong: &'static str,
+    right: &'static str,
+}
+
+const WRONG_OBJECT_REACH: i32 = 5;
+
+const WRONG_OBJECTS: &[WrongObject] = &[
+    WrongObject {
+        file: "agility_shortcuts",
+        near: plain(3714, 3830),
+        wrong: "Climb through Hole 31481",
+        right: "Climb through Hole 31482",
+    },
+    WrongObject {
+        file: "agility_shortcuts",
+        near: plain(3715, 3815),
+        wrong: "Climb through Hole 31482",
+        right: "Climb through Hole 31481",
+    },
+];
+
+impl WrongObject {
+    fn starts(&self, row: &Transport) -> bool {
+        row.origin.is_some_and(|from| {
+            from.plane == self.near.plane
+                && (from.x - self.near.x).abs() <= WRONG_OBJECT_REACH
+                && (from.y - self.near.y).abs() <= WRONG_OBJECT_REACH
+        })
+    }
+}
+
 const GUARDS: &[Guard] = &[Guard {
     menu: "Talk-to Haris 7985",
     quest: "Dragon Slayer I",
@@ -250,6 +284,14 @@ fn correct(file: &File, rows: &mut Vec<Transport>) {
                     *end = Some(fix.right);
                 }
             }
+        }
+    }
+    for fix in WRONG_OBJECTS.iter().filter(|fix| fix.file == file.name) {
+        for row in rows
+            .iter_mut()
+            .filter(|row| row.menu.trim() == fix.wrong && fix.starts(row))
+        {
+            row.menu = fix.right.to_owned();
         }
     }
     if file.name == "transports" {
@@ -750,6 +792,30 @@ mod tests {
             };
             assert_eq!(ends(fix.wrong), 0);
             assert_eq!(ends(fix.right), 2);
+        }
+    }
+
+    #[test]
+    fn shortcuts_use_the_object_at_their_own_end() {
+        let file = FILES
+            .iter()
+            .find(|file| file.name == "agility_shortcuts")
+            .unwrap();
+        let fixed_upstream = "Origin\tDestination\tmenuOption menuTarget objectID\n3713 3830 0\t3715 3815 0\tClimb through Hole 31482\n3715 3815 0\t3713 3830 0\tClimb through Hole 31481\n";
+        for text in [&bundled(file), fixed_upstream] {
+            let Ok(Parsed::Transports(_, climbs)) = validate(file, text) else {
+                panic!("parses");
+            };
+            for fix in WRONG_OBJECTS {
+                let menus: Vec<&str> = climbs
+                    .iter()
+                    .filter(|row| fix.starts(row))
+                    .map(|row| row.menu.trim())
+                    .filter(|menu| [fix.wrong, fix.right].contains(menu))
+                    .collect();
+                assert!(!menus.is_empty());
+                assert!(menus.iter().all(|menu| *menu == fix.right), "{menus:?}");
+            }
         }
     }
 
