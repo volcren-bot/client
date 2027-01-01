@@ -198,6 +198,7 @@ local ENTER_AMOUNT_TIMEOUT_MS = 2500
 local MAX_TABS = 9
 local SCROLL_TIMEOUT_MS = 8000
 local TAB_LAYOUT_MS = 1200
+local REDRAW_MS = 1200
 local SCROLL_FAR = 3
 local SCROLL_BURST_MIN = 2
 local SCROLL_BURST_MAX = 6
@@ -292,6 +293,9 @@ function Bankmain.open_tab(tab: number, timeout_ms: number?): boolean
 	if Bankmain.tab() == tab then
 		return true
 	end
+	Widgets.wait_for(function(): boolean
+		return Bankmain.tab_button(tab) ~= nil
+	end, REDRAW_MS, POLL_MS)
 	local button = Bankmain.tab_button(tab)
 	if button == nil then
 		Log.log("Bankmain", `open_tab: tab {tab} has no shown button`)
@@ -1004,6 +1008,9 @@ function Bankmain.scroll_to(slot: number, timeout_ms: number?): boolean
 	local deadline = Host.time() + (timeout_ms or SCROLL_TIMEOUT_MS)
 	local first = true
 	while Host.time() < deadline do
+		Widgets.wait_for(function(): boolean
+			return grid() == nil or slot_widget(slot) ~= nil
+		end, REDRAW_MS, POLL_MS)
 		local g, w = grid(), slot_widget(slot)
 		if g == nil then
 			Log.log("Bankmain", "scroll_to: the bank grid isn't shown")
