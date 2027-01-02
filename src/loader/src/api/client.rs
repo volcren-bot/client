@@ -340,21 +340,12 @@ impl Api {
     }
 
     pub fn announce(&self, session_id: &str, achievement: &Achievement) -> Result<(), ApiError> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            #[serde(flatten)]
-            achievement: &'a Achievement,
-            named: bool,
-        }
         self.post(
             &format!(
                 "/launcher/sessions/{}/achievements",
                 path_id(session_id, "session")?
             ),
-            &Body {
-                achievement,
-                named: false,
-            },
+            achievement,
         )
         .map(|serde::de::IgnoredAny| ())
     }

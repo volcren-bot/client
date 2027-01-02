@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn parses_me() {
         let me: Me = serde_json::from_str(
-            r#"{"username":"dinis","avatar_url":null,"role":"user","microcredits":12500000,"min_balance_minutes":5,"api_version":3}"#,
+            r#"{"username":"dinis","role":"user","microcredits":12500000,"min_balance_minutes":5,"api_version":3}"#,
         )
         .unwrap();
         assert_eq!(me.microcredits, 12_500_000);

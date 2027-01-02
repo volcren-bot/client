@@ -160,7 +160,7 @@ The user changes them in the game's Account Settings panel, and the plugins proc
 
 ### VOLCREN Discord announcements
 
-- On by default and anonymous (`discord` in the notifications settings: `Anonymous` or `Off`; `discord_levels` and `discord_drops` pick what is sent). Unless off, a store run's level-ups and script drops are also posted to `POST /launcher/sessions/:id/achievements` with `named` always false, whatever the user's webhook URLs and filters say. Agent runs and the queue's log-out run never announce.
+- On by default and anonymous (`discord` in the notifications settings: `Anonymous` or `Off`; `discord_levels` and `discord_drops` pick what is sent). Unless off, a store run's level-ups and script drops are also posted to `POST /launcher/sessions/:id/achievements`, whatever the user's webhook URLs and filters say. Agent runs and the queue's log-out run never announce.
 - Only what the live revision's manifest lists under `announcements` is posted: level-ups in its `skills`, and drops whose item id is in its `drops` or `uniques`. The manifest is the one cached for the session's revision; a run whose revision doesn't match the cache announces nothing. A drop needs the item id from `Notify.drop`, which revisions pinned to releases before it don't send.
 - The request carries only the session, the skill and level or the item id and quantity. The server checks them, names and values the drop, picks the thresholds and writes the message, so nothing a script or the loader says reaches the channel as text, and no account name or hash is ever sent.
 - A refusal (422) is normal, such as a level below the server's threshold, and is dropped silently. Any other failure is a warning in the run's log once per run.
