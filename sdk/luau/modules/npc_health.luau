@@ -5,6 +5,7 @@ local NpcHealth = {}
 
 NpcHealth.HIT = 16
 NpcHealth.BLOCK = 12
+NpcHealth.MAX_HIT = 43
 
 NpcHealth.GROUP = 303
 NpcHealth.NAME_CHILD = 9
@@ -45,7 +46,7 @@ function NpcHealth.update(indices: { number })
 			local key = `{splat.slot}:{splat.cycle}`
 			if not track.counted[key] then
 				track.counted[key] = true
-				if splat.kind == NpcHealth.HIT or splat.kind == NpcHealth.BLOCK then
+				if splat.kind == NpcHealth.HIT or splat.kind == NpcHealth.BLOCK or splat.kind == NpcHealth.MAX_HIT then
 					track.damage += splat.damage
 				end
 			end
