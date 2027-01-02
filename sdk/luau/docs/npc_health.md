@@ -1,6 +1,6 @@
 # NpcHealth
 
-Tracks NPC health. The client shows exact hitpoints only for your current target (the top-left target display, read by `target`); for other NPCs this module sums the damage of every hitsplat it sees. Call `update` every tick with the nearby NPC indices, since a hitsplat slot is overwritten by the next hit. Healing and damage taken before an NPC was first seen are invisible until `set` corrects it. See `Host.npc_hitsplats`.
+Tracks NPC health. The client shows exact hitpoints only for your current target (the top-left target display, read by `target`); for other NPCs this module sums the damage of the hits you land on them, max hits included. Call `update` every tick with the nearby NPC indices, since a hitsplat slot is overwritten by the next hit. Healing, other players' hits and damage taken before an NPC was first seen are invisible until `set` corrects it. See `Host.npc_hitsplats`.
 
 ```luau
 local NpcHealth = require("@volcren/npc_health")
@@ -13,12 +13,13 @@ Definition:
 ```luau
 NpcHealth.HIT = 16
 NpcHealth.BLOCK = 12
+NpcHealth.MAX_HIT = 43
 NpcHealth.GROUP = 303
 NpcHealth.NAME_CHILD = 9
 NpcHealth.HP_CHILD = 21
 ```
 
-Hitsplat kinds that count as damage (a block is 0); the target display's interface group, name child and "hp / max" child.
+Hitsplat kinds that count as damage (a block is 0, a max hit has a kind of its own); the target display's interface group, name child and "hp / max" child.
 
 Example:
 
@@ -85,7 +86,7 @@ Definition:
 function NpcHealth.update(indices: { number })
 ```
 
-Reads the hitsplats of `indices` and adds each new one once. NPCs missing from `indices` are forgotten.
+Reads the hitsplats of `indices` and adds each new one of a counted kind once. NPCs missing from `indices` are forgotten.
 
 Example:
 

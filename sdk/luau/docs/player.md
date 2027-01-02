@@ -22,7 +22,7 @@ Player.INTERACTING = 0
 - `WALK_TIMEOUT`: default timeout of the `wait_*` functions.
 - `PARKED_MS`: ms the server leaves you in place, with a destination still set, before `wait_walk` counts the walk as over.
 - `IDLE_MS`: ms without moving or animating to count as idle (`wait_idle`).
-- `HIT_KINDS`: hitsplat kinds that count as a hit: 16 damage, 12 block, 43 max hit (not yet seen live).
+- `HIT_KINDS`: hitsplat kinds that count as a hit: 16 damage, 12 block, 43 max hit.
 - `COMBAT_MS`: how long a landed hit keeps a fight going.
 - `INTERACTING`: your interaction state while acting on an NPC.
 

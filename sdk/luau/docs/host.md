@@ -920,7 +920,7 @@ Definition:
 ```luau
 Host.npc_hitsplats: (indices: { number }) -> { [number]: { Hitsplat } }?
 ```
-Hitsplats per NPC index; gone NPCs are omitted. An actor keeps its last four (`slot` 0 to 3), a new hit replacing the oldest, so poll at least once a tick. `kind` 16 is damage and 12 a block for hits involving you; `cycle` is when it stops showing (about 50 cycles after landing; compare with `Host.client_cycle`). [NpcHealth](npc_health.md) builds on this.
+Hitsplats per NPC index; gone NPCs are omitted. An actor keeps its last four (`slot` 0 to 3), a new hit replacing the oldest, so poll at least once a tick. `kind` 16 is damage, 43 a max hit and 12 a block for hits involving you; `cycle` is when it stops showing (about 50 cycles after landing; compare with `Host.client_cycle`). [NpcHealth](npc_health.md) builds on this.
 
 Example:
 ```luau
