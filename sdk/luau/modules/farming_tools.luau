@@ -8,6 +8,7 @@ local Inventory = require("@volcren/inventory")
 local Log = require("@volcren/log")
 local Npcs = require("@volcren/npcs")
 local Toplevel = require("@volcren/toplevel")
+local Varbits = require("@volcren/varbits")
 local Walker = require("@volcren/walker")
 local Widgets = require("@volcren/widgets")
 
@@ -44,6 +45,8 @@ FarmingTools.QUERY = "Enter amount"
 FarmingTools.OPEN_TIMEOUT_MS = 6000
 FarmingTools.TIMEOUT_MS = 2500
 FarmingTools.POLL_MS = 50
+FarmingTools.BARBARIAN_PLANTING_VARBIT = 9609
+FarmingTools.BARBARIAN_PLANTING_DONE = 3
 
 FarmingTools.TOOLS = table.freeze({
 	"rake",
@@ -74,6 +77,10 @@ FarmingTools.SLOTS = table.freeze({
 	supercompost = { stored = 18, carried = 11, single = false },
 	ultracompost = { stored = 19, carried = 12, single = false },
 } :: { [Tool]: Slot })
+
+function FarmingTools.can_plant_by_hand(): boolean
+	return Varbits.get(FarmingTools.BARBARIAN_PLANTING_VARBIT) == FarmingTools.BARBARIAN_PLANTING_DONE
+end
 
 function FarmingTools.is_open(): boolean
 	return Toplevel.is_open(FarmingTools.GROUP)

@@ -27,8 +27,12 @@ FarmingTools.QUERY = "Enter amount"
 FarmingTools.OPEN_TIMEOUT_MS = 6000
 FarmingTools.TIMEOUT_MS = 2500
 FarmingTools.POLL_MS = 50
+FarmingTools.BARBARIAN_PLANTING_VARBIT = 9609
+FarmingTools.BARBARIAN_PLANTING_DONE = 3
 ```
 Widget ids (the frame with the close button, the Deposit inventory button), the NPC and the options used, the Remove-X/Store-X question, and the wait/poll times. Opening waits longer because it includes the walk.
+
+`BARBARIAN_PLANTING_VARBIT` follows the planting part of Barbarian Training: 1 once Otto gives the task, 2 once a seed was planted by hand, `BARBARIAN_PLANTING_DONE` once reported back to him.
 
 ## FarmingTools.TOOLS
 
@@ -53,6 +57,21 @@ Definition:
 export type Tool = "rake" | "dibber" | "spade" | "secateurs" | "watering can" | "trowel" | "plant cure" | "bottomless bucket" | "bucket" | "compost" | "supercompost" | "ultracompost"
 export type Amount = number | "All"
 export type Stored = { tool: Tool, id: number, quantity: number, capacity: number }
+```
+
+## FarmingTools.can_plant_by_hand
+
+Definition:
+```luau
+function FarmingTools.can_plant_by_hand(): boolean
+```
+Whether the account finished the planting part of Barbarian Training, so it can plant seeds without a seed dibber. Works with the storage closed. False when the varbit can't be read, as when logged out. This covers the Tithe Farm too, but My Arm's Big Adventure needs a dibber anyway.
+
+Example:
+```luau
+if not FarmingTools.can_plant_by_hand() and FarmingTools.open() then
+	FarmingTools.withdraw("dibber", 1)
+end
 ```
 
 ## FarmingTools.is_open
