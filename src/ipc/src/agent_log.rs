@@ -1,9 +1,6 @@
 use crate::{ring, Mapped};
 use alloc::{format, string::String, vec::Vec};
-use core::{
-    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
-    sync::atomic::AtomicU64,
-};
+use core::ptr::addr_of_mut;
 
 pub fn agent_log_memory_name(pid: u32) -> String {
     format!("AGENT_LOG_{pid}")
@@ -14,18 +11,14 @@ const SLOT_COUNT: usize = 2048;
 pub const TEXT_SIZE: usize = 240;
 
 #[repr(C)]
-pub(crate) struct Slot {
-    commit: AtomicU64,
+#[derive(Clone, Copy)]
+pub struct Body {
     length: u32,
     stored: u8,
     text: [u8; TEXT_SIZE],
 }
 
-impl ring::Slot for Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-        &*addr_of!((*slot).commit)
-    }
-}
+type Slot = ring::Slot<Body>;
 
 #[repr(C)]
 pub struct Log {
@@ -33,8 +26,6 @@ pub struct Log {
     reserved: [u8; 48],
     entries: [Slot; SLOT_COUNT],
 }
-
-pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -45,47 +36,31 @@ pub struct Entry {
 
 pub type Page = ring::Page<Entry>;
 
+impl ring::Log for Log {
+    type Body = Body;
+    type Entry = Entry;
+
+    unsafe fn ring(log: *mut Self) -> (*mut ring::Header, *mut [Slot]) {
+        (addr_of_mut!((*log).header), addr_of_mut!((*log).entries))
+    }
+
+    fn entry(sequence: u64, body: &Body) -> Entry {
+        Entry {
+            sequence,
+            length: body.length,
+            text: ring::stored(&body.text, body.stored),
+        }
+    }
+}
+
 impl Mapped<'_, Log> {
-    pub fn init(self) {
-        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
-    }
-
-    pub fn is_compatible(self) -> bool {
-        unsafe {
-            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
-        }
-    }
-
     pub fn push(self, text: &[u8]) {
-        let (bytes, stored) = ring::prefix::<TEXT_SIZE>(text);
-        let log = self.as_ptr();
-        unsafe {
-            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-                write_volatile(addr_of_mut!((*slot).length), text.len() as u32);
-                write_volatile(addr_of_mut!((*slot).text), bytes);
-                write_volatile(addr_of_mut!((*slot).stored), stored);
-            });
-        }
-    }
-
-    pub fn read_since(self, since: u64, limit: usize) -> Page {
-        let log = self.as_ptr();
-        unsafe {
-            ring::read_since(
-                &(*log).header,
-                addr_of!((*log).entries),
-                since,
-                limit,
-                |at, slot| Entry {
-                    sequence: at,
-                    length: read_volatile(addr_of!((*slot).length)),
-                    text: ring::read_prefix(
-                        addr_of!((*slot).text),
-                        read_volatile(addr_of!((*slot).stored)),
-                    ),
-                },
-            )
-        }
+        let (bytes, stored) = ring::prefix(text);
+        self.push_body(Body {
+            length: text.len() as u32,
+            stored,
+            text: bytes,
+        });
     }
 }
 
@@ -102,7 +77,7 @@ mod tests {
     fn layout() {
         assert_eq!(size_of::<Slot>(), 256);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
-        assert_eq!(LOG_SIZE, 64 + SLOT_COUNT * 256);
+        assert_eq!(size_of::<Log>(), 64 + SLOT_COUNT * 256);
     }
 
     #[test]
@@ -119,5 +94,20 @@ mod tests {
             (page.entries[1].length, page.entries[1].text.len()),
             (300, TEXT_SIZE)
         );
+    }
+
+    #[test]
+    fn slot_bytes() {
+        let memory = memory();
+        memory.mapped().push(b"first");
+        let slot = memory.bytes::<256>(64);
+        assert_eq!(align_of::<Slot>(), 8);
+        assert_eq!(memory.bytes(0), [0, 8, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(memory.bytes(8), 1u64.to_le_bytes());
+        assert_eq!(slot[..8], 1u64.to_le_bytes());
+        assert_eq!(slot[8..12], 5u32.to_le_bytes());
+        assert_eq!(slot[12], 5);
+        assert_eq!(slot[13..18], *b"first");
+        assert_eq!(slot[18..253], [0; 235]);
     }
 }

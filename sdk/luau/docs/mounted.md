@@ -1,6 +1,6 @@
 # Mounted
 
-Teleports from house-mounted pieces, named by `Kind`: `"glory"`, `"cape"` (mythical cape), `"talisman"` (Xeric's) and `"digsite"` (pendant). Trips are free. The glory offers places as options and the cape's "Teleport" has one place; the talisman and pendant list theirs under "Teleport menu". The mounted pieces open group 187 (the generic numbered `menu`), while 947 (`menu_new`) is kept for items that may still open it; `Mounted.LISTS` holds both, each with its row layer and close button. Configurable first options and "Remove" are never used. `Transports.house` builds on this, and `Transports.use_item` reads the same list when a teleport item opens it (Xeric's talisman's "Rub", the Construction cape's "Teleport").
+Teleports from house-mounted pieces, named by `Kind`: `"glory"`, `"cape"` (mythical cape), `"talisman"` (Xeric's) and `"digsite"` (pendant). Trips are free. The glory offers places as options and the cape's "Teleport" has one place; the talisman and pendant list theirs under "Teleport menu". The mounted pieces open group 187 (the generic numbered `menu`), while 947 (`menu_new`) is kept for items that may still open it; both are read through [ListMenu](list_menu.md). Configurable first options and "Remove" are never used. `Transports.house` builds on this, and `Transports.use_item` reads the same list when a teleport item opens it (Xeric's talisman's "Rub", the Construction cape's "Teleport").
 
 ```luau
 local Mounted = require("@volcren/mounted")
@@ -12,7 +12,7 @@ Definition:
 ```luau
 function Mounted.is_open(): boolean
 ```
-Whether either list in `LISTS` is open. Other menus share them, so this is only meaningful after opening one of these.
+Whether either list is open, whatever its title. Other menus share them, so this is only meaningful after opening one of these.
 
 Example:
 ```luau
@@ -25,7 +25,7 @@ Definition:
 ```luau
 function Mounted.destinations(): { Destination }?
 ```
-The open list's places top to bottom, each with `name`, `available` (false when locked) and `row`. Nil when not open.
+The open list's places top to bottom, each with `key`, `name`, `available` (false when locked) and `row`. Nil when not open.
 
 Example:
 ```luau
@@ -64,9 +64,9 @@ print(Mounted.select("Glade"))
 
 Definition:
 ```luau
-function Mounted.close(): boolean
+function Mounted.close(key_probability: number?): boolean
 ```
-Closes the list via `Toplevel.close`. True once closed.
+Closes the list via `Toplevel.close` (`nil` or 0 uses the Escape biometric). True once closed.
 
 Example:
 ```luau

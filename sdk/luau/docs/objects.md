@@ -77,6 +77,23 @@ Example:
 local tree = Objects.nearest("Tree", assert(Walker.position()))
 ```
 
+## Objects.nearest_with
+
+Definition:
+
+```luau
+function Objects.nearest_with(option: string, among: { Loc }, from: Tile): Loc?
+```
+
+The object of `among` closest to `from` whose menu, as shown now (`Host.loc_shown`), offers `option`, or nil. For objects that share a name but not a use, such as a gangplank that only some tiles can board from.
+
+Example:
+
+```luau
+local booths = Objects.find("Bank booth") or {}
+local booth = Objects.nearest_with("Bank", booths, assert(Walker.position()))
+```
+
 ## Objects.nearest_of
 
 Definition:

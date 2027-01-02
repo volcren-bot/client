@@ -1,139 +1,72 @@
 use std::{
     collections::BTreeSet,
-    ffi::{c_void, CString},
+    ffi::c_void,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs},
     panic::{catch_unwind, AssertUnwindSafe},
-    ptr::NonNull,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
+        Mutex,
     },
     thread::{sleep, JoinHandle},
     time::{Duration, Instant},
 };
 
+use decode::client_cache;
 use ipc::proxy::{error, memory_name, socks, state, Request, Setting, Shared, MEMORY_SIZE};
-use retour::{Function, GenericDetour};
+use retour::Function;
 use windows::{
     core::{s, PCSTR, PSTR},
     Win32::{
-        Foundation::{CloseHandle, SetLastError, HANDLE, INVALID_HANDLE_VALUE, WIN32_ERROR},
+        Foundation::{SetLastError, HANDLE, WIN32_ERROR},
         Networking::WinSock::{
             getpeername, getsockopt, recv, select, send, shutdown, WSAGetLastError,
             WSASetLastError, FD_SET, SD_BOTH, SEND_RECV_FLAGS, SOCKADDR, SOCKET, SOCKET_ERROR,
             SOCK_STREAM, SOL_SOCKET, SO_ERROR, SO_TYPE, TIMEVAL, WSAEACCES, WSAECONNREFUSED,
             WSAENOTCONN, WSAESHUTDOWN, WSAETIMEDOUT, WSAEWOULDBLOCK, WSA_ERROR,
         },
-        System::{
-            LibraryLoader::{GetModuleHandleA, GetProcAddress},
-            Memory::{
-                CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-                MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-            },
-            Threading::GetCurrentProcessId,
-        },
+        System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
     },
 };
 
-use super::unload::HookCall;
+use super::{detour::Hook, unload::HookCall};
+use crate::shared::mapping::{SharedMemory, SharedSlot};
 
 type Connect = unsafe extern "system" fn(SOCKET, *const SOCKADDR, i32) -> i32;
-type IcmpSendEcho = unsafe extern "system" fn(
-    HANDLE,
-    u32,
-    *const c_void,
-    u16,
-    *const c_void,
-    *mut c_void,
-    u32,
-    u32,
-) -> u32;
-type IcmpSendEcho2 = unsafe extern "system" fn(
-    HANDLE,
-    HANDLE,
-    *const c_void,
-    *const c_void,
-    u32,
-    *const c_void,
-    u16,
-    *const c_void,
-    *mut c_void,
-    u32,
-    u32,
-) -> u32;
-type IcmpSendEcho2Ex = unsafe extern "system" fn(
-    HANDLE,
-    HANDLE,
-    *const c_void,
-    *const c_void,
-    u32,
-    u32,
-    *const c_void,
-    u16,
-    *const c_void,
-    *mut c_void,
-    u32,
-    u32,
-) -> u32;
-type Icmp6SendEcho2 = unsafe extern "system" fn(
-    HANDLE,
-    HANDLE,
-    *const c_void,
-    *const c_void,
-    *const c_void,
-    *const c_void,
-    *const c_void,
-    u16,
-    *const c_void,
-    *mut c_void,
-    u32,
-    u32,
-) -> u32;
-type QuerySystemInformation = unsafe extern "system" fn(u32, *mut c_void, u32, *mut u32) -> i32;
+
+macro_rules! ping_hook {
+    ($hook:ident: $signature:ident, $detour:ident($($arg:ident: $kind:ty),* $(,)?)) => {
+        type $signature = unsafe extern "system" fn($($kind),*) -> u32;
+
+        static $hook: Hook<$signature> = Hook::new(stringify!($signature));
+
+        unsafe extern "system" fn $detour($($arg: $kind),*) -> u32 {
+            let _call = HookCall::enter();
+            match $hook.get() {
+                Some((detour, _)) if !pings_blocked() => detour.call($($arg),*),
+                _ => blocked_ping(),
+            }
+        }
+    };
+}
 
 const AF_INET: u16 = 2;
 const AF_INET6: u16 = 23;
 const SOCKADDR_IN_LEN: i32 = 16;
 const SOCKADDR_IN6_LEN: i32 = 28;
 const IP_REQ_TIMED_OUT: u32 = 11010;
-const SYSTEM_EXTENDED_HANDLE_INFORMATION: u32 = 64;
-const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
-const HANDLE_TABLE_LIMIT: usize = 256 << 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
 const PENDING_WAIT: Duration = Duration::from_secs(5);
 const PENDING_KEPT: usize = 32;
 const ROUTED_KEPT: usize = 256;
 const WATCH_EVERY: Duration = Duration::from_millis(200);
 
-static CONNECT: OnceLock<GenericDetour<Connect>> = OnceLock::new();
-static ICMP_SEND_ECHO: OnceLock<GenericDetour<IcmpSendEcho>> = OnceLock::new();
-static ICMP_SEND_ECHO2: OnceLock<GenericDetour<IcmpSendEcho2>> = OnceLock::new();
-static ICMP_SEND_ECHO2_EX: OnceLock<GenericDetour<IcmpSendEcho2Ex>> = OnceLock::new();
-static ICMP6_SEND_ECHO2: OnceLock<GenericDetour<Icmp6SendEcho2>> = OnceLock::new();
-static MAPPING: OnceLock<Mapping> = OnceLock::new();
+static CONNECT: Hook<Connect> = Hook::new("connect");
+static MEMORY: SharedSlot<[u8; MEMORY_SIZE]> = SharedSlot::new();
 static RESOLVED: Mutex<Option<(u32, Vec<SocketAddr>)>> = Mutex::new(None);
 static PENDING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 static ROUTED: Mutex<Vec<(usize, SocketAddr)>> = Mutex::new(Vec::new());
 static STOPPED: AtomicBool = AtomicBool::new(false);
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
-
-struct Mapping {
-    handle: isize,
-    view: usize,
-    shared: Shared<'static>,
-}
-
-#[repr(C)]
-struct HandleEntry {
-    object: usize,
-    process: usize,
-    handle: usize,
-    access: u32,
-    backtrace: u16,
-    type_index: u16,
-    attributes: u32,
-    reserved: u32,
-}
 
 #[derive(Clone, Copy)]
 enum Ready {
@@ -141,34 +74,15 @@ enum Ready {
     Write,
 }
 
-fn open_mapping(pid: u32) -> Option<Mapping> {
-    let name = CString::new(memory_name(pid)).ok()?;
-    let handle = unsafe {
-        CreateFileMappingA(
-            INVALID_HANDLE_VALUE,
-            None,
-            PAGE_READWRITE,
-            0,
-            MEMORY_SIZE as u32,
-            PCSTR(name.as_ptr().cast()),
-        )
-    }
-    .ok()?;
-    let view = unsafe { MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, MEMORY_SIZE) };
-    let Some(ptr) = NonNull::new(view.Value.cast::<u8>()) else {
-        let _ = unsafe { CloseHandle(handle) };
-        return None;
-    };
-    Some(Mapping {
-        handle: handle.0 as isize,
-        view: ptr.as_ptr() as usize,
-        shared: unsafe { Shared::attach(ptr) },
-    })
+fn shared() -> Option<Shared<'static>> {
+    MEMORY
+        .get()
+        .map(|memory| unsafe { Shared::attach(memory.view().cast()) })
 }
 
 fn setting() -> (u32, Setting) {
-    match MAPPING.get() {
-        Some(mapping) => mapping.shared.read(),
+    match shared() {
+        Some(shared) => shared.read(),
         None => (0, Setting::Unreadable),
     }
 }
@@ -178,7 +92,7 @@ fn current_sequence() -> u32 {
 }
 
 fn status() -> Option<&'static ipc::proxy::Status> {
-    MAPPING.get().map(|mapping| mapping.shared.status())
+    shared().map(Shared::status)
 }
 
 fn fail(code: i32) -> i32 {
@@ -283,7 +197,7 @@ fn proxy_addresses(sequence: u32, request: &Request) -> Result<Vec<SocketAddr>, 
 
 unsafe fn original(s: SOCKET, name: *const SOCKADDR, len: i32) -> i32 {
     match CONNECT.get() {
-        Some(detour) => detour.call(s, name, len),
+        Some((detour, _)) => detour.call(s, name, len),
         None => refuse(WSAECONNREFUSED),
     }
 }
@@ -498,155 +412,82 @@ fn blocked_ping() -> u32 {
     0
 }
 
-unsafe extern "system" fn hooked_icmp_send_echo(
-    icmp: HANDLE,
-    destination: u32,
-    data: *const c_void,
-    size: u16,
-    options: *const c_void,
-    reply: *mut c_void,
-    reply_size: u32,
-    timeout: u32,
-) -> u32 {
-    let _call = HookCall::enter();
-    match ICMP_SEND_ECHO.get() {
-        Some(detour) if !pings_blocked() => detour.call(
-            icmp,
-            destination,
-            data,
-            size,
-            options,
-            reply,
-            reply_size,
-            timeout,
-        ),
-        _ => blocked_ping(),
-    }
-}
+ping_hook!(
+    ICMP_SEND_ECHO: IcmpSendEcho,
+    hooked_icmp_send_echo(
+        icmp: HANDLE,
+        destination: u32,
+        data: *const c_void,
+        size: u16,
+        options: *const c_void,
+        reply: *mut c_void,
+        reply_size: u32,
+        timeout: u32,
+    )
+);
 
-unsafe extern "system" fn hooked_icmp_send_echo2(
-    icmp: HANDLE,
-    event: HANDLE,
-    apc: *const c_void,
-    context: *const c_void,
-    destination: u32,
-    data: *const c_void,
-    size: u16,
-    options: *const c_void,
-    reply: *mut c_void,
-    reply_size: u32,
-    timeout: u32,
-) -> u32 {
-    let _call = HookCall::enter();
-    match ICMP_SEND_ECHO2.get() {
-        Some(detour) if !pings_blocked() => detour.call(
-            icmp,
-            event,
-            apc,
-            context,
-            destination,
-            data,
-            size,
-            options,
-            reply,
-            reply_size,
-            timeout,
-        ),
-        _ => blocked_ping(),
-    }
-}
+ping_hook!(
+    ICMP_SEND_ECHO2: IcmpSendEcho2,
+    hooked_icmp_send_echo2(
+        icmp: HANDLE,
+        event: HANDLE,
+        apc: *const c_void,
+        context: *const c_void,
+        destination: u32,
+        data: *const c_void,
+        size: u16,
+        options: *const c_void,
+        reply: *mut c_void,
+        reply_size: u32,
+        timeout: u32,
+    )
+);
 
-unsafe extern "system" fn hooked_icmp_send_echo2_ex(
-    icmp: HANDLE,
-    event: HANDLE,
-    apc: *const c_void,
-    context: *const c_void,
-    source: u32,
-    destination: u32,
-    data: *const c_void,
-    size: u16,
-    options: *const c_void,
-    reply: *mut c_void,
-    reply_size: u32,
-    timeout: u32,
-) -> u32 {
-    let _call = HookCall::enter();
-    match ICMP_SEND_ECHO2_EX.get() {
-        Some(detour) if !pings_blocked() => detour.call(
-            icmp,
-            event,
-            apc,
-            context,
-            source,
-            destination,
-            data,
-            size,
-            options,
-            reply,
-            reply_size,
-            timeout,
-        ),
-        _ => blocked_ping(),
-    }
-}
+ping_hook!(
+    ICMP_SEND_ECHO2_EX: IcmpSendEcho2Ex,
+    hooked_icmp_send_echo2_ex(
+        icmp: HANDLE,
+        event: HANDLE,
+        apc: *const c_void,
+        context: *const c_void,
+        source: u32,
+        destination: u32,
+        data: *const c_void,
+        size: u16,
+        options: *const c_void,
+        reply: *mut c_void,
+        reply_size: u32,
+        timeout: u32,
+    )
+);
 
-unsafe extern "system" fn hooked_icmp6_send_echo2(
-    icmp: HANDLE,
-    event: HANDLE,
-    apc: *const c_void,
-    context: *const c_void,
-    source: *const c_void,
-    destination: *const c_void,
-    data: *const c_void,
-    size: u16,
-    options: *const c_void,
-    reply: *mut c_void,
-    reply_size: u32,
-    timeout: u32,
-) -> u32 {
-    let _call = HookCall::enter();
-    match ICMP6_SEND_ECHO2.get() {
-        Some(detour) if !pings_blocked() => detour.call(
-            icmp,
-            event,
-            apc,
-            context,
-            source,
-            destination,
-            data,
-            size,
-            options,
-            reply,
-            reply_size,
-            timeout,
-        ),
-        _ => blocked_ping(),
-    }
-}
+ping_hook!(
+    ICMP6_SEND_ECHO2: Icmp6SendEcho2,
+    hooked_icmp6_send_echo2(
+        icmp: HANDLE,
+        event: HANDLE,
+        apc: *const c_void,
+        context: *const c_void,
+        source: *const c_void,
+        destination: *const c_void,
+        data: *const c_void,
+        size: u16,
+        options: *const c_void,
+        reply: *mut c_void,
+        reply_size: u32,
+        timeout: u32,
+    )
+);
 
-unsafe fn install<T: Function>(
-    module: PCSTR,
-    name: PCSTR,
-    detour: T,
-    slot: &OnceLock<GenericDetour<T>>,
-) -> bool {
-    let what = name.to_string().unwrap_or_default();
+unsafe fn install<T: Function>(module: PCSTR, name: PCSTR, hook: &Hook<T>, detour: T) -> bool {
     let Some(address) = GetModuleHandleA(module)
         .ok()
         .and_then(|module| GetProcAddress(module, name))
     else {
-        agent_log!("Proxy: {what} not found.");
+        agent_log!("Proxy: {} not found.", name.to_string().unwrap_or_default());
         return false;
     };
-    let hooked = GenericDetour::new(T::from_ptr(address as usize as *const ()), detour)
-        .and_then(|hook| hook.enable().map(|()| hook));
-    match hooked {
-        Ok(hook) => slot.set(hook).is_ok(),
-        Err(why) => {
-            agent_log!("Proxy: couldn't hook {what}: {why}.");
-            false
-        }
-    }
+    hook.install(address as usize as u64, detour, ())
 }
 
 fn peer_of(handle: usize) -> Result<SocketAddr, WSA_ERROR> {
@@ -659,45 +500,10 @@ fn peer_of(handle: usize) -> Result<SocketAddr, WSA_ERROR> {
 }
 
 fn own_handles() -> Vec<usize> {
-    let Some(query) = unsafe { GetModuleHandleA(s!("ntdll.dll")) }
-        .ok()
-        .and_then(|ntdll| unsafe { GetProcAddress(ntdll, s!("NtQuerySystemInformation")) })
-    else {
-        return Vec::new();
-    };
-    let query: QuerySystemInformation = unsafe { std::mem::transmute(query) };
-    let pid = unsafe { GetCurrentProcessId() } as usize;
-    let mut size = 1usize << 20;
-    loop {
-        let mut buffer = vec![0u64; size / 8];
-        let mut needed = 0u32;
-        let status = unsafe {
-            query(
-                SYSTEM_EXTENDED_HANDLE_INFORMATION,
-                buffer.as_mut_ptr().cast(),
-                (buffer.len() * 8) as u32,
-                &mut needed,
-            )
-        };
-        if status == STATUS_INFO_LENGTH_MISMATCH && size < HANDLE_TABLE_LIMIT {
-            size = (needed as usize + (1 << 16)).max(size * 2);
-            continue;
-        }
-        if status < 0 {
-            agent_log!("Proxy: couldn't list the client's handles ({status:#x}).");
-            return Vec::new();
-        }
-        let room = (buffer.len() * 8 - 16) / size_of::<HandleEntry>();
-        let count = (buffer[0] as usize).min(room);
-        let entries = unsafe {
-            std::slice::from_raw_parts(buffer.as_ptr().add(2).cast::<HandleEntry>(), count)
-        };
-        return entries
-            .iter()
-            .filter(|entry| entry.process == pid)
-            .map(|entry| entry.handle)
-            .collect();
-    }
+    client_cache::handles_of(std::process::id()).unwrap_or_else(|why| {
+        agent_log!("Proxy: {why}.");
+        Vec::new()
+    })
 }
 
 fn already_shut(handle: usize) -> bool {
@@ -832,45 +638,38 @@ fn watch(hooked: bool) {
 }
 
 pub fn start(pid: u32) {
-    match open_mapping(pid) {
-        Some(mapping) => drop(MAPPING.set(mapping)),
-        None => agent_log!(
-            "Proxy: couldn't open the proxy setting, so every outside connection is blocked."
+    match SharedMemory::create(&memory_name(pid)) {
+        Ok(memory) => MEMORY.set(memory),
+        Err(why) => agent_log!(
+            "Proxy: couldn't open the proxy setting ({why}), so every outside connection is blocked."
         ),
     }
-    let hooked = unsafe {
-        install(
-            s!("ws2_32.dll"),
-            s!("connect"),
-            hooked_connect as Connect,
-            &CONNECT,
-        )
-    };
+    let hooked = unsafe { install(s!("ws2_32.dll"), s!("connect"), &CONNECT, hooked_connect) };
     let iphlpapi = s!("iphlpapi.dll");
     unsafe {
         install(
             iphlpapi,
             s!("IcmpSendEcho"),
-            hooked_icmp_send_echo as IcmpSendEcho,
             &ICMP_SEND_ECHO,
+            hooked_icmp_send_echo,
         );
         install(
             iphlpapi,
             s!("IcmpSendEcho2"),
-            hooked_icmp_send_echo2 as IcmpSendEcho2,
             &ICMP_SEND_ECHO2,
+            hooked_icmp_send_echo2,
         );
         install(
             iphlpapi,
             s!("IcmpSendEcho2Ex"),
-            hooked_icmp_send_echo2_ex as IcmpSendEcho2Ex,
             &ICMP_SEND_ECHO2_EX,
+            hooked_icmp_send_echo2_ex,
         );
         install(
             iphlpapi,
             s!("Icmp6SendEcho2"),
-            hooked_icmp6_send_echo2 as Icmp6SendEcho2,
             &ICMP6_SEND_ECHO2,
+            hooked_icmp6_send_echo2,
         );
     }
     STOPPED.store(false, Ordering::SeqCst);
@@ -890,27 +689,14 @@ pub fn stop() {
     }
 }
 
-fn disable<T: Function>(slot: &OnceLock<GenericDetour<T>>) {
-    if let Some(detour) = slot.get().filter(|detour| detour.is_enabled()) {
-        if let Err(why) = unsafe { detour.disable() } {
-            agent_log!("Proxy: couldn't unhook: {why}.");
-        }
-    }
-}
-
-pub fn unhook() {
-    disable(&CONNECT);
-    disable(&ICMP_SEND_ECHO);
-    disable(&ICMP_SEND_ECHO2);
-    disable(&ICMP_SEND_ECHO2_EX);
-    disable(&ICMP6_SEND_ECHO2);
+pub unsafe fn unhook() {
+    CONNECT.disable();
+    ICMP_SEND_ECHO.disable();
+    ICMP_SEND_ECHO2.disable();
+    ICMP_SEND_ECHO2_EX.disable();
+    ICMP6_SEND_ECHO2.disable();
 }
 
 pub unsafe fn close() {
-    if let Some(mapping) = MAPPING.get() {
-        let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-            Value: mapping.view as *mut c_void,
-        });
-        let _ = CloseHandle(HANDLE(mapping.handle as *mut c_void));
-    }
+    MEMORY.close();
 }

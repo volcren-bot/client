@@ -171,14 +171,7 @@ end
 
 function Jewellerybox.names(): { string }?
 	local all = Jewellerybox.destinations()
-	if all == nil then
-		return nil
-	end
-	local names: { string } = {}
-	for _, d in ipairs(all) do
-		table.insert(names, d.name)
-	end
-	return names
+	return if all then Widgets.names(all) else nil
 end
 
 function Jewellerybox.find(name: string): Destination?
@@ -189,12 +182,6 @@ function Jewellerybox.find(name: string): Destination?
 	return Widgets.find_by_name(all, name, function(d: Destination): string?
 		return d.name
 	end)
-end
-
-local function gone(): boolean
-	return Widgets.wait_for(function()
-		return not Jewellerybox.is_open()
-	end, Jewellerybox.CONFIRM_TIMEOUT_MS, Jewellerybox.POLL_MS)
 end
 
 local function offers(name: string): boolean
@@ -219,7 +206,7 @@ function Jewellerybox.select(place: Place, key_probability: number?): string?
 		else Biometrics.random_double(Jewellerybox.KEY_CHANCE)
 	if Random.chance(probability) then
 		Keyboard.key_press(string.byte(string.upper(d.key)) :: number)
-		if gone() then
+		if Widgets.wait_gone(Jewellerybox.is_open, Jewellerybox.CONFIRM_TIMEOUT_MS, Jewellerybox.POLL_MS) then
 			return "key"
 		end
 		Log.log("Jewellerybox", `key {d.key} to {d.name} left the menu open`)
@@ -236,7 +223,7 @@ function Jewellerybox.select(place: Place, key_probability: number?): string?
 		return nil
 	end
 	Mouse.click()
-	if gone() then
+	if Widgets.wait_gone(Jewellerybox.is_open, Jewellerybox.CONFIRM_TIMEOUT_MS, Jewellerybox.POLL_MS) then
 		return "click"
 	end
 	Log.log("Jewellerybox", `clicking {d.name} left the menu open`)
@@ -248,14 +235,7 @@ function Jewellerybox.close_button(): Widget?
 end
 
 function Jewellerybox.close(key_probability: number?): boolean
-	if not Jewellerybox.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Jewellerybox.GROUP,
-		Jewellerybox.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Jewellerybox.GROUP, Jewellerybox.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Jewellerybox.nearest(): Loc?

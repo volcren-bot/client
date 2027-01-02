@@ -1,8 +1,11 @@
-use crate::{ring, Mapped};
+use crate::{
+    ring::{self, SUBSCRIBER_SLOTS},
+    Mapped,
+};
 use alloc::{format, string::String, vec::Vec};
 use core::{
-    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
-    sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
+    ptr::addr_of_mut,
+    sync::atomic::{AtomicI32, AtomicU32, Ordering},
 };
 
 pub fn script_runs_memory_name(pid: u32) -> String {
@@ -16,8 +19,6 @@ pub fn script_wake_event_name(pid: u32, slot: u32) -> String {
 pub const SLOT_COUNT: usize = 32768;
 
 pub const ARG_COUNT: usize = 16;
-
-const SUBSCRIBER_SLOTS: u32 = 32;
 
 pub const FILTER_IDS: usize = 16;
 
@@ -37,8 +38,8 @@ pub mod arg_kind {
 }
 
 #[repr(C)]
-pub(crate) struct Slot {
-    commit: AtomicU64,
+#[derive(Clone, Copy)]
+pub struct Body {
     time_us: u64,
     event_type: i32,
     tick: i32,
@@ -50,11 +51,7 @@ pub(crate) struct Slot {
     values: [i32; ARG_COUNT],
 }
 
-impl ring::Slot for Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-        &*addr_of!((*slot).commit)
-    }
-}
+type Slot = ring::Slot<Body>;
 
 #[repr(C)]
 pub struct Log {
@@ -64,8 +61,6 @@ pub struct Log {
     entries: [Slot; SLOT_COUNT],
     filters: [[AtomicI32; FILTER_IDS]; SUBSCRIBER_SLOTS as usize],
 }
-
-pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -78,8 +73,6 @@ pub struct Entry {
     pub depth: u8,
     pub args: Vec<(u8, i32)>,
 }
-
-pub(crate) type Page = ring::Page<Entry>;
 
 pub fn filter(ids: &[i32]) -> Option<Filter> {
     if ids.len() > FILTER_IDS || ids.iter().any(|&id| id < 0) {
@@ -103,21 +96,44 @@ pub struct Run<'a> {
     pub args: &'a [(u8, i32)],
 }
 
-impl<'a> Mapped<'a, Log> {
-    pub fn init(self) {
-        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
+impl ring::Log for Log {
+    type Body = Body;
+    type Entry = Entry;
+
+    unsafe fn ring(log: *mut Self) -> (*mut ring::Header, *mut [Slot]) {
+        (addr_of_mut!((*log).header), addr_of_mut!((*log).entries))
     }
 
-    pub fn is_compatible(self) -> bool {
-        unsafe {
-            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
+    fn entry(sequence: u64, body: &Body) -> Entry {
+        let stored = (body.stored as usize).min(ARG_COUNT);
+        Entry {
+            sequence,
+            time_us: body.time_us,
+            event_type: body.event_type,
+            tick: Some(body.tick).filter(|&tick| tick >= 0),
+            phase: body.phase,
+            arg_count: body.arg_count,
+            depth: body.depth,
+            args: body.kinds[..stored]
+                .iter()
+                .copied()
+                .zip(body.values)
+                .collect(),
         }
     }
+}
 
-    fn subscriber_bits(self) -> &'a AtomicU32 {
-        unsafe { &(*self.as_ptr()).subscribers }
+impl ring::Subscribed for Log {
+    unsafe fn subscriber_bits<'a>(log: *mut Self) -> &'a AtomicU32 {
+        &(*log).subscribers
     }
 
+    fn clear_filter(log: Mapped<'_, Self>, slot: u32) {
+        log.set_filter(slot, &[NO_ID; FILTER_IDS]);
+    }
+}
+
+impl<'a> Mapped<'a, Log> {
     fn filter_words(self, slot: usize) -> &'a [AtomicI32; FILTER_IDS] {
         unsafe { &(*self.as_ptr()).filters[slot] }
     }
@@ -126,20 +142,10 @@ impl<'a> Mapped<'a, Log> {
         if id < 0 {
             return 0;
         }
-        ring::subscribers_where(self.subscriber_bits(), |slot| {
+        self.subscribers_where(|slot| {
             self.filter_words(slot)
                 .iter()
                 .any(|wanted| wanted.load(Ordering::Acquire) == id)
-        })
-    }
-
-    pub fn subscribe(self, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
-        ring::subscribe(self.subscriber_bits(), SUBSCRIBER_SLOTS, |slot| {
-            let created = create_event(slot);
-            if created {
-                self.set_filter(slot, &[NO_ID; FILTER_IDS]);
-            }
-            created
         })
     }
 
@@ -149,73 +155,25 @@ impl<'a> Mapped<'a, Log> {
         }
     }
 
-    pub fn unsubscribe(self, slot: u32) {
-        ring::unsubscribe(self.subscriber_bits(), slot);
-    }
-
-    pub fn written(self) -> u64 {
-        unsafe { (*self.as_ptr()).header.written() }
-    }
-
     pub fn push(self, time_us: u64, run: &Run) {
-        let Run {
-            phase,
-            event_type,
-            tick,
-            depth,
-            arg_count,
-            args,
-        } = *run;
-        let stored = args.len().min(ARG_COUNT);
-        let log = self.as_ptr();
-        unsafe {
-            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-                write_volatile(addr_of_mut!((*slot).time_us), time_us);
-                write_volatile(addr_of_mut!((*slot).event_type), event_type);
-                write_volatile(addr_of_mut!((*slot).tick), tick.unwrap_or(-1));
-                write_volatile(addr_of_mut!((*slot).phase), phase);
-                write_volatile(addr_of_mut!((*slot).arg_count), arg_count);
-                write_volatile(addr_of_mut!((*slot).depth), depth);
-                write_volatile(addr_of_mut!((*slot).stored), stored as u8);
-                for (i, &(kind, value)) in args[..stored].iter().enumerate() {
-                    write_volatile(addr_of_mut!((*slot).kinds[i]), kind);
-                    write_volatile(addr_of_mut!((*slot).values[i]), value);
-                }
-            });
+        let stored = run.args.len().min(ARG_COUNT);
+        let mut kinds = [0; ARG_COUNT];
+        let mut values = [0; ARG_COUNT];
+        for (i, &(kind, value)) in run.args[..stored].iter().enumerate() {
+            kinds[i] = kind;
+            values[i] = value;
         }
-    }
-
-    pub fn read_since(self, since: u64, limit: usize) -> Page {
-        let log = self.as_ptr();
-        unsafe {
-            ring::read_since(
-                &(*log).header,
-                addr_of!((*log).entries),
-                since,
-                limit,
-                |at, slot| {
-                    let stored = (read_volatile(addr_of!((*slot).stored)) as usize).min(ARG_COUNT);
-                    let args = (0..stored)
-                        .map(|i| {
-                            (
-                                read_volatile(addr_of!((*slot).kinds[i])),
-                                read_volatile(addr_of!((*slot).values[i])),
-                            )
-                        })
-                        .collect();
-                    Entry {
-                        sequence: at,
-                        time_us: read_volatile(addr_of!((*slot).time_us)),
-                        event_type: read_volatile(addr_of!((*slot).event_type)),
-                        tick: Some(read_volatile(addr_of!((*slot).tick))).filter(|&tick| tick >= 0),
-                        phase: read_volatile(addr_of!((*slot).phase)),
-                        arg_count: read_volatile(addr_of!((*slot).arg_count)),
-                        depth: read_volatile(addr_of!((*slot).depth)),
-                        args,
-                    }
-                },
-            )
-        }
+        self.push_body(Body {
+            time_us,
+            event_type: run.event_type,
+            tick: run.tick.unwrap_or(-1),
+            arg_count: run.arg_count,
+            depth: run.depth,
+            stored: stored as u8,
+            phase: run.phase,
+            kinds,
+            values,
+        });
     }
 }
 
@@ -250,7 +208,7 @@ mod tests {
         assert_eq!(size_of::<Slot>(), 112);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
         assert_eq!(
-            LOG_SIZE,
+            size_of::<Log>(),
             64 + SLOT_COUNT * 112 + SUBSCRIBER_SLOTS as usize * FILTER_IDS * 4
         );
     }
@@ -349,5 +307,41 @@ mod tests {
         assert!(filter(&[1; FILTER_IDS + 1]).is_none());
         assert!(filter_has(&filter(&[7]).unwrap(), 7));
         assert!(!filter_has(&filter(&[]).unwrap(), -1));
+    }
+
+    #[test]
+    fn slot_bytes() {
+        let memory = memory();
+        let log = memory.mapped();
+        let args: [(u8, i32); ARG_COUNT] = core::array::from_fn(|i| (i as u8 + 1, i as i32 + 100));
+        log.push(
+            0x0102_0304_0506_0708,
+            &run(phase::END, 76, 7, 0x1122, &args),
+        );
+        let slot = memory.bytes::<112>(64);
+        assert_eq!(align_of::<Slot>(), 8);
+        assert_eq!(memory.bytes(0), [0, 128, 0, 0, 112, 0, 0, 0]);
+        assert_eq!(memory.bytes(8), 1u64.to_le_bytes());
+        assert_eq!(slot[..8], 1u64.to_le_bytes());
+        assert_eq!(slot[8..16], 0x0102_0304_0506_0708u64.to_le_bytes());
+        assert_eq!(slot[16..20], 76i32.to_le_bytes());
+        assert_eq!(slot[20..24], 100i32.to_le_bytes());
+        assert_eq!(slot[24..26], 0x1122u16.to_le_bytes());
+        assert_eq!(slot[26..29], [7, ARG_COUNT as u8, phase::END]);
+        for (i, (kind, value)) in args.into_iter().enumerate() {
+            assert_eq!(slot[29 + i], kind);
+            assert_eq!(slot[48 + i * 4..52 + i * 4], value.to_le_bytes());
+        }
+        assert_eq!(core::mem::offset_of!(Log, subscribers), 16);
+        assert_eq!(core::mem::offset_of!(Log, filters), 64 + SLOT_COUNT * 112);
+
+        log.push(
+            0,
+            &Run {
+                tick: None,
+                ..run(phase::START, 76, 0, 0, &[])
+            },
+        );
+        assert_eq!(memory.bytes(64 + 112 + 20), (-1i32).to_le_bytes());
     }
 }

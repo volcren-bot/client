@@ -34,9 +34,8 @@ export type Option = {
 	key: number,
 	widget: Widget,
 }
-export type LevelUp = { skill: string, level: number }
 ```
-An option line: cleaned `text`, tagged `raw_text`, 1-based `index`, the `key` that picks it and its `widget`. `LevelUp` is a parsed level-up.
+An option line: cleaned `text`, tagged `raw_text`, 1-based `index`, the `key` that picks it and its `widget`.
 
 ## ChatOptions.get
 
@@ -283,36 +282,6 @@ Example:
 local message = ChatOptions.level_up_message()
 if message then
 	print("level up:", message.text)
-end
-```
-
-## ChatOptions.parse_level_up
-
-Definition:
-```luau
-function ChatOptions.parse_level_up(text: string): LevelUp?
-```
-Parses the skill and level from level-up display text or the level-up game message; `nil` when it isn't one.
-
-Example:
-```luau
-local up = ChatOptions.parse_level_up("Congratulations, you've just advanced your Prayer level. You are now level 12.")
-print(up and up.skill, up and up.level) -- Prayer 12
-```
-
-## ChatOptions.level_up
-
-Definition:
-```luau
-function ChatOptions.level_up(): LevelUp?
-```
-`parse_level_up` of the open dialogue text, without dismissing it.
-
-Example:
-```luau
-local up = ChatOptions.level_up()
-if up then
-	print(`{up.skill} is now level {up.level}`)
 end
 ```
 

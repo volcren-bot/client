@@ -4,7 +4,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{Entity, Subscription};
 
 use super::*;
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 
 mod code;
 
@@ -32,17 +32,6 @@ pub(super) struct Ui {
 
 fn group_width(buttons: usize, width: Pixels) -> Pixels {
     (width + px(1.0)) * buttons as f32 + px(1.0)
-}
-
-fn page_width(window: &Window) -> Pixels {
-    let width = window.viewport_size().width;
-    let margin = (width * 0.02).clamp(px(8.0), px(16.0));
-    let side = if width < px(SIDEBAR_MIN_WINDOW) {
-        px(SIDEBAR_HANDLE_WIDTH)
-    } else {
-        px(SIDEBAR_WIDTH)
-    };
-    width - side - margin * 2.0
 }
 
 impl LoaderApp {
@@ -137,16 +126,16 @@ impl LoaderApp {
     }
 
     fn sync_editor(&mut self, parts: &Parts, window: &mut Window, cx: &mut Context<Self>) -> usize {
-        let text = self.editor.file.text.clone();
+        let text = &self.editor.file.text;
         if self.editor.ui.path.as_deref() != Some(self.editor.file.path.as_str()) {
             self.editor.ui.path = Some(self.editor.file.path.clone());
-            parts.code.update(cx, |code, cx| code.load(&text, cx));
+            parts.code.update(cx, |code, cx| code.load(text, cx));
         } else {
-            parts.code.update(cx, |code, cx| code.set_text(&text, cx));
+            parts.code.update(cx, |code, cx| code.set_text(text, cx));
         }
         let matches = if self.editor.find.open {
             find_matches(
-                &text,
+                text,
                 &self.editor.find.query,
                 self.editor.find.case_sensitive,
             )
@@ -166,15 +155,9 @@ impl LoaderApp {
         parts
             .code
             .update(cx, |code, cx| code.set_matches(ranges, current, jump, cx));
-        for (input, value) in [
-            (&parts.query, &self.editor.find.query),
-            (&parts.replacement, &self.editor.find.replacement),
-        ] {
-            if input.read(cx).value().as_ref() != value.as_str() {
-                let value = value.clone();
-                input.update(cx, |input, cx| input.set_value(value, window, cx));
-            }
-        }
+        let find = &self.editor.find;
+        fields::sync_input(&parts.query, &find.query, window, cx);
+        fields::sync_input(&parts.replacement, &find.replacement, window, cx);
         if self.editor.find.open && std::mem::take(&mut self.editor.find.focus) {
             parts.query.update(cx, |input, cx| input.focus(window, cx));
         }
@@ -302,11 +285,10 @@ impl LoaderApp {
                 "Run",
                 width,
                 can_run,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                on_click(cx, move |app| {
                     if let Some(pid) = pid {
                         app.run_editor_file(pid);
                     }
-                    cx.notify();
                 }),
             )
             .when_some(block, |this, why| this.tooltip(widgets::tooltip(why))),
@@ -340,11 +322,10 @@ impl LoaderApp {
                     "Open last",
                     width,
                     open_last,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                    on_click(cx, |app| {
                         if let Some(path) = app.last_script.clone() {
                             app.open_path(std::path::Path::new(&path));
                         }
-                        cx.notify();
                     }),
                 )
                 .when_some(last.filter(|_| open_last), |this, path| {
@@ -357,10 +338,7 @@ impl LoaderApp {
                 "Save",
                 width,
                 !self.editor.file.path.is_empty(),
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.save_script();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.save_script()),
             ))
             .child(widgets::icon_button(
                 "editor-save-as",
@@ -394,10 +372,7 @@ impl LoaderApp {
                     "find-previous",
                     "Previous",
                     any,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.find_step(true);
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.find_step(true)),
                 )
                 .when(any, |this| this.tooltip(widgets::tooltip("Shift+Enter"))),
             )
@@ -406,10 +381,7 @@ impl LoaderApp {
                     "find-next",
                     "Next",
                     any,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.find_step(false);
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.find_step(false)),
                 )
                 .when(any, |this| this.tooltip(widgets::tooltip("Enter"))),
             )
@@ -431,10 +403,7 @@ impl LoaderApp {
                     "find-close",
                     "Close",
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.editor.find.open = false;
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.editor.find.open = false),
                 )
                 .tooltip(widgets::tooltip("Escape")),
             );
@@ -449,19 +418,13 @@ impl LoaderApp {
                     "find-replace",
                     "Replace",
                     any,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.replace_current();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.replace_current()),
                 ))
                 .child(widgets::button(
                     "find-replace-all",
                     "Replace all",
                     any,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.replace_all();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.replace_all()),
                 ))
         });
         div()
@@ -564,7 +527,7 @@ impl LoaderApp {
             return;
         };
         let file = match restart {
-            Some(id) => match self.run_by_id(id).and_then(|r| r.file.clone()) {
+            Some(id) => match self.run_by_id(id).and_then(Run::file).cloned() {
                 Some(file) => file,
                 None => return,
             },
@@ -593,7 +556,7 @@ impl LoaderApp {
     ) -> Option<AnyElement> {
         let restart = self.reload_prompt.as_ref().map(|prompt| prompt.restart)?;
         let file = match restart {
-            Some(id) => match self.run_by_id(id).and_then(|r| r.file.clone()) {
+            Some(id) => match self.run_by_id(id).and_then(Run::file).cloned() {
                 Some(file) => file,
                 None => {
                     self.reload_prompt = None;
@@ -610,12 +573,7 @@ impl LoaderApp {
         } else {
             format!("{name} changed on disk since it was loaded. Reload it before running?")
         };
-        let answer = |choice: Option<bool>| {
-            cx.listener(move |app: &mut LoaderApp, _: &ClickEvent, _, cx| {
-                app.answer_reload(choice);
-                cx.notify();
-            })
-        };
+        let answer = |choice: Option<bool>| on_click(cx, move |app| app.answer_reload(choice));
         let buttons = div()
             .flex()
             .flex_wrap()

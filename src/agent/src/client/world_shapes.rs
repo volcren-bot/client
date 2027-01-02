@@ -1,10 +1,11 @@
-use std::{
-    collections::HashSet,
-    ffi::{c_void, CString},
-    ptr::NonNull,
-    sync::Mutex,
-};
+use std::{collections::HashSet, sync::Mutex};
 
+use super::{
+    graphics::{draw_world, Atlas, Layer, WorldVertex},
+    own::{OwnMemory, LAYOUT},
+    writer::Writer,
+};
+use crate::shared::mapping::SharedMemory;
 use decode::{
     font::Font,
     model::Model,
@@ -16,22 +17,6 @@ use ipc::{
     state::{model_target, ModelRequest},
     world_shapes::{self, Channel, World, CHANNELS},
     Mapped,
-};
-use windows::{
-    core::PCSTR,
-    Win32::{
-        Foundation::{CloseHandle, HANDLE},
-        System::Memory::{
-            CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-            MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-        },
-    },
-};
-
-use super::{
-    graphics::{draw_world, Atlas, Layer, WorldVertex},
-    own::{OwnMemory, LAYOUT},
-    writer::Writer,
 };
 
 const LABEL_SCALE: i32 = 2;
@@ -48,43 +33,26 @@ pub fn create(pid: u32) {
     if state.is_some() {
         return;
     }
-    let Some(name) = CString::new(world_shapes::mapping_name(pid)).ok() else {
-        return;
+    let world = match SharedMemory::create(&world_shapes::mapping_name(pid)) {
+        Ok(world) => world,
+        Err(error) => {
+            agent_log!("Cannot create the world shapes mapping, world drawings are off: {error}.");
+            return;
+        }
     };
-    unsafe {
-        let Ok(mapping) = CreateFileMappingA(
-            HANDLE::default(),
-            None,
-            PAGE_READWRITE,
-            0,
-            world_shapes::SIZE as u32,
-            PCSTR(name.as_ptr().cast()),
-        ) else {
-            agent_log!("Cannot create the world shapes mapping; world drawings are off.");
-            return;
-        };
-        let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, world_shapes::SIZE);
-        let Some(world) = NonNull::new(view.Value.cast()) else {
-            agent_log!("Cannot map the world shapes; world drawings are off.");
-            let _ = CloseHandle(mapping);
-            return;
-        };
-        *state = Some(State {
-            world: Mapped::attach(world),
-            view: view.Value,
-            mapping: mapping.0 as isize,
-            channels: Default::default(),
-            font_sequence: None,
-            glyphs: None,
-            solid: Atlas {
-                generation: 0,
-                width: 1,
-                height: 1,
-                texels: vec![255],
-            },
-            terrain: None,
-        });
-    }
+    *state = Some(State {
+        world,
+        channels: Default::default(),
+        font_sequence: None,
+        glyphs: None,
+        solid: Atlas {
+            generation: 0,
+            width: 1,
+            height: 1,
+            texels: vec![255],
+        },
+        terrain: None,
+    });
 }
 
 pub fn close() {
@@ -187,9 +155,7 @@ impl Glyphs {
 }
 
 struct State {
-    world: Mapped<'static, World>,
-    view: *mut c_void,
-    mapping: isize,
+    world: SharedMemory<World>,
     channels: [Shown; CHANNELS],
     font_sequence: Option<u32>,
     glyphs: Option<Glyphs>,
@@ -197,14 +163,9 @@ struct State {
     terrain: Option<Terrain>,
 }
 
-unsafe impl Send for State {}
-
-impl Drop for State {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.view });
-            let _ = CloseHandle(HANDLE(self.mapping as *mut _));
-        }
+impl State {
+    fn any(&self) -> bool {
+        self.channels.iter().any(|c| !c.shapes.is_empty())
     }
 }
 
@@ -217,13 +178,13 @@ fn with_state<T>(use_state: impl FnOnce(&mut State) -> T) -> Option<T> {
 
 pub fn refresh() -> bool {
     with_state(|state| {
-        let world = state.world;
+        let world = state.world.mapped();
         for (i, shown) in state.channels.iter_mut().enumerate() {
             if let Some(channel) = world.channel(i) {
                 shown.refresh(channel);
             }
         }
-        let any = state.channels.iter().any(|c| !c.shapes.is_empty());
+        let any = state.any();
         if any {
             if let Fetch::Changed {
                 sequence, bytes, ..
@@ -240,12 +201,13 @@ pub fn refresh() -> bool {
     .unwrap_or(false)
 }
 
+pub fn any() -> bool {
+    with_state(|state| state.any()).unwrap_or(false)
+}
+
 pub fn draw(viewport: [i32; 4], layer: Layer) {
     let Some(layout) = LAYOUT.get() else { return };
     with_state(|state| {
-        if state.channels.iter().all(|c| c.shapes.is_empty()) {
-            return;
-        }
         let mesh = match layer {
             Layer::World => world_mesh(state, layout),
             Layer::Ui => Some(screen_mesh(state)),

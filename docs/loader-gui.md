@@ -201,5 +201,5 @@ The user changes them in the game's Account Settings panel, and the plugins proc
 ## Platform gotchas
 
 - The loader depends on the `injector` crate, so its non-Windows stubs must keep compiling.
-- Linux: anything Win32 goes through `injector.exe serve` per Wine prefix (JSON lines, `HELPER_TIMEOUT`). A helper answers one request at a time, so frame-waiting requests use `Lane::Frames` and blocking event waits `Lane::Events`.
+- Linux: anything Win32 goes through `injector.exe serve` per Wine prefix (JSON lines, `HELPER_TIMEOUT`). A helper answers one request at a time, so blocking event waits use `Lane::Events`. Each injector build has its own helper, so a run pinned to another release doesn't restart the one the scans use.
 - File dialogs go through GPUI's `prompt_for_new_path` and `prompt_for_paths` and finish in a spawned task. A blocking dialog opened in a click listener runs a nested Windows message loop while the app is borrowed; GPUI's window procedure borrows it again, panics, and the panic aborts the loader.

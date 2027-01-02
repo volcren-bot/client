@@ -89,7 +89,7 @@ pub fn cached(dir: &Path, npcs: &[u32]) -> Option<Table> {
 
 fn save(dir: &Path, table: &Table) -> Result<(), String> {
     let text = serde_json::to_string(table).map_err(|e| e.to_string())?;
-    crate::paths::write_atomic(&dir.join(file_name(&table.npcs)), text.as_bytes())
+    injector::files::write_atomic(&dir.join(file_name(&table.npcs)), text.as_bytes())
         .map_err(|e| format!("Couldn't save the loot table: {e}"))
 }
 
@@ -378,7 +378,7 @@ fn wiki_fetch() -> impl FnMut(&str) -> Result<String, String> {
 }
 
 pub fn today() -> String {
-    date(crate::paths::unix_secs())
+    date(injector::files::unix_secs())
 }
 
 pub fn date(unix: u64) -> String {

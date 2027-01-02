@@ -1,6 +1,6 @@
 # Obelisk
 
-The Wilderness obelisks: four stones around a 3 x 3 grid; activating one teleports everyone on the grid. A known landing needs "Set Destination" (Wilderness hard diary), a row of the list (group 187 or 947, the generic lists `LISTS` holds, told apart from other menus by `TITLE_TEXT`), then "Teleport to Destination" from the grid; plain "Activate" picks any of the six at random, the one you stand at included, and the chooser weighs it that way (see `Transports.hub`). Another player activating first decides for everyone. A Tele Block stops you being teleported. House obelisks aren't supported.
+The Wilderness obelisks: four stones around a 3 x 3 grid; activating one teleports everyone on the grid. A known landing needs "Set Destination" (Wilderness hard diary), a row of the list (group 187 or 947, the generic lists read through [ListMenu](list_menu.md), told apart from other menus by `TITLE_TEXT`), then "Teleport to Destination" from the grid; plain "Activate" picks any of the six at random, the one you stand at included, and the chooser weighs it that way (see `Transports.hub`). Another player activating first decides for everyone. A Tele Block stops you being teleported. House obelisks aren't supported.
 
 ```luau
 local Obelisk = require("@volcren/obelisk")
@@ -10,10 +10,6 @@ local Obelisk = require("@volcren/obelisk")
 
 Definition:
 ```luau
-Obelisk.LISTS = {
-	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
-	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
-}
 Obelisk.TITLE_TEXT = "Select Obelisk destination"
 Obelisk.OBJECT = "Obelisk"
 Obelisk.SET = "Set Destination"
@@ -27,7 +23,7 @@ Obelisk.SETTLE_MS = { 250, 500 }
 Obelisk.GRID_TIMEOUT_MS = 4000
 Obelisk.START_TIMEOUT_MS = 6000
 ```
-Widget ids of both lists, the title, object name and options, stone search radius in tiles, open/close waits, poll rate, settle after opening, the walk-back timeout, and how long a click may take to activate the stones.
+The title, object name and options, stone search radius in tiles, open/close waits, poll rate, settle after opening, the walk-back timeout, and how long a click may take to activate the stones.
 
 ## Obelisk.Level
 
@@ -82,7 +78,7 @@ Definition:
 ```luau
 function Obelisk.destinations(): { Destination }?
 ```
-Rows of the open list, each with `name` and `row`. Nil when not open.
+Rows of the open list, each a `ListMenu.Destination`. Nil when not open.
 
 Example:
 ```luau
@@ -108,9 +104,9 @@ print(Obelisk.select(Obelisk.Level.Level19))
 
 Definition:
 ```luau
-function Obelisk.close(): boolean
+function Obelisk.close(key_probability: number?): boolean
 ```
-Closes the list via `Toplevel.close`. True once closed.
+Closes the list via `Toplevel.close` (`nil` or 0 uses the Escape biometric). True once closed.
 
 Example:
 ```luau

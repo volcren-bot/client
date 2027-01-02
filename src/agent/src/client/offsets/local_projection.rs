@@ -1,26 +1,5 @@
 use super::{projection::Projection, scene::Scene, *};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalProjection {
-    pub zoom: u32,
-    pub view_holder: u32,
-    pub view: u32,
-    pub view_center: u32,
-    pub view_offset_x: u32,
-    pub view_offset_y: u32,
-    pub trig: u32,
-    pub canvas_size: u32,
-    pub ui_size: u32,
-    pub heights: u32,
-    pub settings: u32,
-    pub tile_x: u32,
-    pub tile_model: u32,
-    pub tile_paint: u32,
-    pub model_vertices: u32,
-    pub model_triangles: u32,
-    pub decoration_height: u32,
-}
-
 fn plain_memory(i: &Instruction) -> bool {
     i.op1_kind() == OpKind::Memory
         && i.memory_index() == Register::None
@@ -358,7 +337,7 @@ pub fn find_local_projection(
     canvas: u32,
     projection: &Projection,
     scene: &Scene,
-) -> Result<LocalProjection, ScanError> {
+) -> Result<ProjectionLayout, ScanError> {
     let instrs = whole_function(pe, projection.world_to_screen, 0x300);
     let zoom = zoom(&instrs, client)?;
     let view_holder = view_holder(pe, &instrs, canvas)?;
@@ -424,7 +403,13 @@ pub fn find_local_projection(
     let tile_x = tile_x(pe, &reachable(pe, tile_height, 2))?;
     let (model_vertices, model_triangles) = tile_model(pe)?;
 
-    Ok(LocalProjection {
+    Ok(ProjectionLayout {
+        top_world_view: projection.top_world_view,
+        plane: projection.plane,
+        scene: scene.scene,
+        size_x: scene.size_x,
+        size_y: scene.size_y,
+        tiles: scene.tiles,
         zoom,
         view_holder,
         view,
@@ -439,6 +424,7 @@ pub fn find_local_projection(
         tile_x,
         tile_model: tile_model_slot,
         tile_paint,
+        ground_decoration: scene.ground_decoration,
         model_vertices,
         model_triangles,
         decoration_height,

@@ -5,8 +5,6 @@ local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Chat = require("@volcren/chat")
 local Interact = require("@volcren/interact")
-local Mouse = require("@volcren/mouse")
-local Random = require("@volcren/random")
 local SidePanels = require("@volcren/side_panels")
 local Widgets = require("@volcren/widgets")
 
@@ -101,21 +99,20 @@ function Music.is_playing(name: string): boolean
 end
 
 function Music.scroll_to(name: string): Track?
-	for _ = 1, Music.MAX_SCROLLS do
-		local track, view = Music.find(name), widget(Music.GROUP, Music.VIEW)
-		if track == nil or view == nil or not Music.is_open() then
-			return nil
-		end
-		local above = view.y - track.area.y
-		local below = track.area.y + track.area.height - (view.y + view.height)
-		if above <= 0 and below <= 0 then
-			return track
-		end
-		local notches = math.ceil(math.max(above, below) / Music.NOTCH_PIXELS)
-		Mouse.scroll(math.clamp(notches, 1, Music.MAX_NOTCHES), below > 0, view)
-		Random.sleep(150, 300)
-	end
-	return nil
+	return Widgets.scroll_to({
+		view = function(): Widget?
+			return widget(Music.GROUP, Music.VIEW)
+		end,
+		find = function(): Track?
+			return if Music.is_open() then Music.find(name) else nil
+		end,
+		area = function(found: Track): Widget
+			return found.area
+		end,
+		notches = Widgets.notches(Music.NOTCH_PIXELS, Music.MAX_NOTCHES),
+		pause = { 150, 300 },
+		tries = Music.MAX_SCROLLS,
+	})
 end
 
 function Music.play(name: string): (boolean, string?)

@@ -263,7 +263,7 @@ pub fn snapshot(
     };
     map.insert("inventory".into(), json!(items(INVENTORY)));
     map.insert("equipment".into(), json!(items(EQUIPMENT)));
-    map.insert("taken_at".into(), json!(crate::paths::unix_secs()));
+    map.insert("taken_at".into(), json!(injector::files::unix_secs()));
     Value::Object(map)
 }
 
@@ -365,7 +365,7 @@ pub fn store_record(record: &Record) -> Result<(), String> {
     let key = crate::accounts::create_key()?;
     let plain = serde_json::to_vec(record).map_err(|e| e.to_string())?;
     let sealed = crate::accounts::seal(&key, &plain)?;
-    crate::paths::write_atomic(&path, &sealed)
+    injector::files::write_atomic(&path, &sealed)
 }
 
 pub fn load_record(session_id: &str) -> Option<Record> {

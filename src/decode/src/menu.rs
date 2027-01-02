@@ -214,20 +214,21 @@ impl MenuObject {
         let no_npc_attack = settings
             .as_ref()
             .is_some_and(|s| s.npc_attack == NPC_ATTACK_HIDDEN);
+        let at = self.object + self.entries_offset(memory)?;
+        let size = self.rules.entry_size as u64;
+        let (items, addresses) = menu_swaps::vector(memory, at, size, MAX_ENTRIES)?;
         let dropped = |e: u64, info: &MenuEntryInfo| {
-            filters.iter().any(|f| all_hold(&f.line, memory, e))
+            filters.iter().any(|f| all_hold(&f.line, &items, e))
                 || (no_npc_attack
                     && info.kind == menu_kind::NPC
                     && text(&info.option) == NPC_ATTACK)
                 || self.foreign_follower(memory, layout, info)
         };
-        let at = self.object + self.entries_offset(memory)?;
-        let size = self.rules.entry_size as u64;
         let mut entries = Vec::new();
-        for e in menu_swaps::vector(memory, at, size, MAX_ENTRIES)? {
-            let info = self.entry(memory, e)?;
+        for e in addresses {
+            let info = self.entry(&items, e)?;
             if !dropped(e, &info) {
-                let extra = self.extra(memory, layout, e, &info, settings.is_some())?;
+                let extra = self.extra(&items, layout, e, &info, settings.is_some())?;
                 entries.push((info, extra));
             }
         }
@@ -734,7 +735,7 @@ pub fn menu(memory: &impl Memory, layout: &Layout) -> Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::Fake;
+    use crate::memory::{Counting, Fake};
 
     const BASE: u64 = 0x1000_0000;
     const CLIENT: u64 = 0x2000_0000;
@@ -776,6 +777,7 @@ mod tests {
 
     fn menu(entries: &[(&str, u8, i32, u8)]) -> Fake {
         let mut memory = Fake::default();
+        memory.put(ENTRIES, &vec![0; SIZE as usize * entries.len()]);
         memory.put_u64(BASE + 0x100, CLIENT);
         memory.put_u64(CLIENT + 0x10, OBJECT);
         memory.put_u64(OBJECT + 0x40, ENTRIES);
@@ -819,6 +821,22 @@ mod tests {
         assert_eq!(options(&read), ["Take", "Walk here", "Examine", "Cancel"]);
         let take = &read.entries.unwrap()[0];
         assert_eq!((take.x, take.y), (3188, 3429));
+    }
+
+    #[test]
+    fn a_line_costs_one_read_per_text() {
+        let layout = layout();
+        let reads = |lines: usize| {
+            let memory = menu(&vec![("Take", 4, 0, 0); lines]);
+            let counting = Counting(&memory, Default::default());
+            let object = MenuObject::current(&counting, &layout).unwrap();
+            object.entries_offset(&counting).unwrap();
+            counting.1.set(0);
+            let read = object.sorted_entries(&counting, &layout).unwrap();
+            assert_eq!(read.len(), lines);
+            counting.1.get()
+        };
+        assert_eq!(reads(7) - reads(2), 5 * 2);
     }
 
     #[test]

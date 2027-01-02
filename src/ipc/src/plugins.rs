@@ -1,6 +1,6 @@
 use alloc::{format, string::String};
 use core::{
-    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
+    ptr::{addr_of, addr_of_mut},
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
@@ -82,8 +82,8 @@ pub struct Press {
 }
 
 #[repr(C)]
-struct Slot {
-    commit: AtomicU64,
+#[derive(Clone, Copy)]
+pub struct Body {
     shown: u64,
     drawing: u32,
     item: u32,
@@ -91,11 +91,7 @@ struct Slot {
     text: Text,
 }
 
-impl ring::Slot for Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-        &*addr_of!((*slot).commit)
-    }
-}
+type Slot = ring::Slot<Body>;
 
 pub type Bytes = Block<BLOCK_BYTES>;
 
@@ -118,6 +114,25 @@ pub struct Plugins {
 
 pub const SIZE: usize = size_of::<Plugins>();
 
+impl ring::Log for Plugins {
+    type Body = Body;
+    type Entry = Option<Press>;
+
+    unsafe fn ring(log: *mut Self) -> (*mut ring::Header, *mut [Slot]) {
+        (addr_of_mut!((*log).presses), addr_of_mut!((*log).slots))
+    }
+
+    fn entry(_sequence: u64, body: &Body) -> Option<Press> {
+        Some(Press {
+            shown: Shown::unpack(body.shown)?,
+            drawing: body.drawing,
+            item: body.item,
+            value: body.value,
+            text: body.text,
+        })
+    }
+}
+
 impl<'a> Mapped<'a, Plugins> {
     fn agent(self) -> &'a AtomicU32 {
         unsafe { &*addr_of!((*self.as_ptr()).agent) }
@@ -138,9 +153,7 @@ impl<'a> Mapped<'a, Plugins> {
     pub fn start(self) {
         self.host_field().store(0, Ordering::Release);
         self.show(None);
-        unsafe {
-            ring::Header::init::<Slot, PRESS_SLOTS>(addr_of_mut!((*self.as_ptr()).presses));
-        }
+        self.init();
         self.agent().store(1, Ordering::Release);
     }
 
@@ -178,41 +191,21 @@ impl<'a> Mapped<'a, Plugins> {
     }
 
     pub fn press(self, press: Press) {
-        let this = self.as_ptr();
-        unsafe {
-            ring::push(&(*this).presses, addr_of!((*this).slots), |slot| {
-                write_volatile(addr_of_mut!((*slot).shown), Shown::pack(Some(press.shown)));
-                write_volatile(addr_of_mut!((*slot).drawing), press.drawing);
-                write_volatile(addr_of_mut!((*slot).item), press.item);
-                write_volatile(addr_of_mut!((*slot).value), press.value);
-                write_volatile(addr_of_mut!((*slot).text), press.text);
-            });
-        }
+        self.push_body(Body {
+            shown: Shown::pack(Some(press.shown)),
+            drawing: press.drawing,
+            item: press.item,
+            value: press.value,
+            text: press.text,
+        });
     }
 
     pub fn pressed(self) -> u64 {
-        unsafe { (*addr_of!((*self.as_ptr()).presses)).written() }
+        self.written()
     }
 
     pub fn presses(self, since: u64) -> ring::Page<Option<Press>> {
-        let this = self.as_ptr();
-        unsafe {
-            ring::read_since(
-                &(*this).presses,
-                addr_of!((*this).slots),
-                since,
-                PRESS_SLOTS,
-                |_, slot| {
-                    Some(Press {
-                        shown: Shown::unpack(read_volatile(addr_of!((*slot).shown)))?,
-                        drawing: read_volatile(addr_of!((*slot).drawing)),
-                        item: read_volatile(addr_of!((*slot).item)),
-                        value: read_volatile(addr_of!((*slot).value)),
-                        text: read_volatile(addr_of!((*slot).text)),
-                    })
-                },
-            )
-        }
+        self.read_since(since, PRESS_SLOTS)
     }
 
     pub fn listing(self) -> Mapped<'a, Bytes> {
@@ -290,5 +283,44 @@ mod tests {
         assert_eq!((plugins.host(), plugins.shown()), (0, None));
         plugins.stop();
         assert!(!plugins.agent_loaded());
+    }
+
+    #[test]
+    fn slot_bytes() {
+        let memory = Zeroed::<Plugins>::new();
+        let plugins = memory.mapped();
+        plugins.start();
+        plugins.press(Press {
+            shown: Shown {
+                generation: 11,
+                plugin: 2,
+            },
+            drawing: 12,
+            item: 13,
+            value: 14,
+            text: Text::new("ore"),
+        });
+        let slot = memory.bytes::<96>(40);
+        assert_eq!((size_of::<Slot>(), align_of::<Slot>()), (96, 8));
+        assert_eq!(memory.bytes(24), [128, 0, 0, 0, 96, 0, 0, 0]);
+        assert_eq!(memory.bytes(32), 1u64.to_le_bytes());
+        assert_eq!(slot[..8], 1u64.to_le_bytes());
+        assert_eq!(
+            slot[8..16],
+            Shown::pack(Some(Shown {
+                generation: 11,
+                plugin: 2
+            }))
+            .to_le_bytes()
+        );
+        assert_eq!(slot[16..20], 12u32.to_le_bytes());
+        assert_eq!(slot[20..24], 13u32.to_le_bytes());
+        assert_eq!(slot[24..28], 14i32.to_le_bytes());
+        assert_eq!(slot[28..32], 3u32.to_le_bytes());
+        assert_eq!(slot[32..35], *b"ore");
+        assert_eq!(slot[35..96], [0; 61]);
+        assert_eq!(core::mem::offset_of!(Plugins, shown), 16);
+        assert_eq!(core::mem::offset_of!(Plugins, slots), 40);
+        assert_eq!(core::mem::offset_of!(Plugins, listing), 40 + 128 * 96);
     }
 }

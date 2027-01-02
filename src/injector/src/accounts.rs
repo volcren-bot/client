@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     account::Settings,
     bank_pin::parse_pin,
+    files::write_atomic,
     house::{Altar, BOX, BoxTier, PIECES},
     transports::{FAIRY_RING_WAYS, TYPES, fairy_ring_way},
 };
@@ -202,17 +203,6 @@ impl Folder {
             .ok_or_else(|| "that isn't an account's hash".to_owned())
     }
 
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
-        let fresh = path.with_extension(format!("{}.new", std::process::id()));
-        fs::create_dir_all(&self.0)
-            .and_then(|()| fs::write(&fresh, bytes))
-            .and_then(|()| fs::rename(&fresh, path))
-            .map_err(|error| {
-                let _ = fs::remove_file(&fresh);
-                format!("{}: {error}", path.display())
-            })
-    }
-
     pub fn load(&self, hash: &str) -> Result<Option<Entry>, String> {
         let path = self.file(hash)?;
         read(&path)?
@@ -225,7 +215,7 @@ impl Folder {
 
     pub fn save(&self, hash: &str, entry: &Entry) -> Result<(), String> {
         let bytes = serde_json::to_vec(entry).map_err(|error| error.to_string())?;
-        self.write(&self.file(hash)?, &bytes)
+        write_atomic(&self.file(hash)?, &bytes)
     }
 
     pub fn hashes(&self) -> Vec<String> {
@@ -244,7 +234,7 @@ impl Folder {
     }
 
     pub fn save_key(&self, key: &Key) -> Result<(), String> {
-        self.write(&self.0.join(KEY_FILE), key)
+        write_atomic(&self.0.join(KEY_FILE), key)
     }
 }
 

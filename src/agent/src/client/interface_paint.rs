@@ -1,22 +1,17 @@
 use std::{
     panic::catch_unwind,
-    sync::{
-        atomic::{AtomicI32, Ordering},
-        OnceLock,
-    },
+    sync::atomic::{AtomicI32, Ordering},
 };
 
-use retour::GenericDetour;
-
-use super::{detour, unload::HookCall};
+use super::{detour::Hook, unload::HookCall};
 
 type Paint = unsafe extern "system" fn(u64, u64, u32, u32, u32);
 
-static PAINT: OnceLock<GenericDetour<Paint>> = OnceLock::new();
+static PAINT: Hook<Paint> = Hook::new("Interface paint");
 static VIEWPORT: [AtomicI32; 4] = [const { AtomicI32::new(0) }; 4];
 
 pub fn hooked() -> bool {
-    PAINT.get().is_some_and(GenericDetour::is_enabled)
+    PAINT.is_enabled()
 }
 
 pub fn set_viewport(viewport: [i32; 4]) {
@@ -32,29 +27,14 @@ unsafe extern "system" fn paint(painter: u64, context: u64, width: u32, height: 
         super::hooks::paint_world_layer(viewport);
     });
     PAINT
-        .get()
-        .unwrap()
+        .original()
         .call(painter, context, width, height, scaling);
 }
 
 pub unsafe fn hook(address: u64) {
-    if PAINT.get().is_some() {
-        return;
-    }
-    let Some(detour) = detour::create::<Paint>(address, paint, "interface paint") else {
-        return;
-    };
-    detour::enable(
-        PAINT.get_or_init(|| detour),
-        "interface paint hook",
-        "Interface paint hooked",
-    );
+    PAINT.install(address, paint, ());
 }
 
 pub unsafe fn unhook() {
-    detour::disable(
-        PAINT.get(),
-        "interface paint hook",
-        Some("Interface paint unhooked"),
-    );
+    PAINT.disable();
 }

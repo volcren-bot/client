@@ -33,18 +33,14 @@ pub trait Memory {
     }
 
     fn i32s(&self, address: u64, count: usize) -> Option<Vec<i32>> {
-        let mut bytes = vec![0u8; count * 4];
-        if count > 0 && !self.read(address, &mut bytes) {
-            return None;
-        }
-        Some(
-            bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&c| i32::from_le_bytes(c))
-                .collect(),
-        )
+        let mut values = vec![0i32; count];
+        let bytes = unsafe {
+            core::slice::from_raw_parts_mut(
+                values.as_mut_ptr().cast::<u8>(),
+                size_of_val(values.as_slice()),
+            )
+        };
+        (count == 0 || self.read(address, bytes)).then_some(values)
     }
 }
 

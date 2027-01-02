@@ -200,11 +200,7 @@ function ItemRetrieval.close_button(): Widget?
 end
 
 function ItemRetrieval.close(key_probability: number?): boolean
-	return Toplevel.close(
-		ItemRetrieval.GROUP,
-		ItemRetrieval.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(ItemRetrieval.GROUP, ItemRetrieval.close_button, Toplevel.escape_chance(key_probability))
 end
 
 return ItemRetrieval

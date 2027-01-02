@@ -7,10 +7,9 @@ use ipc::{
     read::{self, Memory},
     state::{part, Layout},
 };
-use retour::{Function, GenericDetour};
 
 use super::{
-    detour,
+    detour::Hook,
     hider::{self, hide},
     offsets::{MinimapDraw, Scene},
     own::OwnMemory,
@@ -42,62 +41,43 @@ pub struct Rule {
 }
 
 static RULE: OnceLock<Rule> = OnceLock::new();
-static DRAW: OnceLock<GenericDetour<Draw>> = OnceLock::new();
-static ICONS: OnceLock<GenericDetour<Icons>> = OnceLock::new();
-static DOT: OnceLock<GenericDetour<Dot>> = OnceLock::new();
-static TILE: OnceLock<GenericDetour<Tile>> = OnceLock::new();
-static SPRITE: OnceLock<GenericDetour<Sprite>> = OnceLock::new();
+static DRAW: Hook<Draw> = Hook::new("Minimap draw");
+static ICONS: Hook<Icons> = Hook::new("Minimap icon draw");
+static DOT: Hook<Dot> = Hook::new("Minimap dot draw");
+static TILE: Hook<Tile> = Hook::new("Minimap tile draw");
+static SPRITE: Hook<Sprite> = Hook::new("Minimap sprite draw");
 static OBJECT: AtomicU64 = AtomicU64::new(0);
 static PICTURE: AtomicU64 = AtomicU64::new(0);
-
-unsafe fn hook_one<T: Function>(
-    slot: &OnceLock<GenericDetour<T>>,
-    address: u64,
-    detour: T,
-    what: &str,
-) {
-    if let Some(created) = detour::create(address, detour, what) {
-        detour::enable(
-            slot.get_or_init(|| created),
-            what,
-            &format!("Hooked the {what}"),
-        );
-    }
-}
 
 pub unsafe fn hook(module_base: u64, rule: Rule) {
     let _ = RULE.set(rule);
     let at = |rva: u32| module_base + rva as u64;
-    hook_one(&DRAW, at(rule.draw.draw), draw, "minimap draw");
-    hook_one(&ICONS, at(rule.draw.icons), icons, "minimap icon draw");
-    hook_one(&DOT, at(rule.draw.dot), dot, "minimap dot draw");
-    hook_one(&TILE, at(rule.draw.tile), tile, "minimap tile draw");
-    hook_one(&SPRITE, at(rule.draw.sprite), sprite, "minimap sprite draw");
+    DRAW.install(at(rule.draw.draw), draw, ());
+    ICONS.install(at(rule.draw.icons), icons, ());
+    DOT.install(at(rule.draw.dot), dot, ());
+    TILE.install(at(rule.draw.tile), tile, ());
+    SPRITE.install(at(rule.draw.sprite), sprite, ());
 }
 
 pub unsafe fn unhook() {
-    detour::disable(DRAW.get(), "minimap draw", None);
-    detour::disable(ICONS.get(), "minimap icon draw", None);
-    detour::disable(DOT.get(), "minimap dot draw", None);
-    detour::disable(TILE.get(), "minimap tile draw", None);
-    detour::disable(SPRITE.get(), "minimap sprite draw", None);
-}
-
-fn hooked<T: Function>(detour: &OnceLock<GenericDetour<T>>) -> bool {
-    detour.get().is_some_and(GenericDetour::is_enabled)
+    DRAW.disable();
+    ICONS.disable();
+    DOT.disable();
+    TILE.disable();
+    SPRITE.disable();
 }
 
 pub fn supported() -> u64 {
     [
-        (hooked(&DRAW), hide::MINIMAP),
-        (hooked(&ICONS), hide::MINIMAP_ICONS),
+        (DRAW.is_enabled(), hide::MINIMAP),
+        (ICONS.is_enabled(), hide::MINIMAP_ICONS),
         (
-            hooked(&DOT),
+            DOT.is_enabled(),
             hide::MINIMAP_NPCS | hide::MINIMAP_PLAYERS | hide::MINIMAP_ITEMS,
         ),
-        (hooked(&SPRITE), hide::MINIMAP_OBJECTS),
+        (SPRITE.is_enabled(), hide::MINIMAP_OBJECTS),
         (
-            hooked(&TILE),
+            TILE.is_enabled(),
             hide::MINIMAP_OVERLAYS | hide::MINIMAP_UNDERLAYS,
         ),
     ]
@@ -150,7 +130,7 @@ unsafe fn with_value<T, R>(address: u64, value: T, run: impl FnOnce() -> R) -> R
 
 unsafe extern "system" fn draw(map: u64, component: u64, x: i32, y: i32, cycle: u64) -> u8 {
     let _call = HookCall::enter();
-    let run = || DRAW.get().unwrap().call(map, component, x, y, cycle);
+    let run = || DRAW.original().call(map, component, x, y, cycle);
     match RULE.get().filter(|_| hides(hide::MINIMAP)) {
         Some(rule) => with_value(map + rule.draw.state as u64, HIDDEN_STATE, run),
         None => run(),
@@ -169,8 +149,7 @@ unsafe extern "system" fn icons(
     let _call = HookCall::enter();
     if !hides(hide::MINIMAP_ICONS) {
         ICONS
-            .get()
-            .unwrap()
+            .original()
             .call(map, x, y, mask, half_tile, focal_x, focal_y);
     }
 }
@@ -201,8 +180,7 @@ unsafe extern "system" fn dot(
     } else {
         from_x
     };
-    DOT.get()
-        .unwrap()
+    DOT.original()
         .call(map, x, y, from_x, from_y, angle, kind, name, mask);
 }
 
@@ -221,10 +199,7 @@ unsafe extern "system" fn sprite(
     if on_minimap && hides(hide::MINIMAP_OBJECTS) {
         return 0;
     }
-    SPRITE
-        .get()
-        .unwrap()
-        .call(canvas, image, x, y, width, height)
+    SPRITE.original().call(canvas, image, x, y, width, height)
 }
 
 unsafe fn tile_at(scene: u64, rule: &Scene, plane: i32, x: i32, y: i32) -> u64 {
@@ -267,8 +242,7 @@ unsafe extern "system" fn tile(
 ) {
     let _call = HookCall::enter();
     let run = || {
-        TILE.get()
-            .unwrap()
+        TILE.original()
             .call(scene, image, offset, stride, size, plane, x, y)
     };
     let mask = hider::mask();

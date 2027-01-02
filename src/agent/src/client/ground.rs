@@ -1,9 +1,7 @@
 use std::sync::OnceLock;
 
-use retour::GenericDetour;
-
 use super::{
-    detour,
+    detour::Hook,
     hider::{self, hide},
     offsets::{Ground, MAX_GROUND_MODEL, NO_COLOUR},
     unload::HookCall,
@@ -18,8 +16,8 @@ const TRIANGLE_SIZE: u64 = 12;
 const MAX_TRIANGLES: usize = 64;
 
 static COLOURLESS: [i32; 3 * MAX_TRIANGLES] = [NO_COLOUR; 3 * MAX_TRIANGLES];
-static FLAT: OnceLock<GenericDetour<Flat>> = OnceLock::new();
-static SHAPED: OnceLock<GenericDetour<Shaped>> = OnceLock::new();
+static FLAT: Hook<Flat> = Hook::new("Flat ground draw");
+static SHAPED: Hook<Shaped> = Hook::new("Shaped ground draw");
 static FIELDS: OnceLock<Fields> = OnceLock::new();
 
 #[derive(Clone, Copy)]
@@ -57,18 +55,14 @@ fn hidden() -> bool {
 }
 
 pub fn available() -> bool {
-    FLAT.get().is_some_and(GenericDetour::is_enabled)
-        && SHAPED.get().is_some_and(GenericDetour::is_enabled)
+    FLAT.is_enabled() && SHAPED.is_enabled()
 }
 
 pub unsafe fn hook(module_base: u64, rule: Ground, triangles: u32) {
-    let (Some(flat_detour), Some(shaped_detour)) = (
-        detour::create::<Flat>(module_base + rule.flat as u64, flat, "flat ground draw"),
-        detour::create::<Shaped>(
-            module_base + rule.shaped as u64,
-            shaped,
-            "shaped ground draw",
-        ),
+    let at = |rva: u32| module_base + rva as u64;
+    let (Some(flat), Some(shaped)) = (
+        FLAT.create(at(rule.flat), flat),
+        SHAPED.create(at(rule.shaped), shaped),
     ) else {
         return;
     };
@@ -77,17 +71,13 @@ pub unsafe fn hook(module_base: u64, rule: Ground, triangles: u32) {
         texture: rule.texture as usize,
         triangles: triangles as usize,
     });
-    detour::enable_both(
-        FLAT.get_or_init(|| flat_detour),
-        SHAPED.get_or_init(|| shaped_detour),
-        "ground draw",
-        "Ground draw hooked",
-    );
+    FLAT.enable(flat, ());
+    SHAPED.enable(shaped, ());
 }
 
 pub unsafe fn unhook() {
-    detour::disable(FLAT.get(), "flat ground draw hook", None);
-    detour::disable(SHAPED.get(), "shaped ground draw hook", None);
+    FLAT.disable();
+    SHAPED.disable();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -109,7 +99,7 @@ unsafe extern "system" fn flat(
     } else {
         (texture, colours)
     };
-    FLAT.get().unwrap().call(
+    FLAT.original().call(
         renderer, scene, plane, geometry, x, y, texture, colours, alpha, flag,
     );
 }
@@ -135,7 +125,7 @@ unsafe extern "system" fn shaped(
         .filter(|_| hidden())
         .and_then(|fields| fields.colourless(model));
     let model = copy.as_ref().map_or(model, |copy| copy.0.as_ptr());
-    SHAPED.get().unwrap().call(
+    SHAPED.original().call(
         renderer, scene, model, plane, screen_x, screen_y, view_x, view_y, view_z, x, y, flag,
     );
 }

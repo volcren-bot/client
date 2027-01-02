@@ -29,10 +29,10 @@ export type View = {
 	open: () -> boolean,
 	boxes: () -> { [number]: Widget }?,
 	owns: (slot: number) -> (MenuEntry) -> boolean,
-	empty: (() -> { [number]: boolean }?)?,
+	empty: ((slots: { ItemSlot }) -> { [number]: boolean }?)?,
 }
 ```
-`open` shows the interface, `boxes` returns slot widgets, `owns` matches a slot's menu entries, and `empty` marks slots that read 0 despite the container (bank placeholders).
+`open` shows the interface, `boxes` returns slot widgets, `owns` matches a slot's menu entries, and `empty` is given the container's slots and marks those that read 0 despite the container (bank placeholders).
 
 Example:
 ```luau

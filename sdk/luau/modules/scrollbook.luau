@@ -187,12 +187,6 @@ local function offers(scroll: Scroll): boolean
 	end, Scrollbook.HOVER_TIMEOUT_MS, Scrollbook.POLL_MS)
 end
 
-local function gone(): boolean
-	return Widgets.wait_for(function()
-		return not Scrollbook.is_open()
-	end, Scrollbook.CONFIRM_TIMEOUT_MS, Scrollbook.POLL_MS)
-end
-
 function Scrollbook.select(name: Name): boolean
 	local scroll = Scrollbook.find(name)
 	if scroll == nil then
@@ -209,7 +203,7 @@ function Scrollbook.select(name: Name): boolean
 		return false
 	end
 	Mouse.click()
-	if gone() then
+	if Widgets.wait_gone(Scrollbook.is_open, Scrollbook.CONFIRM_TIMEOUT_MS, Scrollbook.POLL_MS) then
 		return true
 	end
 	Log.log("Scrollbook", `clicking {scroll.name} left the book open`)
@@ -225,14 +219,7 @@ function Scrollbook.close_button(): Widget?
 end
 
 function Scrollbook.close(key_probability: number?): boolean
-	if not Scrollbook.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Scrollbook.GROUP,
-		Scrollbook.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Scrollbook.GROUP, Scrollbook.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Scrollbook.book_slot(): number?

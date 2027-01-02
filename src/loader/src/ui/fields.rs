@@ -77,6 +77,13 @@ fn show(state: &Entity<InputState>, window: AnyWindowHandle, text: String, cx: &
         .ok();
 }
 
+pub fn sync_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
+    if input.read(cx).value() != value {
+        let value = value.to_owned();
+        input.update(cx, |input, cx| input.set_value(value, window, cx));
+    }
+}
+
 type OnNumber = Rc<dyn Fn(f64, bool, &mut App)>;
 
 pub struct NumberField {
@@ -165,11 +172,7 @@ impl NumberField {
             return;
         }
         self.shown.set(value);
-        let text = self.range.get().format(value);
-        if self.state.read(cx).value() != text {
-            self.state
-                .update(cx, |state, cx| state.set_value(text, window, cx));
-        }
+        sync_input(&self.state, &self.range.get().format(value), window, cx);
     }
 
     pub fn input(&self, enabled: bool) -> NumberInput {
@@ -207,11 +210,7 @@ impl TextField {
     }
 
     pub fn sync(&self, text: &str, window: &mut Window, cx: &mut App) {
-        if self.state.read(cx).value() != text {
-            let text = text.to_owned();
-            self.state
-                .update(cx, |state, cx| state.set_value(text, window, cx));
-        }
+        sync_input(&self.state, text, window, cx);
     }
 
     pub fn input(&self, enabled: bool) -> Input {

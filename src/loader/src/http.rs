@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -20,13 +21,14 @@ const FORBIDDEN_HEADERS: [&str; 7] = [
 ];
 const PRIVATE_HEADERS: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    user_agent_builder(timeout)
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
+        .user_agent(crate::paths::USER_AGENT)
         .http_status_as_error(false)
         .max_redirects(0)
         .build()
         .into()
-}
+});
 
 pub fn user_agent_builder(
     timeout: Duration,
@@ -77,13 +79,20 @@ fn resolve(from: &Uri, location: &str) -> Result<Uri, String> {
 }
 
 fn run(
-    agent: &ureq::Agent,
     request: http::Request<()>,
     body: Option<&str>,
+    timeout: Duration,
 ) -> Result<http::Response<ureq::Body>, String> {
+    fn timed<S: ureq::AsSendBody>(
+        request: http::Request<S>,
+        timeout: Duration,
+    ) -> Result<http::Response<ureq::Body>, ureq::Error> {
+        let configured = AGENT.configure_request(request);
+        AGENT.run(configured.timeout_global(Some(timeout)).build())
+    }
     match body {
-        Some(body) => agent.run(request.map(|()| body.as_bytes().to_vec())),
-        None => agent.run(request),
+        Some(body) => timed(request.map(|()| body.as_bytes().to_vec()), timeout),
+        None => timed(request, timeout),
     }
     .map_err(|e| e.to_string())
 }
@@ -129,7 +138,7 @@ pub fn perform(allowed: &Whitelist, request: &Request) -> Result<Response, Strin
             }
         }
         let built = builder.body(()).map_err(|e| format!("http_request: {e}"))?;
-        let mut response = run(&agent(left), built, body)?;
+        let mut response = run(built, body, left)?;
         let status = response.status().as_u16();
         let location = response
             .headers()
@@ -168,4 +177,61 @@ pub fn perform(allowed: &Whitelist, request: &Request) -> Result<Response, Strin
         });
     }
     Err(format!("more than {MAX_REDIRECTS} redirects"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+    };
+
+    use super::*;
+    use crate::api::Config;
+
+    fn allowed() -> Whitelist {
+        let config = Config {
+            api_url: "http://127.0.0.1".into(),
+            supabase_url: String::new(),
+            anon_key: String::new(),
+            site_url: String::new(),
+            prices_url: String::new(),
+        };
+        Whitelist::new(Vec::new(), &config)
+    }
+
+    fn request(url: String, timeout_ms: u64) -> Request {
+        serde_json::from_value(serde_json::json!({ "url": url, "timeout": timeout_ms })).unwrap()
+    }
+
+    #[test]
+    fn requests_share_a_connection_but_each_keeps_its_own_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (done, wait) = mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let mut next = || lines.by_ref().map_while(Result::ok).find(String::is_empty);
+            for _ in 0..2 {
+                next().expect("both requests come on one connection");
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .unwrap();
+            }
+            next().expect("the third request comes on it too");
+            wait.recv().ok();
+        });
+        for _ in 0..2 {
+            let answer = perform(&allowed(), &request(url.clone(), 5_000)).unwrap();
+            assert_eq!(answer.body, "ok");
+        }
+        let started = Instant::now();
+        assert!(perform(&allowed(), &request(url, 200)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
+        done.send(()).unwrap();
+        server.join().unwrap();
+    }
 }

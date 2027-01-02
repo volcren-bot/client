@@ -3,7 +3,7 @@ use std::{
     panic::catch_unwind,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex, MutexGuard, OnceLock, PoisonError,
+        Mutex, MutexGuard, PoisonError,
     },
 };
 
@@ -12,10 +12,9 @@ use ipc::{
     read::{client, local_name_object, short_string, short_string_text, Memory, NAME_CLEAN},
     state::Layout,
 };
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::Hook,
     offsets::AppearanceDecoder,
     own::{note_game_thread, OwnMemory, LAYOUT},
     unload::HookCall,
@@ -52,7 +51,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 type Decode = unsafe extern "system" fn(*mut c_void, *mut c_void) -> usize;
 
-static DECODER: OnceLock<(GenericDetour<Decode>, u32)> = OnceLock::new();
+static DECODER: Hook<Decode, u32> = Hook::new("Appearance decoder");
 
 fn text(string: &[u8; 24]) -> &[u8] {
     short_string_text(string).unwrap_or(&[])
@@ -66,30 +65,12 @@ fn names(memory: &impl Memory, object: u64) -> Option<([u8; 24], [u8; 24])> {
 }
 
 pub unsafe fn hook_decoder(module_base: u64, decoder: AppearanceDecoder) {
-    if DECODER.get().is_some() {
-        return;
-    }
-    let Some(created) = detour::create::<Decode>(
-        module_base + decoder.function as u64,
-        decoded,
-        "appearance decoder",
-    ) else {
-        return;
-    };
-    let (hooked, _) = DECODER.get_or_init(|| (created, decoder.actor_id));
-    detour::enable(
-        hooked,
-        "appearance decoder hook",
-        "Appearance decoder hooked",
-    );
+    let address = module_base + decoder.function as u64;
+    DECODER.install(address, decoded, decoder.actor_id);
 }
 
 pub unsafe fn unhook_decoder() {
-    detour::disable(
-        DECODER.get().map(|(detour, _)| detour),
-        "appearance decoder hook",
-        Some("Appearance decoder unhooked"),
-    );
+    DECODER.disable();
 }
 
 unsafe extern "system" fn decoded(player: *mut c_void, buffer: *mut c_void) -> usize {
@@ -172,7 +153,7 @@ fn keep(keeper: &mut Keeper, name: &str) -> Result<(), &'static str> {
         restore(keeper, &memory, layout);
         return Ok(());
     }
-    if !DECODER.get().is_some_and(|(detour, _)| detour.is_enabled()) {
+    if !DECODER.is_enabled() {
         return Err(NOT_FOUND);
     }
     let display = short_string(name.replace(' ', "\u{a0}").as_bytes()).ok_or(TOO_LONG)?;

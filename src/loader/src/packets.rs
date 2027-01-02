@@ -204,24 +204,6 @@ impl Monitor {
         }
     }
 
-    pub fn kept(&self) -> usize {
-        self.packets.len()
-    }
-
-    pub fn line(&self, packet: &Packet) -> String {
-        let def = self.table().lookup(packet.sent, packet.opcode);
-        format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            time_text(packet),
-            if packet.sent { "sent" } else { "received" },
-            packet.opcode,
-            packet.length,
-            def.map_or("", |def| def.name.as_str()),
-            fields_text(def, packet),
-            payload_text(packet)
-        )
-    }
-
     pub fn clear(&mut self) {
         self.packets.clear();
         self.selected = None;
@@ -261,7 +243,21 @@ impl Monitor {
         }
     }
 
-    pub fn visible(&self) -> View<'_, Packet, (bool, bool, String, bool)> {
+    pub fn selected_packet(&self) -> Option<&Packet> {
+        let sequence = self.selected?;
+        self.packets.iter().rev().find(|p| p.sequence == sequence)
+    }
+}
+
+impl Rows for Monitor {
+    type Row = Packet;
+    type Key = (bool, bool, String, bool);
+
+    fn log(&self) -> &Log<Packet> {
+        &self.packets
+    }
+
+    fn visible(&self) -> View<'_, Packet, (bool, bool, String, bool)> {
         let filter = OnceCell::new();
         let (sent, received) = (self.sent, self.received);
         let table = self.table();
@@ -278,39 +274,18 @@ impl Monitor {
         )
     }
 
-    pub fn selected_packet(&self) -> Option<&Packet> {
-        let sequence = self.selected?;
-        self.packets.iter().rev().find(|p| p.sequence == sequence)
-    }
-}
-
-impl Rows for Monitor {
-    fn end(&self) -> u64 {
-        self.packets.end()
-    }
-
-    fn shown_text(&self) -> String {
-        let visible = self.visible();
-        (0..visible.len())
-            .map(|index| self.line(&visible[index]))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn write_pipe(&mut self) -> Result<(), String> {
-        let Some(next) = self.pipe.as_ref().map(|pipe| pipe.next) else {
-            return Ok(());
-        };
-        let lines: Vec<String> = self
-            .packets
-            .since(next)
-            .map(|(_, packet)| self.line(packet))
-            .collect();
-        let end = self.packets.end();
-        if let Some(pipe) = &mut self.pipe {
-            pipe.next = end;
-        }
-        crate::pipe::write(&mut self.pipe, lines)
+    fn line(&self, packet: &Packet) -> String {
+        let def = self.table().lookup(packet.sent, packet.opcode);
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            time_text(packet),
+            if packet.sent { "sent" } else { "received" },
+            packet.opcode,
+            packet.length,
+            def.map_or("", |def| def.name.as_str()),
+            fields_text(def, packet),
+            payload_text(packet)
+        )
     }
 
     fn pipe(&mut self) -> &mut Option<Pipe> {

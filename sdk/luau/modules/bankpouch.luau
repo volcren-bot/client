@@ -110,18 +110,9 @@ local function held_rune(rune: Item): Runepouch.Rune?
 	return nil
 end
 
-local function slot_child(child: number, index: number): Widget?
-	for _, k in ipairs(Host.widget_children(BankPouch.GROUP, child) or {}) do
-		if k.index == index then
-			return k
-		end
-	end
-	return nil
-end
-
 local function rune_cell(id: number): Widget?
 	for index = 1, BankPouch.SLOTS do
-		local cell = slot_child(BankPouch.RUNES, index)
+		local cell = Widgets.child(BankPouch.GROUP, BankPouch.RUNES, index)
 		if cell and not cell.hidden and cell.item_id == id then
 			return cell
 		end
@@ -220,12 +211,12 @@ function BankPouch.loadouts(): { Loadout }?
 	for number, row in ipairs(BankPouch.LOADOUTS) do
 		local runes: { number } = {}
 		for index = 1, BankPouch.SLOTS do
-			local cell = slot_child(row, index)
+			local cell = Widgets.child(BankPouch.GROUP, row, index)
 			if cell and cell.item_id > 0 and cell.item_id ~= BankPouch.EMPTY_SLOT then
 				table.insert(runes, cell.item_id)
 			end
 		end
-		local label = slot_child(BankPouch.NAMES[number], 1)
+		local label = Widgets.child(BankPouch.GROUP, BankPouch.NAMES[number], 1)
 		local text = label and label.text
 		local name = if text and text ~= "" and text ~= BankPouch.UNNAMED then text else nil
 		table.insert(list, { number = number, name = name, runes = runes })

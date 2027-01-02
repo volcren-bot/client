@@ -1011,15 +1011,12 @@ fn sent_dir() -> Result<std::path::PathBuf, String> {
 
 pub fn send(delivery: &Delivery) -> Result<(), String> {
     let dir = sent_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |at| at.as_nanos());
-    let stem = format!("{nanos}-{}", std::process::id());
-    let partial = dir.join(format!("{stem}.part"));
+    let path = dir.join(format!("{nanos}-{}.json", std::process::id()));
     let text = serde_json::to_string(delivery).map_err(|e| e.to_string())?;
-    std::fs::write(&partial, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&partial, dir.join(format!("{stem}.json"))).map_err(|e| e.to_string())
+    injector::files::write_atomic(&path, text.as_bytes())
 }
 
 pub fn receive() -> Vec<Result<Delivery, String>> {
@@ -1086,7 +1083,7 @@ fn load<T: serde::de::DeserializeOwned + Default>(
     }
     let kept = backup_dir
         .map(|dir| {
-            let secs = crate::paths::unix_secs();
+            let secs = injector::files::unix_secs();
             dir.join(format!("layouts-unreadable-{secs}.ron"))
         })
         .ok_or_else(|| "no data folder".to_owned())
@@ -1114,6 +1111,7 @@ pub trait Layout: Clone + Default + PartialEq + 'static {
     fn name(&self) -> &str;
     fn set_name(&mut self, name: String);
     fn to_value(&self) -> Value;
+    fn fit(&mut self, rules: &Rules, known: &Known) -> Option<String>;
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self>;
     fn saved_in(layouts: &mut Layouts) -> &mut Vec<Self>;
 }
@@ -1144,23 +1142,9 @@ impl Kind {
 
     pub fn value_of(self, layouts: &Layouts, name: &str, rules: &Rules, known: &Known) -> Value {
         match self {
-            Kind::Equipment => layouts.equipment.iter().find(|l| l.name == name).map(|l| {
-                let mut l = l.clone();
-                rules.fit_equipment(&mut l, known);
-                l.to_value()
-            }),
-            Kind::Inventory => layouts
-                .inventory
-                .iter()
-                .find(|l| l.name == name)
-                .and_then(|l| {
-                    let mut l = l.clone();
-                    (rules.fit_inventory(&mut l, known) == 0).then(|| l.to_value())
-                }),
-            Kind::Prayer => layouts.prayer.iter().find(|l| l.name == name).map(|l| {
-                let mut l = l.clone();
-                rules.fit_prayer(&mut l);
-                let mut value = l.to_value();
+            Kind::Equipment => fitted_value(&layouts.equipment, name, rules, known),
+            Kind::Inventory => fitted_value(&layouts.inventory, name, rules, known),
+            Kind::Prayer => fitted_value(&layouts.prayer, name, rules, known).map(|mut value| {
                 value["locked"] = json!(rules.blocked_prayers());
                 value
             }),
@@ -1173,13 +1157,24 @@ impl Kind {
             return None;
         }
         let mut layout = layouts.inventory.iter().find(|l| l.name == name)?.clone();
-        let missing = rules.fit_inventory(&mut layout, &Known::new());
-        (missing > 0).then(|| no_room(missing))
+        layout.fit(rules, &Known::new())
     }
+}
+
+fn fitted_value<L: Layout>(saved: &[L], name: &str, rules: &Rules, known: &Known) -> Option<Value> {
+    let mut layout = saved.iter().find(|l| l.name() == name)?.clone();
+    layout
+        .fit(rules, known)
+        .is_none()
+        .then(|| layout.to_value())
 }
 
 impl Layout for Equipment {
     const KIND: Kind = Kind::Equipment;
+    fn fit(&mut self, rules: &Rules, known: &Known) -> Option<String> {
+        rules.fit_equipment(self, known);
+        None
+    }
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self> {
         &mut editors.equipment
     }
@@ -1215,6 +1210,10 @@ impl Layout for Equipment {
 
 impl Layout for Inventory {
     const KIND: Kind = Kind::Inventory;
+    fn fit(&mut self, rules: &Rules, known: &Known) -> Option<String> {
+        let missing = rules.fit_inventory(self, known);
+        (missing > 0).then(|| no_room(missing))
+    }
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self> {
         &mut editors.inventory
     }
@@ -1248,6 +1247,10 @@ impl Layout for Inventory {
 
 impl Layout for Prayer {
     const KIND: Kind = Kind::Prayer;
+    fn fit(&mut self, rules: &Rules, _: &Known) -> Option<String> {
+        rules.fit_prayer(self);
+        None
+    }
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self> {
         &mut editors.prayer
     }
@@ -1853,6 +1856,15 @@ pub struct Editing<'a, L> {
     pub on_read: OnRead,
 }
 
+impl<L: Layout> Editing<'_, L> {
+    pub fn fit(&mut self, known: &Known) {
+        for layout in self.saved.iter_mut() {
+            layout.fit(self.rules, known);
+        }
+        self.editor.invalid = self.editor.draft.fit(self.rules, known);
+    }
+}
+
 type AmountOf = (Kind, usize, bool);
 
 #[derive(Default)]
@@ -2362,7 +2374,6 @@ pub fn equipment_ui(
     editing: Editing<Equipment>,
     ui: &mut Ui,
     icons: &mut Icons,
-    known: &Known,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -2374,10 +2385,6 @@ pub fn equipment_ui(
         with,
         on_read,
     } = editing;
-    for layout in saved.iter_mut() {
-        rules.fit_equipment(layout, known);
-    }
-    rules.fit_equipment(&mut editor.draft, known);
     let (cell, gap) = (SLOT_CELL, SLOT_GAP);
     let header = editor.header(saved, ui, &with, window, cx);
     let hint = if rules.required.is_empty() {
@@ -2634,7 +2641,6 @@ pub fn inventory_ui(
     editing: Editing<Inventory>,
     ui: &mut Ui,
     icons: &mut Icons,
-    known: &Known,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -2646,11 +2652,6 @@ pub fn inventory_ui(
         with,
         on_read,
     } = editing;
-    for layout in saved.iter_mut() {
-        rules.fit_inventory(layout, known);
-    }
-    let missing = rules.fit_inventory(&mut editor.draft, known);
-    editor.invalid = (missing > 0).then(|| no_room(missing));
     let header = editor.header(saved, ui, &with, window, cx);
     let hint = if rules.required.is_empty() {
         "Drag to move.\nRight-click to empty."
@@ -2819,10 +2820,6 @@ pub fn prayer_ui(
         with,
         on_read,
     } = editing;
-    for layout in saved.iter_mut() {
-        rules.fit_prayer(layout);
-    }
-    rules.fit_prayer(&mut editor.draft);
     let header = editor.header(saved, ui, &with, window, cx);
     let read = editor.read_ui(None, can_read, true, &with, &on_read);
     let grid = PRAYERS.iter().enumerate().fold(
@@ -2968,7 +2965,7 @@ pub fn picker(
         )))
 }
 
-fn paired<K: Copy, V, C: FromIterator<(K, V)>>(ids: &[K], values: Vec<Option<V>>) -> C {
+pub fn paired<K: Copy, V, C: FromIterator<(K, V)>>(ids: &[K], values: Vec<Option<V>>) -> C {
     ids.iter()
         .zip(values)
         .filter_map(|(&id, value)| Some((id, value?)))

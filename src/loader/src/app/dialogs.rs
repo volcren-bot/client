@@ -11,23 +11,13 @@ struct Decision {
     decide: fn(&mut LoaderApp, bool),
 }
 
-fn answer(
-    decide: fn(&mut LoaderApp, bool),
-    yes: bool,
-    cx: &mut Context<LoaderApp>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    cx.listener(move |app, _: &ClickEvent, _, cx| {
-        decide(app, yes);
-        cx.notify();
-    })
-}
-
 fn decision_window(
     decision: Decision,
     body: Div,
     window: &Window,
     cx: &mut Context<LoaderApp>,
 ) -> AnyElement {
+    let decide = decision.decide;
     let buttons = div()
         .flex()
         .gap(theme::ITEM_GAP)
@@ -35,55 +25,23 @@ fn decision_window(
             ElementId::Name(format!("{}-confirm", decision.id).into()),
             decision.confirm,
             true,
-            answer(decision.decide, true, cx),
+            on_click(cx, move |app| decide(app, true)),
         ))
         .child(widgets::button(
             ElementId::Name(format!("{}-cancel", decision.id).into()),
             decision.cancel,
             true,
-            answer(decision.decide, false, cx),
+            on_click(cx, move |app| decide(app, false)),
         ));
-    let width = decision
-        .width
-        .min(window.viewport_size().width - px(32.0))
-        .max(px(0.0));
-    div()
-        .id(decision.id)
-        .absolute()
-        .inset_0()
+    let body = div()
         .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0))
-        .occlude()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .max_w(width)
-                .bg(theme::BG_FLOAT)
-                .border_1()
-                .border_color(theme::BORDER)
-                .child(
-                    div()
-                        .px(px(8.0))
-                        .py(theme::LINE_GAP)
-                        .text_size(theme::heading())
-                        .child(decision.title),
-                )
-                .child(divider())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(theme::LINE_GAP)
-                        .p(px(8.0))
-                        .child(body)
-                        .child(buttons),
-                ),
-        )
-        .into_any_element()
+        .flex_col()
+        .items_start()
+        .gap(theme::LINE_GAP)
+        .p(px(8.0))
+        .child(body)
+        .child(buttons);
+    overlay(decision.id, decision.title, decision.width, body, window)
 }
 
 const PROXY_LOST: &str = "This script runs on an older client release that can't use proxies. Its agent replaces this client's, so the client's connections skip the proxy and go out on your own IP until the script ends.";

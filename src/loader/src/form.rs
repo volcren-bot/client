@@ -207,11 +207,6 @@ pub struct Form {
     rules: KindRules,
 }
 
-pub enum Outcome {
-    Submitted(Value),
-    Cancelled,
-}
-
 fn collect_one(value: &FieldValue) -> Value {
     match value {
         FieldValue::Check(b) => json!(b),
@@ -471,7 +466,7 @@ impl Form {
             .unwrap_or("Start")
     }
 
-    pub fn submitted(&self, layouts: &Layouts, known: &Known) -> Outcome {
+    pub fn submitted(&self, layouts: &Layouts, known: &Known) -> Value {
         let mut values = collect(&self.values);
         let rules = &self.rules;
         for field in spec_form::fields(&self.spec) {
@@ -483,7 +478,7 @@ impl Form {
                 );
             }
         }
-        Outcome::Submitted(Value::Object(values))
+        Value::Object(values)
     }
 
     pub fn render(
@@ -2101,10 +2096,7 @@ mod tests {
             ],
             "default": [{ "type": "chop" }]
         }] });
-        let submit = |form: &Form| match form.submitted(&Layouts::default(), &Known::default()) {
-            Outcome::Submitted(values) => values,
-            Outcome::Cancelled => unreachable!(),
-        };
+        let submit = |form: &Form| form.submitted(&Layouts::default(), &Known::default());
         assert_eq!(
             submit(&Form::new(spec.clone(), None)),
             json!({ "tasks": [{ "type": "chop", "logs": 5 }] })

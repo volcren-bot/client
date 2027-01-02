@@ -81,7 +81,7 @@ Definition:
 function Antiban.add_walk_task(method: (async: boolean?) -> (), interval: number, randomness: number?, async: boolean?)
 ```
 
-Like `add_task`, for tasks safe while walking. Runs only from `do_walking_antiban`/`do_walk_task`.
+Like `add_task`, for tasks safe while walking: none that hover or change a make or deposit menu, hover skills, handle a random event, or repair or recharge gear. Runs only from `do_walking_antiban`/`do_walk_task`.
 
 Example:
 
@@ -377,7 +377,7 @@ local due = Antiban.time_running_at_clock("01:30:45", 0.1)
 Definition:
 
 ```luau
-function Antiban.time_until_break(task: Break): string
+function Antiban.time_until_break(task: Break | Sleep): string
 ```
 
 Time until `task` is due, as "HH:MM:SS".
@@ -393,7 +393,7 @@ print(Antiban.time_until_break(Antiban.breaks[1]))
 Definition:
 
 ```luau
-function Antiban.time_until_sleep(task: Sleep): string
+function Antiban.time_until_sleep(task: Break | Sleep): string
 ```
 
 Time until `task` is due, as "HH:MM:SS".
@@ -402,23 +402,6 @@ Example:
 
 ```luau
 print(Antiban.time_until_sleep(Antiban.sleeps[1]))
-```
-
-## Antiban.simulate_breaks
-
-Definition:
-
-```luau
-function Antiban.simulate_breaks(botting_days: number?)
-```
-
-Simulates `botting_days` (default 1000) of the planned breaks and prints the average runtime per day.
-
-Example:
-
-```luau
-Antiban.sync_config()
-Antiban.simulate_breaks()
 ```
 
 ## Callbacks

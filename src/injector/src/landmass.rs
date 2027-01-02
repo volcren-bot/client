@@ -79,7 +79,7 @@ fn set_label(squares: &mut [Labels], square: usize, tile: usize, label: u32) {
 }
 
 impl Landmasses {
-    pub fn build(world: &WorldCollision<Movement>, closed: &Closed) -> Self {
+    pub fn build(world: &WorldCollision, closed: &Closed) -> Self {
         let mut squares: Vec<Labels> = (0..PLANES as usize * SQUARES).map(|_| None).collect();
         let mut gated = vec![false; squares.len()];
         for &((x, y, plane), _) in closed {
@@ -370,8 +370,8 @@ mod tests {
     use super::*;
     use crate::collision::flag;
 
-    fn world(door_at: Option<i32>) -> WorldCollision<Movement> {
-        let mut w = WorldCollision::<Movement>::default();
+    fn world(door_at: Option<i32>) -> WorldCollision {
+        let mut w = WorldCollision::default();
         w.add_square(0x0101);
         let (rx, ry) = (64, 64);
         for y in 0..64 {
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn a_square_of_more_landmasses_than_a_byte_holds_keeps_them_all() {
-        let mut w = WorldCollision::<Movement>::default();
+        let mut w = WorldCollision::default();
         w.add_square(0x0101);
         for x in 0..64 {
             for y in 0..64 {

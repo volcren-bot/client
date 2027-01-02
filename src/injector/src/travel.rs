@@ -5,13 +5,14 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use decode::account::Travel;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    files::{unix_secs, write_atomic},
     transports::{self, Clause, Data, ItemName, Tile, Transport},
     web,
 };
@@ -382,20 +383,6 @@ fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let fresh = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&fresh, bytes).map_err(|e| e.to_string())?;
-    fs::rename(&fresh, path).map_err(|e| e.to_string())
-}
-
-fn unix_secs() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_secs())
-}
-
 fn read_versions(root: &Path) -> Versions {
     let mut versions: Versions = std::fs::read_to_string(root.join("versions.json"))
         .ok()
@@ -425,7 +412,7 @@ pub fn save_bundled(root: &Path, name: &str, text: &str) -> Result<(), String> {
     if read_local(&path).as_deref() == Some(text) {
         return Ok(());
     }
-    write_atomic(&path, text.as_bytes()).map_err(|error| format!("{}: {error}", path.display()))
+    write_atomic(&path, text.as_bytes())
 }
 
 fn write_versions(root: &Path, versions: &Versions) -> Result<(), String> {

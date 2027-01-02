@@ -170,7 +170,7 @@ jobs:
                   fi
 
             - name: Build release
-              run: cargo build --release -p loader --no-default-features
+              run: cargo build --release -p loader
 
             - name: Record the built commit
               run: mkdir -p target && git rev-parse HEAD > target/.built-commit
@@ -461,22 +461,20 @@ jobs:
 
             - name: Check the signature
               run: |
+                  trusted() {
+                      for key in $(grep -oE '"RW[A-Za-z0-9+/]{54}"' src/loader/src/update.rs | tr -d '"'); do
+                          rsign verify -P "$key" -x "$2" "$1" > /dev/null 2>&1 && return
+                      done
+                      return 1
+                  }
                   jq -j .manifest manifest/latest.signed.json > signed.manifest
                   jq -j .signature manifest/latest.signed.json > signed.minisig
                   jq -e --arg version "$VERSION" '.version == $version' signed.manifest > /dev/null \
                       || { echo "latest.signed.json is not this version's manifest." >&2; exit 1; }
-                  verified=
-                  for key in $(grep -oE '"RW[A-Za-z0-9+/]{54}"' src/loader/src/update.rs | tr -d '"'); do
-                      rsign verify -P "$key" -x signed.minisig signed.manifest > /dev/null 2>&1 && verified=1
-                  done
-                  [ -n "$verified" ] || { echo "The manifest isn't signed by a key in update.rs." >&2; exit 1; }
+                  trusted signed.manifest signed.minisig || { echo "The manifest isn't signed by a key in update.rs." >&2; exit 1; }
                   grep -qxF "trusted comment: $VERSION" out/injector.exe.minisig \
                       || { echo "injector.exe isn't signed for $VERSION." >&2; exit 1; }
-                  verified=
-                  for key in $(grep -oE '"RW[A-Za-z0-9+/]{54}"' src/loader/src/update.rs | tr -d '"'); do
-                      rsign verify -P "$key" -x out/injector.exe.minisig out/injector.exe > /dev/null 2>&1 && verified=1
-                  done
-                  [ -n "$verified" ] || { echo "injector.exe isn't signed by a key in update.rs." >&2; exit 1; }
+                  trusted out/injector.exe out/injector.exe.minisig || { echo "injector.exe isn't signed by a key in update.rs." >&2; exit 1; }
 
             - name: Upload
               env:

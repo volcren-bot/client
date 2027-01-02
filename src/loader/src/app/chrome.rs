@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 use gpui_kit::ScrollEvent;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -342,20 +342,16 @@ impl LoaderApp {
         pick: Pick,
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |app: &mut Self, _: &ClickEvent, _, cx| {
-            app.go(pick.0, pick.1);
-            cx.notify();
-        })
+        on_click(cx, move |app| app.go(pick.0, pick.1))
     }
 
     pub(super) fn show_script(
         id: String,
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |app: &mut Self, _: &ClickEvent, _, cx| {
+        on_click(cx, move |app| {
             app.open_script = Some(id.clone());
             app.go(Page::Script, None);
-            cx.notify();
         })
     }
 
@@ -451,19 +447,15 @@ impl LoaderApp {
         if query.is_empty() && section != self.store.section {
             return node;
         }
-        let mut titles: Vec<(String, String)> = self
+        node.children = self
             .store
             .listed(section)
-            .map(|script| (script.title.to_lowercase(), script.id.clone()))
+            .map(|script| (script.title.to_lowercase(), &script.id))
             .filter(|(title, _)| title.contains(query))
-            .collect();
-        titles.sort();
-        node.children = titles
-            .into_iter()
             .map(|(title, id)| {
                 let mut entry = Node::inert(sidebar_name(&title));
                 entry.dim = unsupported;
-                entry.script = Some(id);
+                entry.script = Some(id.clone());
                 entry
             })
             .collect();
@@ -709,13 +701,7 @@ impl LoaderApp {
         })
     }
 
-    fn render_sidebar_handle(
-        id: &'static str,
-        open: f32,
-        mirrored: bool,
-        toggle: fn(&mut Self),
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn render_sidebar_handle(side: Side, open: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let hovered_color = theme::FG;
         let color = if open > 0.5 {
             theme::FG
@@ -723,23 +709,20 @@ impl LoaderApp {
             theme::FG_DARK
         };
         div()
-            .id(id)
-            .w(SIDEBAR_HANDLE_WIDTH_PX)
+            .id(side.handle)
+            .w(px(SIDEBAR_HANDLE_WIDTH))
             .h_full()
             .flex_none()
             .bg(theme::BG_DARK)
             .cursor_pointer()
             .hover(|style| style.bg(theme::BG_HL))
-            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                toggle(app);
-                cx.notify();
-            }))
+            .on_click(on_click(cx, side.toggle))
             .child(
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let center = bounds.center();
-                        let turn = if mirrored { 1.0 - open } else { open };
+                        let turn = if side.mirrored { 1.0 - open } else { open };
                         let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
                         let mut path = PathBuilder::stroke(px(2.0));
                         for (i, (x, y)) in [(-3.0f32, -7.0f32), (3.0, 0.0), (-3.0, 7.0)]
@@ -777,22 +760,14 @@ impl LoaderApp {
             .listed_clients()
             .into_iter()
             .map(|pid| {
-                let app = cx.entity().downgrade();
-                widgets::Choice::new(
-                    format!("Client {pid}"),
-                    selected == Some(pid),
-                    move |_, cx| {
-                        app.update(cx, |app, cx| {
-                            app.select_client(pid);
-                            cx.notify();
-                        })
-                        .ok();
-                    },
-                )
+                let label = format!("Client {pid}");
+                pick(cx, label, selected == Some(pid), move |app| {
+                    app.select_client(pid)
+                })
             })
             .collect();
         let text = selected.map_or("Client".to_owned(), |pid| format!("Client {pid}"));
-        widgets::combo("topbar-clients", text, choices).into_any_element()
+        fields::select("topbar-clients", text, choices, true, None).into_any_element()
     }
 
     fn render_topbar(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -814,10 +789,7 @@ impl LoaderApp {
                     picked,
                 )
                 .when(!picked, |this| this.text_color(color))
-                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.select_client(pid);
-                    cx.notify();
-                }))
+                .on_click(on_click(cx, move |app| app.select_client(pid)))
             })
             .collect::<Vec<_>>();
         div()
@@ -932,10 +904,7 @@ impl LoaderApp {
                     "Sign out",
                     sign_out_width,
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.sign_out(None);
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.sign_out(None)),
                 ))
             }
             Auth::SigningIn(cancel) => {
@@ -956,10 +925,7 @@ impl LoaderApp {
                 "sign-in",
                 "Sign in",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.start_sign_in();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.start_sign_in()),
             )),
         }
     }
@@ -1028,7 +994,7 @@ impl LoaderApp {
             "update",
             main_button,
             enabled,
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
+            on_click(cx, move |app| {
                 if kind == update::Kind::Manual {
                     if let Some(url) = release.download_url(&app.api) {
                         let _ = webbrowser::open(&url);
@@ -1036,7 +1002,6 @@ impl LoaderApp {
                 } else {
                     app.start_update(release.clone());
                 }
-                cx.notify();
             }),
         )
         .when_some(tip, |this, tip| this.tooltip(widgets::tooltip(tip)));
@@ -1083,10 +1048,7 @@ impl LoaderApp {
                         .cursor_pointer()
                         .hover(|style| style.text_color(theme::BLUE))
                         .tooltip(widgets::tooltip("Dismiss"))
-                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.update = None;
-                            cx.notify();
-                        }))
+                        .on_click(on_click(cx, |app| app.update = None))
                         .child(widgets::icon(ICON_CANCEL)),
                 ),
         )
@@ -1116,12 +1078,11 @@ impl LoaderApp {
                     "skip-update",
                     "Skip for now",
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                    on_click(cx, |app| {
                         if let UpdateState::Downloading(progress) = &app.update_state {
                             progress.cancel();
                         }
                         app.update_state = UpdateState::Offered;
-                        cx.notify();
                     }),
                 ))
             })
@@ -1163,10 +1124,7 @@ impl LoaderApp {
                         "sign-in-discord",
                         "Sign in with Discord",
                         true,
-                        cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.start_sign_in();
-                            cx.notify();
-                        }),
+                        on_click(cx, |app| app.start_sign_in()),
                     )
                     .text_size(px(16.0))
                     .h(px(28.0)),
@@ -1250,8 +1208,7 @@ impl LoaderApp {
     }
 
     fn render_central(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let width = window.viewport_size().width;
-        let margin = (width * 0.02).clamp(px(8.0), px(16.0));
+        let margin = page_margin(window.viewport_size().width);
         self.follow_tab();
         let page = self.render_page(window, cx);
         div()
@@ -1290,35 +1247,14 @@ impl LoaderApp {
                 .h_full()
                 .child(sidebar)
         };
-        let toggle_left: fn(&mut Self) = |app| app.sidebar_open = !app.sidebar_open;
-        let toggle_right: fn(&mut Self) = |app| app.queue_sidebar_open = !app.queue_sidebar_open;
         let mut body = div().flex().flex_1().min_h_0().relative();
         let mut drawers = Vec::new();
         if narrow {
             let slide = self.chrome.drawer.value(window);
-            body = body.child(Self::render_sidebar_handle(
-                "sidebar-handle",
-                slide,
-                false,
-                toggle_left,
-                cx,
-            ));
+            body = body.child(Self::render_sidebar_handle(LEFT_SIDE, slide, cx));
             if slide > 0.0 {
                 let sidebar = self.render_left_sidebar(window, cx);
-                let handle =
-                    Self::render_sidebar_handle("sidebar-handle", slide, false, toggle_left, cx);
-                drawers.push(
-                    drawer("sidebar-backdrop", slide, toggle_left, cx).child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(-(width + SIDEBAR_HANDLE_WIDTH_PX) * (1.0 - slide))
-                            .flex()
-                            .child(div().w(width).h_full().occlude().child(sidebar))
-                            .child(handle),
-                    ),
-                );
+                drawers.push(drawer(LEFT_SIDE, slide, width, sidebar, cx));
             }
         } else {
             body = body.child(docked(self.render_left_sidebar(window, cx)));
@@ -1327,34 +1263,10 @@ impl LoaderApp {
         if let Some(pid) = queue {
             if queue_narrow {
                 let slide = self.chrome.queue_drawer.value(window);
-                body = body.child(Self::render_sidebar_handle(
-                    "queue-sidebar-handle",
-                    slide,
-                    true,
-                    toggle_right,
-                    cx,
-                ));
+                body = body.child(Self::render_sidebar_handle(QUEUE_SIDE, slide, cx));
                 if slide > 0.0 {
                     let sidebar = self.render_queue_sidebar(pid, cx);
-                    let handle = Self::render_sidebar_handle(
-                        "queue-sidebar-handle",
-                        slide,
-                        true,
-                        toggle_right,
-                        cx,
-                    );
-                    drawers.push(
-                        drawer("queue-sidebar-backdrop", slide, toggle_right, cx).child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right(-(width + SIDEBAR_HANDLE_WIDTH_PX) * (1.0 - slide))
-                                .flex()
-                                .child(handle)
-                                .child(div().w(width).h_full().occlude().child(sidebar)),
-                        ),
-                    );
+                    drawers.push(drawer(QUEUE_SIDE, slide, width, sidebar, cx));
                 }
             } else {
                 body = body.child(docked(self.render_queue_sidebar(pid, cx)));
@@ -1427,25 +1339,49 @@ impl LoaderApp {
     }
 }
 
-const SIDEBAR_HANDLE_WIDTH_PX: Pixels = px(SIDEBAR_HANDLE_WIDTH);
-
-fn drawer(
+#[derive(Clone, Copy)]
+struct Side {
+    handle: &'static str,
     backdrop: &'static str,
-    slide: f32,
+    mirrored: bool,
     toggle: fn(&mut LoaderApp),
-    cx: &mut Context<LoaderApp>,
-) -> Div {
-    div().absolute().inset_0().child(
-        div()
-            .id(backdrop)
-            .absolute()
-            .inset_0()
-            .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0 * slide))
-            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                toggle(app);
-                cx.notify();
-            })),
-    )
+}
+
+const LEFT_SIDE: Side = Side {
+    handle: "sidebar-handle",
+    backdrop: "sidebar-backdrop",
+    mirrored: false,
+    toggle: |app| app.sidebar_open = !app.sidebar_open,
+};
+
+const QUEUE_SIDE: Side = Side {
+    handle: "queue-sidebar-handle",
+    backdrop: "queue-sidebar-backdrop",
+    mirrored: true,
+    toggle: |app| app.queue_sidebar_open = !app.queue_sidebar_open,
+};
+
+fn drawer(side: Side, slide: f32, width: Pixels, sidebar: Div, cx: &mut Context<LoaderApp>) -> Div {
+    let outside = -(width + px(SIDEBAR_HANDLE_WIDTH)) * (1.0 - slide);
+    let panel = div().w(width).h_full().occlude().child(sidebar);
+    let handle = LoaderApp::render_sidebar_handle(side, slide, cx);
+    let row = div().absolute().top_0().bottom_0().flex();
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .id(side.backdrop)
+                .absolute()
+                .inset_0()
+                .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0 * slide))
+                .on_click(on_click(cx, side.toggle)),
+        )
+        .child(if side.mirrored {
+            row.right(outside).child(handle).child(panel)
+        } else {
+            row.left(outside).child(panel).child(handle)
+        })
 }
 
 impl Render for LoaderApp {

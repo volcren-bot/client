@@ -1,32 +1,37 @@
+use crate::Mapped;
 use alloc::vec::Vec;
 use core::{
     ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
     sync::atomic::{fence, AtomicU32, AtomicU64, Ordering},
 };
 
-pub(crate) trait Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64;
+pub(crate) const SUBSCRIBER_SLOTS: u32 = 32;
+
+#[repr(C)]
+pub struct Slot<B> {
+    commit: AtomicU64,
+    body: B,
 }
 
 #[repr(C)]
-pub(crate) struct Header {
+pub struct Header {
     slots: u32,
     slot_size: u32,
     written: AtomicU64,
 }
 
 impl Header {
-    pub(crate) unsafe fn init<S, const N: usize>(this: *mut Self) {
-        write_volatile(addr_of_mut!((*this).slots), N as u32);
-        write_volatile(addr_of_mut!((*this).slot_size), size_of::<S>() as u32);
+    unsafe fn init<B>(this: *mut Self, slots: usize) {
+        write_volatile(addr_of_mut!((*this).slots), slots as u32);
+        write_volatile(addr_of_mut!((*this).slot_size), size_of::<Slot<B>>() as u32);
     }
 
-    pub(crate) unsafe fn is_compatible<S, const N: usize>(this: *const Self) -> bool {
-        read_volatile(addr_of!((*this).slots)) == N as u32
-            && read_volatile(addr_of!((*this).slot_size)) == size_of::<S>() as u32
+    unsafe fn is_compatible<B>(this: *const Self, slots: usize) -> bool {
+        read_volatile(addr_of!((*this).slots)) == slots as u32
+            && read_volatile(addr_of!((*this).slot_size)) == size_of::<Slot<B>>() as u32
     }
 
-    pub(crate) fn written(&self) -> u64 {
+    fn written(&self) -> u64 {
         self.written.load(Ordering::Acquire)
     }
 }
@@ -56,36 +61,33 @@ pub(crate) fn prefix<const N: usize>(data: &[u8]) -> ([u8; N], u8) {
     (bytes, stored as u8)
 }
 
-pub(crate) unsafe fn read_prefix<const N: usize>(source: *const [u8; N], stored: u8) -> Vec<u8> {
-    read_volatile(source)[..(stored as usize).min(N)].to_vec()
+pub(crate) fn stored<const N: usize>(bytes: &[u8; N], stored: u8) -> Vec<u8> {
+    bytes[..(stored as usize).min(N)].to_vec()
 }
 
-pub(crate) unsafe fn push<S: Slot, const N: usize>(
-    header: &Header,
-    entries: *const [S; N],
-    write: impl FnOnce(*mut S),
-) {
+unsafe fn push<B: Copy>(header: &Header, slots: *mut [Slot<B>], body: B) {
     let sequence = header.written.fetch_add(1, Ordering::AcqRel);
-    let slot = entries.cast::<S>().add(sequence as usize % N) as *mut S;
+    let slot = slots.cast::<Slot<B>>().add(sequence as usize % slots.len());
+    let commit = &*addr_of!((*slot).commit);
 
-    S::commit(slot).store(0, Ordering::Release);
+    commit.store(0, Ordering::Release);
     fence(Ordering::Release);
-    write(slot);
-    S::commit(slot).store(sequence + 1, Ordering::Release);
+    write_volatile(addr_of_mut!((*slot).body), body);
+    commit.store(sequence + 1, Ordering::Release);
 }
 
-pub(crate) unsafe fn read_since<S: Slot, E, const N: usize>(
+unsafe fn read_since<B: Copy, E>(
     header: &Header,
-    entries: *const [S; N],
+    slots: *const [Slot<B>],
     since: u64,
     limit: usize,
-    read: impl Fn(u64, *const S) -> E,
+    entry: impl Fn(u64, &B) -> E,
 ) -> Page<E> {
     let written = header.written();
     let mut at = if since > written { 0 } else { since };
     let mut page = Page::default();
 
-    let oldest = written.saturating_sub(N as u64);
+    let oldest = written.saturating_sub(slots.len() as u64);
     if at < oldest {
         page.dropped += oldest - at;
         at = oldest;
@@ -94,16 +96,17 @@ pub(crate) unsafe fn read_since<S: Slot, E, const N: usize>(
         .reserve_exact(limit.min((written - at) as usize));
 
     while at < written && page.entries.len() < limit {
-        let slot = entries.cast::<S>().add(at as usize % N);
-        let before = S::commit(slot).load(Ordering::Acquire);
+        let slot = slots.cast::<Slot<B>>().add(at as usize % slots.len());
+        let commit = &*addr_of!((*slot).commit);
+        let before = commit.load(Ordering::Acquire);
         if before < at + 1 {
             break;
         }
-        let entry = (before == at + 1).then(|| read(at, slot));
+        let body = (before == at + 1).then(|| read_volatile(addr_of!((*slot).body)));
         fence(Ordering::Acquire);
-        match entry {
-            Some(entry) if S::commit(slot).load(Ordering::Acquire) == before => {
-                page.entries.push(entry)
+        match body {
+            Some(body) if commit.load(Ordering::Acquire) == before => {
+                page.entries.push(entry(at, &body))
             }
             _ => page.dropped += 1,
         }
@@ -113,38 +116,91 @@ pub(crate) unsafe fn read_since<S: Slot, E, const N: usize>(
     page
 }
 
-pub(crate) fn subscribe(
-    subscribers: &AtomicU32,
-    slots: u32,
-    mut create_event: impl FnMut(u32) -> bool,
-) -> Option<u32> {
-    for slot in 0..slots {
-        let bit = 1u32 << slot;
-        if subscribers.load(Ordering::Acquire) & bit != 0 || !create_event(slot) {
-            continue;
-        }
-        if subscribers.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
-            return Some(slot);
-        }
-    }
-    None
+pub trait Log: Sized {
+    type Body: Copy;
+    type Entry;
+
+    unsafe fn ring(log: *mut Self) -> (*mut Header, *mut [Slot<Self::Body>]);
+
+    fn entry(sequence: u64, body: &Self::Body) -> Self::Entry;
 }
 
-pub(crate) fn unsubscribe(subscribers: &AtomicU32, slot: u32) {
-    subscribers.fetch_and(!(1u32 << slot), Ordering::AcqRel);
+pub trait Subscribed: Log {
+    unsafe fn subscriber_bits<'a>(log: *mut Self) -> &'a AtomicU32;
+
+    fn clear_filter(_log: Mapped<'_, Self>, _slot: u32) {}
 }
 
-pub(crate) fn subscribers_where(subscribers: &AtomicU32, wants: impl Fn(usize) -> bool) -> u32 {
-    let mut wanted = 0;
-    let mut rest = subscribers.load(Ordering::Acquire);
-    while rest != 0 {
-        let slot = rest.trailing_zeros();
-        rest &= rest - 1;
-        if wants(slot as usize) {
-            wanted |= 1 << slot;
+impl<L: Log> Mapped<'_, L> {
+    pub fn init(self) {
+        unsafe {
+            let (header, slots) = L::ring(self.as_ptr());
+            Header::init::<L::Body>(header, slots.len());
         }
     }
-    wanted
+
+    pub fn is_compatible(self) -> bool {
+        unsafe {
+            let (header, slots) = L::ring(self.as_ptr());
+            Header::is_compatible::<L::Body>(header, slots.len())
+        }
+    }
+
+    pub fn written(self) -> u64 {
+        unsafe { (*L::ring(self.as_ptr()).0).written() }
+    }
+
+    pub(crate) fn push_body(self, body: L::Body) {
+        unsafe {
+            let (header, slots) = L::ring(self.as_ptr());
+            push(&*header, slots, body);
+        }
+    }
+
+    pub fn read_since(self, since: u64, limit: usize) -> Page<L::Entry> {
+        unsafe {
+            let (header, slots) = L::ring(self.as_ptr());
+            read_since(&*header, slots, since, limit, L::entry)
+        }
+    }
+}
+
+impl<L: Subscribed> Mapped<'_, L> {
+    pub fn subscribers(self) -> u32 {
+        unsafe { L::subscriber_bits(self.as_ptr()) }.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn subscribers_where(self, wants: impl Fn(usize) -> bool) -> u32 {
+        let mut wanted = 0;
+        let mut rest = self.subscribers();
+        while rest != 0 {
+            let slot = rest.trailing_zeros();
+            rest &= rest - 1;
+            if wants(slot as usize) {
+                wanted |= 1 << slot;
+            }
+        }
+        wanted
+    }
+
+    pub fn subscribe(self, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
+        let subscribers = unsafe { L::subscriber_bits(self.as_ptr()) };
+        for slot in 0..SUBSCRIBER_SLOTS {
+            let bit = 1u32 << slot;
+            if subscribers.load(Ordering::Acquire) & bit != 0 || !create_event(slot) {
+                continue;
+            }
+            L::clear_filter(self, slot);
+            if subscribers.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    pub fn unsubscribe(self, slot: u32) {
+        unsafe { L::subscriber_bits(self.as_ptr()) }.fetch_and(!(1u32 << slot), Ordering::AcqRel);
+    }
 }
 
 #[cfg(test)]
@@ -165,6 +221,17 @@ impl<T> Zeroed<T> {
     pub(crate) fn mapped(&self) -> crate::Mapped<'_, T> {
         unsafe { crate::Mapped::attach(core::ptr::NonNull::new(self.0).unwrap()) }
     }
+
+    pub(crate) fn bytes<const N: usize>(&self, at: usize) -> [u8; N] {
+        assert!(at + N <= size_of::<T>());
+        unsafe {
+            self.0
+                .cast::<u8>()
+                .add(at)
+                .cast::<[u8; N]>()
+                .read_volatile()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -181,21 +248,9 @@ mod tests {
 
     const COUNT: usize = 8;
 
-    #[repr(C)]
-    struct TestSlot {
-        commit: AtomicU64,
-        value: u64,
-    }
-
-    impl Slot for TestSlot {
-        unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-            &*addr_of!((*slot).commit)
-        }
-    }
-
     struct Ring {
         header: Header,
-        slots: Zeroed<[TestSlot; COUNT]>,
+        slots: Zeroed<[Slot<u64>; COUNT]>,
     }
 
     impl Ring {
@@ -211,14 +266,12 @@ mod tests {
         }
 
         unsafe fn push(&self, value: u64) {
-            push(&self.header, self.slots.0, |slot| {
-                (*slot).value = value;
-            });
+            push(&self.header, self.slots.0, value);
         }
 
         unsafe fn read(&self, since: u64, limit: usize) -> Page<(u64, u64)> {
-            read_since(&self.header, self.slots.0, since, limit, |at, slot| {
-                (at, (*slot).value)
+            read_since(&self.header, self.slots.0, since, limit, |at, &value| {
+                (at, value)
             })
         }
     }
@@ -288,11 +341,11 @@ mod tests {
     fn layout_is_stamped_and_checked() {
         let header = Zeroed::<Header>::new();
         unsafe {
-            assert!(!Header::is_compatible::<TestSlot, COUNT>(header.0));
-            Header::init::<TestSlot, COUNT>(header.0);
-            assert!(Header::is_compatible::<TestSlot, COUNT>(header.0));
-            assert!(!Header::is_compatible::<TestSlot, 16>(header.0));
-            assert!(!Header::is_compatible::<u8, COUNT>(header.0));
+            assert!(!Header::is_compatible::<u64>(header.0, COUNT));
+            Header::init::<u64>(header.0, COUNT);
+            assert!(Header::is_compatible::<u64>(header.0, COUNT));
+            assert!(!Header::is_compatible::<u64>(header.0, 16));
+            assert!(!Header::is_compatible::<[u64; 2]>(header.0, COUNT));
         }
     }
 

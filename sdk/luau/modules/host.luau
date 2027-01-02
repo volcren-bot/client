@@ -651,6 +651,13 @@ export type CacheLoc = {
 	actions: { string },
 }
 
+export type LocFilter = {
+	all_planes: boolean?,
+	clickable: boolean?,
+	ids: { number }?,
+	names: { string }?,
+}
+
 export type CacheLocFilter = {
 	plane: number?,
 	ids: { number }?,
@@ -1104,7 +1111,7 @@ return {
 	item_stackable = g.item_stackable :: (ids: { number }) -> { boolean? }?,
 	item_placeholder = g.item_placeholder :: (ids: { number }) -> { boolean? }?,
 	item_two_handed = g.item_two_handed :: (ids: { number }) -> { boolean? }?,
-	locs = g.locs :: (plane: number?) -> { Loc }?,
+	locs = g.locs :: (plane: number?, filter: LocFilter?) -> { Loc }?,
 	loc_shown = g.loc_shown :: (ids: { number }) -> { LocView }?,
 	cache_locs = g.cache_locs :: (area: Corners, filter: CacheLocFilter?) -> { CacheLoc }?,
 	ground_items = g.ground_items :: () -> { GroundItem }?,

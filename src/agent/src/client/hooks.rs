@@ -1,4 +1,3 @@
-use retour::GenericDetour;
 use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -36,6 +35,7 @@ use windows::{
 };
 
 use super::cursor::Style;
+use super::detour::Hook;
 use super::graphics::{
     draw_cursor, draw_overlay, keeping_state, load_opengl_extensions, read_frame,
     release_frame_buffers, Layer,
@@ -69,9 +69,8 @@ use crate::shared::{
 use ipc::input::{ACT_MESSAGE, CACHE_MESSAGE, MODIFIERS_MESSAGE, SYNTHETIC_KEY};
 use ipc::packets::Name;
 use ipc::state::{
-    part, CameraLayout, ChatLayout, CollisionLayout, GroundItemsLayout, InterfaceLayout, Layout,
-    LoginLayout, MinimapLayout, PathLayout, PlayerLayout, ProjectileLayout, ProjectionLayout,
-    SceneLoaderLayout, SkillsLayout, SpotAnimLayout, WorldLayout, WorldSelectLayout,
+    part, CameraLayout, CollisionLayout, GroundItemsLayout, InterfaceLayout, Layout, LoginLayout,
+    MinimapLayout, PathLayout, PlayerLayout, SceneLoaderLayout, WorldLayout,
 };
 use ipc::{image_fits, overlay_mode, IMAGE_DATA_SIZE};
 
@@ -327,8 +326,9 @@ fn unhook_wndproc() {
     agent_log!("WndProc successfully unhooked.");
 }
 
-static ORIGINAL_WGL_SWAPBUFFERS: OnceLock<GenericDetour<unsafe extern "system" fn(HDC) -> BOOL>> =
-    OnceLock::new();
+type SwapBuffers = unsafe extern "system" fn(HDC) -> BOOL;
+
+static SWAP_BUFFERS: Hook<SwapBuffers> = Hook::new("wglSwapBuffers");
 
 unsafe extern "system" fn hooked_wgl_swap_buffers(hdc: HDC) -> BOOL {
     let _call = HookCall::enter();
@@ -336,32 +336,43 @@ unsafe extern "system" fn hooked_wgl_swap_buffers(hdc: HDC) -> BOOL {
         super::input_watch::on_frame(hdc, hooked_window(), hooked_wndproc_address())
     });
     let _ = catch_unwind(|| draw_frame());
-    let presented = ORIGINAL_WGL_SWAPBUFFERS.get().unwrap().call(hdc);
+    let presented = SWAP_BUFFERS.original().call(hdc);
     if let Some(memory) = try_memory_manager() {
         memory.frame_presented();
     }
     presented
 }
 
-fn draw_overlay_layer(viewport: [i32; 4], layer: Layer) {
-    let overlay = {
+struct Overlay {
+    image: *const u8,
+    size: [i32; 2],
+    serial: u32,
+}
+
+impl Overlay {
+    fn current() -> Option<Self> {
         let memory = memory_manager();
-        (memory.overlay_mode() != overlay_mode::OFF
+        let shown = memory.overlay_mode() != overlay_mode::OFF
             && OVERLAY_OWNER
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .alive(memory.overlay_writer()))
-        .then(|| {
-            let serial = memory.overlay_serial();
-            let slot = serial as usize & 1;
-            (memory.overlay_ptr(slot), memory.overlay_size(slot), serial)
-        })
-    };
-    if let Some((overlay, [width, height], serial)) = overlay {
-        if image_fits(width, height) {
-            let overlay = unsafe { std::slice::from_raw_parts(overlay, IMAGE_DATA_SIZE) };
-            draw_overlay(viewport, overlay, [width, height], serial, layer);
+                .alive(memory.overlay_writer());
+        if !shown {
+            return None;
         }
+        let serial = memory.overlay_serial();
+        let slot = serial as usize & 1;
+        let size = memory.overlay_size(slot);
+        image_fits(size[0], size[1]).then(|| Self {
+            image: memory.overlay_ptr(slot),
+            size,
+            serial,
+        })
+    }
+
+    fn draw(&self, viewport: [i32; 4], layer: Layer) {
+        let image = unsafe { std::slice::from_raw_parts(self.image, IMAGE_DATA_SIZE) };
+        draw_overlay(viewport, image, self.size, self.serial, layer);
     }
 }
 
@@ -369,11 +380,18 @@ pub fn paint_world_layer(viewport: [i32; 4]) {
     if !unsafe { load_opengl_extensions() } {
         return;
     }
+    let shapes = super::world_shapes::refresh();
+    let overlay = Overlay::current();
+    if !shapes && overlay.is_none() {
+        return;
+    }
     keeping_state(viewport, || {
-        if super::world_shapes::refresh() {
+        if shapes {
             super::world_shapes::draw(viewport, Layer::World);
         }
-        draw_overlay_layer(viewport, Layer::World);
+        if let Some(overlay) = overlay {
+            overlay.draw(viewport, Layer::World);
+        }
     });
 }
 
@@ -418,18 +436,25 @@ unsafe fn draw_frame() {
         if !super::interface_paint::hooked() {
             paint_world_layer(viewport);
         }
+        let shapes = super::world_shapes::any();
+        let overlay = Overlay::current();
+        let cursor_at = (cursor.style != Style::Off
+            && mouse.0 != ipc::MOUSE_UNSEEN
+            && mouse.1 != ipc::MOUSE_UNSEEN)
+            .then(|| (mouse.0 - offset_x, mouse.1 - offset_y_top_down))
+            .filter(|(x, y)| (0..width).contains(x) && (0..height).contains(y));
+        if !shapes && overlay.is_none() && cursor_at.is_none() {
+            return;
+        }
         keeping_state(viewport, || {
-            super::world_shapes::draw(viewport, Layer::Ui);
-            draw_overlay_layer(viewport, Layer::Ui);
-
-            if cursor.style != Style::Off
-                && mouse.0 != ipc::MOUSE_UNSEEN
-                && mouse.1 != ipc::MOUSE_UNSEEN
-            {
-                let (mouse_x, mouse_y) = (mouse.0 - offset_x, mouse.1 - offset_y_top_down);
-                if mouse_x > -1 && mouse_y > -1 && mouse_x < width && mouse_y < height {
-                    draw_cursor(mouse_x, mouse_y, width, height, cursor);
-                }
+            if shapes {
+                super::world_shapes::draw(viewport, Layer::Ui);
+            }
+            if let Some(overlay) = overlay {
+                overlay.draw(viewport, Layer::Ui);
+            }
+            if let Some((x, y)) = cursor_at {
+                draw_cursor(x, y, width, height, cursor);
             }
         });
     });
@@ -442,16 +467,8 @@ unsafe fn hook_wgl_swap_buffers() {
     let addr = GetProcAddress(module, PCSTR(c"wglSwapBuffers".as_ptr().cast()))
         .expect("wglSwapBuffers function not found.");
 
-    let original_fn: unsafe extern "system" fn(HDC) -> BOOL = std::mem::transmute(addr);
-    ORIGINAL_WGL_SWAPBUFFERS
-        .get_or_init(|| {
-            GenericDetour::new(original_fn, hooked_wgl_swap_buffers)
-                .expect("Failed to create wglSwapBuffers hook.")
-        })
-        .enable()
-        .expect("Failed to enable wglSwapBuffers hook.");
-
-    agent_log!("wglSwapBuffers successfully hooked.");
+    let hooked = SWAP_BUFFERS.install(addr as usize as u64, hooked_wgl_swap_buffers, ());
+    assert!(hooked, "wglSwapBuffers can't be hooked.");
 }
 
 unsafe fn unhook_wgl_swap_buffers() {
@@ -459,17 +476,7 @@ unsafe fn unhook_wgl_swap_buffers() {
         memory.clear_overlay();
     }
 
-    let Some(detour) = ORIGINAL_WGL_SWAPBUFFERS.get() else {
-        return;
-    };
-    if !detour.is_enabled() {
-        return;
-    }
-
-    match detour.disable() {
-        Ok(()) => agent_log!("wglSwapBuffers successfully unhooked."),
-        Err(error) => agent_log!("Failed to disable wglSwapBuffers hook: {error}."),
-    }
+    SWAP_BUFFERS.disable();
 }
 
 pub unsafe fn unhook_all() {
@@ -680,12 +687,7 @@ unsafe fn find_offsets() {
     }
     if let Some(s) = skills {
         layout.found |= part::SKILLS;
-        layout.skills = SkillsLayout {
-            levels: s.levels,
-            real_levels: s.real_levels,
-            xp: s.xp,
-            count: s.count,
-        };
+        layout.skills = s;
     }
     if let Some(rva) = varps {
         layout.found |= part::VARPS;
@@ -710,34 +712,7 @@ unsafe fn find_offsets() {
     }
     if let Some(w) = world_select {
         layout.found |= part::WORLD_SELECT;
-        layout.world_select = WorldSelectLayout {
-            switcher: w.switcher,
-            current_world: w.current_world,
-            master_count: w.master_count,
-            master_worlds: w.master_worlds,
-            open: w.open,
-            list: w.list,
-            state: w.state,
-            layout: w.layout,
-            selected: w.selected,
-            hovered: w.hovered,
-            page: w.page,
-            compact: w.compact,
-            list_rect: w.list_rect,
-            row_offset: w.row_offset,
-            row_height: w.row_height,
-            rows: w.rows,
-            columns: w.columns,
-            compact_columns: w.compact_columns,
-            previous: w.previous,
-            next: w.next,
-            id: w.world.id,
-            types: w.world.types,
-            players: w.world.players,
-            activity: w.world.activity,
-            location: w.world.location,
-            reserved: 0,
-        };
+        layout.world_select = w;
     }
     if let Some(m) = minimap {
         layout.found |= part::MINIMAP;
@@ -770,18 +745,7 @@ unsafe fn find_offsets() {
     }
     if let Some(c) = chat {
         layout.found |= part::CHAT;
-        layout.chat = ChatLayout {
-            messages: c.messages,
-            cycle: c.cycle,
-            message_cycle: c.message_cycle,
-            kind: c.kind,
-            name: c.name,
-            sender: c.sender,
-            text: c.text,
-            time_utc: c.time_utc,
-            time_local: c.time_local,
-            reserved: 0,
-        };
+        layout.chat = c;
     }
     if let Some((c, m)) = camera.zip(minimap).filter(|(c, m)| c.yaw == m.angle) {
         layout.found |= part::CAMERA;
@@ -821,38 +785,9 @@ unsafe fn find_offsets() {
             reserved: 0,
         };
     }
-    if let (Some(l), Some(p), Some(s)) = (
-        local_projection.filter(|_| layout.has(part::CAMERA | part::INTERFACES)),
-        projection,
-        scene,
-    ) {
+    if let Some(l) = local_projection.filter(|_| layout.has(part::CAMERA | part::INTERFACES)) {
         layout.found |= part::PROJECTION;
-        layout.projection = ProjectionLayout {
-            top_world_view: p.top_world_view,
-            plane: p.plane,
-            scene: s.scene,
-            size_x: s.size_x,
-            size_y: s.size_y,
-            tiles: s.tiles,
-            zoom: l.zoom,
-            view_holder: l.view_holder,
-            view: l.view,
-            view_center: l.view_center,
-            view_offset_x: l.view_offset_x,
-            view_offset_y: l.view_offset_y,
-            trig: l.trig,
-            canvas_size: l.canvas_size,
-            ui_size: l.ui_size,
-            heights: l.heights,
-            settings: l.settings,
-            tile_x: l.tile_x,
-            tile_model: l.tile_model,
-            tile_paint: l.tile_paint,
-            ground_decoration: s.ground_decoration,
-            model_vertices: l.model_vertices,
-            model_triangles: l.model_triangles,
-            decoration_height: l.decoration_height,
-        };
+        layout.projection = l;
         if let Some(c) = collision {
             layout.found |= part::COLLISION;
             layout.collision = CollisionLayout {
@@ -863,45 +798,11 @@ unsafe fn find_offsets() {
     }
     if let Some(p) = projectiles.filter(|_| world.is_some()) {
         layout.found |= part::PROJECTILES;
-        layout.projectiles = ProjectileLayout {
-            list: p.list,
-            node: p.node,
-            cycle: p.cycle,
-            source_level: p.source_level,
-            source_x: p.source_x,
-            source_y: p.source_y,
-            source_actor: p.source_actor,
-            start_height: p.start_height,
-            target_level: p.target_level,
-            target_x: p.target_x,
-            target_y: p.target_y,
-            target_actor: p.target_actor,
-            end_height: p.end_height,
-            start_cycle: p.start_cycle,
-            end_cycle: p.end_cycle,
-            slope: p.slope,
-            start_pos: p.start_pos,
-            id: p.id,
-            x: p.x,
-            z: p.z,
-            y: p.y,
-            orientation: p.orientation,
-            moving: p.moving,
-            reserved: 0,
-        };
+        layout.projectiles = p;
     }
     if let Some(g) = spot_anims.filter(|_| player.is_some()) {
         layout.found |= part::SPOT_ANIMS;
-        layout.spot_anims = SpotAnimLayout {
-            list: g.list,
-            cycle: g.cycle,
-            start_cycle: g.start_cycle,
-            level: g.level,
-            x: g.x,
-            y: g.y,
-            z: g.z,
-            id: g.id,
-        };
+        layout.spot_anims = g;
     }
     if let Some(p) = path.filter(|_| layout.has(part::PLAYER)) {
         layout.found |= part::PATH;

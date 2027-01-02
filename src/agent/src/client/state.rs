@@ -1,66 +1,20 @@
-use std::{
-    ffi::{c_void, CString},
-    ptr::NonNull,
-    sync::{Arc, Mutex, OnceLock},
-};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use ipc::state::{state_memory_name, Layout, LayoutMemory, Shared, LAYOUT_SIZE};
-use windows::core::PCSTR;
-use windows::Win32::{
-    Foundation::{CloseHandle, HANDLE},
-    System::Memory::{
-        CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-        MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-    },
-};
+use ipc::state::{state_memory_name, Layout, LayoutMemory, Shared};
 
-pub struct Mapping {
-    view: NonNull<LayoutMemory>,
-    mapping: HANDLE,
-}
+use crate::shared::mapping::SharedMemory;
 
-unsafe impl Send for Mapping {}
-unsafe impl Sync for Mapping {}
+pub struct Mapping(SharedMemory<LayoutMemory>);
 
 impl Mapping {
     fn create(pid: u32) -> Option<Self> {
-        let name = CString::new(state_memory_name(pid)).ok()?;
-        let mapping = unsafe {
-            CreateFileMappingA(
-                HANDLE::default(),
-                None,
-                PAGE_READWRITE,
-                0,
-                LAYOUT_SIZE as u32,
-                PCSTR(name.as_ptr() as *const u8),
-            )
-        }
-        .ok()?;
-        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, LAYOUT_SIZE) };
-        let Some(block) = NonNull::new(view.Value.cast::<LayoutMemory>()) else {
-            let _ = unsafe { CloseHandle(mapping) };
-            return None;
-        };
-        unsafe { Shared::create(block) };
-        Some(Self {
-            view: block,
-            mapping,
-        })
+        let memory = SharedMemory::create(&state_memory_name(pid)).ok()?;
+        unsafe { Shared::create(memory.view()) };
+        Some(Self(memory))
     }
 
     pub fn shared(&self) -> Shared<'_> {
-        unsafe { Shared::attach(self.view) }
-    }
-}
-
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        let _ = unsafe {
-            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-                Value: self.view.as_ptr().cast::<c_void>(),
-            })
-        };
-        let _ = unsafe { CloseHandle(self.mapping) };
+        unsafe { Shared::attach(self.0.view()) }
     }
 }
 

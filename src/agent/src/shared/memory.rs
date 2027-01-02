@@ -1,28 +1,23 @@
 use ipc::{
-    build_id, frame_event_name, offsets_state, overlay_mode, shared_memory_name, Header,
+    build_id, frame_event_name, offsets_state, overlay_mode, shared_memory_name, AgentData, Header,
     IMAGE_DATA_SIZE, OVERLAY_SLOTS, PROTOCOL_VERSION, VERSION_LEN,
 };
 use std::{
-    ffi::CString,
     ptr::{
         addr_of, addr_of_mut, null_mut, read_unaligned, read_volatile, write_bytes, write_unaligned,
     },
     sync::{Mutex, MutexGuard, OnceLock},
 };
 use windows::{
-    core::{PCSTR, PCWSTR},
+    core::PCWSTR,
     Win32::{
         Foundation::{CloseHandle, HANDLE},
         System::LibraryLoader::GetModuleFileNameW,
-        System::Memory::{
-            CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-            MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-        },
         System::Threading::{CreateEventW, SetEvent},
     },
 };
 
-use super::{main::module, windows::wide};
+use super::{main::module, mapping::SharedMemory, windows::wide};
 
 pub fn version() -> [u8; VERSION_LEN] {
     static VERSION: OnceLock<[u8; VERSION_LEN]> = OnceLock::new();
@@ -40,46 +35,21 @@ pub fn version() -> [u8; VERSION_LEN] {
     })
 }
 
-#[repr(C, packed)]
-struct SharedMemory {
-    header: Header,
-    img: [u8; IMAGE_DATA_SIZE],
-    overlay: [[u8; IMAGE_DATA_SIZE]; OVERLAY_SLOTS],
-}
-
-const BUFFER_SIZE: usize = size_of::<SharedMemory>();
-
 pub struct MemoryManager {
-    ptr: *mut SharedMemory,
-    hmap: HANDLE,
+    ptr: *mut AgentData,
+    memory: Option<SharedMemory<AgentData>>,
     frame_event: HANDLE,
 }
 
 unsafe impl Send for MemoryManager {}
 unsafe impl Sync for MemoryManager {}
 
-fn map_view(hmap: HANDLE) -> *mut SharedMemory {
-    let view = unsafe { MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, BUFFER_SIZE) };
-    assert!(!view.Value.is_null(), "Cannot map memory.");
-    view.Value.cast()
-}
-
 impl MemoryManager {
     pub fn create_map(pid: u32) -> Self {
         let version = version();
-        let name = CString::new(shared_memory_name(pid)).unwrap();
-        let hmap = unsafe {
-            CreateFileMappingA(
-                HANDLE::default(),
-                None,
-                PAGE_READWRITE,
-                0,
-                BUFFER_SIZE as u32,
-                PCSTR(name.as_ptr().cast()),
-            )
-        }
-        .expect("Cannot initialize mappings.");
-        let ptr = map_view(hmap);
+        let memory = SharedMemory::<AgentData>::create(&shared_memory_name(pid))
+            .expect("Cannot initialize mappings.");
+        let ptr = memory.view().as_ptr();
 
         let header = Header {
             flag: 1,
@@ -114,7 +84,7 @@ impl MemoryManager {
 
         Self {
             ptr,
-            hmap,
+            memory: Some(memory),
             frame_event,
         }
     }
@@ -126,23 +96,8 @@ impl MemoryManager {
     }
 
     pub unsafe fn close_map(&mut self) {
-        if !self.ptr.is_null() {
-            if UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-                Value: self.ptr as _,
-            })
-            .is_err()
-            {
-                agent_log!("Failed to unmap memory map.");
-            }
-            self.ptr = null_mut();
-        }
-
-        if !self.hmap.is_invalid() {
-            if CloseHandle(self.hmap).is_err() {
-                agent_log!("Failed to close memory map handle.");
-            }
-            self.hmap = HANDLE::default();
-        }
+        self.ptr = null_mut();
+        self.memory = None;
 
         if !self.frame_event.is_invalid() {
             let _ = CloseHandle(self.frame_event);
@@ -164,11 +119,11 @@ impl MemoryManager {
     }
 
     pub fn image_ptr(&self) -> *mut u8 {
-        unsafe { addr_of_mut!((*self.ptr).img).cast() }
+        unsafe { addr_of_mut!((*self.ptr).image).cast() }
     }
 
     pub fn overlay_ptr(&self, slot: usize) -> *mut u8 {
-        unsafe { addr_of_mut!((*self.ptr).overlay[slot % OVERLAY_SLOTS]).cast() }
+        unsafe { addr_of_mut!((*self.ptr).overlays[slot % OVERLAY_SLOTS]).cast() }
     }
 
     pub fn clear_overlay(&self) {

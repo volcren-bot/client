@@ -127,36 +127,6 @@ if m then
 end
 ```
 
-## Chat.contains_message
-
-Definition:
-```luau
-function Chat.contains_message(text: string, match_case: boolean?, kinds: { number }?): boolean
-```
-Whether any message in the history contains `text`.
-
-Example:
-```luau
-print(Chat.contains_message("Welcome to the game"))
-```
-
-## Chat.count_new_message
-
-Definition:
-```luau
-function Chat.count_new_message(text: string, match_case: boolean?): number?
-```
-How many of the newest messages in a row equal `text` (case-insensitive unless `match_case`), skipping dialogue lines. Compare before and after an action to see whether it failed again.
-
-Example:
-```luau
-local before = Chat.count_new_message("You can't light a fire here.") or 0
-light_fire()
-if (Chat.count_new_message("You can't light a fire here.") or 0) > before then
-	print("can't light here")
-end
-```
-
 ## Chat.wait_message
 
 Definition:
@@ -169,19 +139,6 @@ Example:
 ```luau
 local m = Chat.wait_message("You catch", 10000)
 print(if m then m.text else "nothing caught")
-```
-
-## Chat.messages_string
-
-Definition:
-```luau
-function Chat.messages_string(kinds: { number }?): string?
-```
-The history as text, oldest first, one "name: text" (or just text) per line.
-
-Example:
-```luau
-print(Chat.messages_string())
 ```
 
 ## Chat.lines

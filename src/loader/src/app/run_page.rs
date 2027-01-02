@@ -7,7 +7,7 @@ use super::shared::{
     tracker_cell, tracker_heads, tracker_name, tracker_row, tracker_section, tracker_sections,
 };
 use super::*;
-use crate::layouts::{Editing, Kind, Layout};
+use crate::layouts::{Editing, Kind, Layout, equipment_ui, inventory_ui, prayer_ui};
 use crate::ui::{fields, theme, widgets};
 
 const AMOUNT_WIDTH: f32 = 84.0;
@@ -21,17 +21,6 @@ pub(super) struct Ui {
     form: Option<crate::form::FormUi>,
     layouts: crate::layouts::Ui,
     breaks: Option<crate::breaks::Ui>,
-}
-
-fn page_width(window: &Window) -> Pixels {
-    let width = window.viewport_size().width;
-    let margin = (width * 0.02).clamp(px(8.0), px(16.0));
-    let side = if width < px(SIDEBAR_MIN_WINDOW) {
-        px(SIDEBAR_HANDLE_WIDTH)
-    } else {
-        px(SIDEBAR_WIDTH)
-    };
-    width - side - margin * 2.0
 }
 
 fn layout_with<L: Layout>(cx: &mut Context<LoaderApp>, run_id: u64) -> crate::layouts::With<L> {
@@ -49,14 +38,9 @@ fn layout_with<L: Layout>(cx: &mut Context<LoaderApp>, run_id: u64) -> crate::la
 }
 
 fn layout_read(cx: &mut Context<LoaderApp>, kind: Kind) -> crate::layouts::OnRead {
-    let app = cx.entity().downgrade();
-    Rc::new(move |action, cx| {
-        app.update(cx, |app, cx| {
-            app.read_layout(kind, action == crate::layouts::Action::ReadQuick);
-            cx.notify();
-        })
-        .ok();
-    })
+    Rc::new(on_change(cx, move |app, action| {
+        app.read_layout(kind, action == crate::layouts::Action::ReadQuick)
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -128,9 +112,10 @@ impl LoaderApp {
         let waiting = run.is_configuring();
         let form_sent = !waiting && run.form_sent.is_some();
         let can_start = waiting && !self.start_pending();
-        let changed_form = form_sent && run.form.as_ref().is_some_and(|f| {
-            matches!(f.submitted(&self.layouts, &self.known_items), crate::form::Outcome::Submitted(v) if Some(&v) != run.form_sent.as_ref())
-        });
+        let changed_form = form_sent
+            && run.form.as_ref().is_some_and(|f| {
+                Some(f.submitted(&self.layouts, &self.known_items)) != run.form_sent
+            });
         let submit_label = run
             .form
             .as_ref()
@@ -205,10 +190,7 @@ impl LoaderApp {
                 "Update".into(),
                 running && !stopping && changed_form,
                 None,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.push_form_update();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.push_form_update()),
             )
         } else {
             controls.button(
@@ -217,13 +199,12 @@ impl LoaderApp {
                 submit_label.into(),
                 can_start,
                 None,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    let outcome = app.run().and_then(|r| r.form.as_ref()).map_or_else(
-                        || crate::form::Outcome::Submitted(serde_json::json!({})),
+                on_click(cx, move |app| {
+                    let values = app.run().and_then(|r| r.form.as_ref()).map_or_else(
+                        || serde_json::json!({}),
                         |form| form.submitted(&app.layouts, &app.known_items),
                     );
-                    app.answer_form(run_id, outcome);
-                    cx.notify();
+                    app.submit_form(run_id, values);
                 }),
             )
         };
@@ -236,11 +217,10 @@ impl LoaderApp {
             can_pause,
             (is_store && can_pause)
                 .then_some("Still billed while paused: stop the script to stop billing.".into()),
-            cx.listener(|app, _: &ClickEvent, _, cx| {
+            on_click(cx, |app| {
                 if let Some(id) = app.active_run {
                     app.toggle_pause_of(id);
                 }
-                cx.notify();
             }),
         );
         let (stop_icon, stop_text) = if waiting {
@@ -254,13 +234,12 @@ impl LoaderApp {
             stop_text.into(),
             waiting || (running && !stopping),
             None,
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
+            on_click(cx, move |app| {
                 if waiting {
-                    app.answer_form(run_id, crate::form::Outcome::Cancelled);
+                    app.close_run(run_id);
                 } else if let Some(run) = app.run_mut() {
                     run.request_stop();
                 }
-                cx.notify();
             }),
         );
         let restart = restartable.then(|| {
@@ -270,10 +249,7 @@ impl LoaderApp {
                 "Restart".into(),
                 restart_refusal.is_none(),
                 restart_refusal.map(Into::into),
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.restart_run(run_id);
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.restart_run(run_id)),
             )
         });
         let group = widgets::button_group(false)
@@ -295,10 +271,7 @@ impl LoaderApp {
                         ("run-tab", i),
                         label,
                         tab == sub,
-                        cx.listener(move |app, _: &ClickEvent, _, cx| {
-                            app.go(Page::Run(tab), Some(run_id));
-                            cx.notify();
-                        }),
+                        on_click(cx, move |app| app.go(Page::Run(tab), Some(run_id))),
                     )
                     .when(stack, |this| {
                         this.w(widest_tab.max(width)).flex().justify_center()
@@ -470,7 +443,6 @@ impl LoaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let can_read = self.layout_target().is_some();
         let unknown: Vec<i32> = self
             .run()
             .and_then(|r| r.form.as_ref())
@@ -484,81 +456,16 @@ impl LoaderApp {
             .unwrap_or_default();
         let content = match tools_tab {
             ToolsTab::Settings => self.render_run_settings(run_id, window, cx),
-            ToolsTab::Equipment => {
-                let with = layout_with(cx, run_id);
-                let on_read = layout_read(cx, Kind::Equipment);
-                let saved = &mut self.layouts;
-                match run_in(&mut self.runs, self.active_run) {
-                    Some(Run { editors, form, .. }) => crate::layouts::equipment_ui(
-                        Editing {
-                            editor: &mut editors.equipment,
-                            saved: &mut saved.equipment,
-                            rules: rules_in(form, Kind::Equipment),
-                            can_read,
-                            with,
-                            on_read,
-                        },
-                        &mut self.run_ui.layouts,
-                        &mut self.icons,
-                        &self.known_items,
-                        window,
-                        cx,
-                    )
-                    .into_any_element(),
-                    None => div().into_any_element(),
-                }
-            }
-            ToolsTab::Inventory => {
-                let with = layout_with(cx, run_id);
-                let on_read = layout_read(cx, Kind::Inventory);
-                let saved = &mut self.layouts;
-                match run_in(&mut self.runs, self.active_run) {
-                    Some(Run { editors, form, .. }) => crate::layouts::inventory_ui(
-                        Editing {
-                            editor: &mut editors.inventory,
-                            saved: &mut saved.inventory,
-                            rules: rules_in(form, Kind::Inventory),
-                            can_read,
-                            with,
-                            on_read,
-                        },
-                        &mut self.run_ui.layouts,
-                        &mut self.icons,
-                        &self.known_items,
-                        window,
-                        cx,
-                    )
-                    .into_any_element(),
-                    None => div().into_any_element(),
-                }
-            }
+            ToolsTab::Equipment => self.render_layout(run_id, window, cx, equipment_ui),
+            ToolsTab::Inventory => self.render_layout(run_id, window, cx, inventory_ui),
             ToolsTab::Prayer => {
                 let level = self
                     .run()
                     .and_then(|r| r.xp.level("Prayer"))
                     .and_then(|level| u32::try_from(level).ok());
-                let with = layout_with(cx, run_id);
-                let on_read = layout_read(cx, Kind::Prayer);
-                let saved = &mut self.layouts;
-                match run_in(&mut self.runs, self.active_run) {
-                    Some(Run { editors, form, .. }) => crate::layouts::prayer_ui(
-                        Editing {
-                            editor: &mut editors.prayer,
-                            saved: &mut saved.prayer,
-                            rules: rules_in(form, Kind::Prayer),
-                            can_read,
-                            with,
-                            on_read,
-                        },
-                        &mut self.run_ui.layouts,
-                        &mut self.icons,
-                        level,
-                        window,
-                        cx,
-                    )
-                    .into_any_element(),
-                    None => div().into_any_element(),
-                }
+                self.render_layout(run_id, window, cx, |editing, ui, icons, window, cx| {
+                    prayer_ui(editing, ui, icons, level, window, cx)
+                })
             }
             ToolsTab::Breaks => self.render_breaks(window, cx).into_any_element(),
         };
@@ -566,6 +473,36 @@ impl LoaderApp {
             self.describe_items(unknown);
         }
         content
+    }
+
+    fn render_layout<L: Layout>(
+        &mut self,
+        run_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        show: impl FnOnce(
+            Editing<L>,
+            &mut crate::layouts::Ui,
+            &mut crate::icons::Icons,
+            &mut Window,
+            &mut App,
+        ) -> Div,
+    ) -> AnyElement {
+        let can_read = self.layout_target().is_some();
+        let Some(run) = run_in(&mut self.runs, self.active_run) else {
+            return div().into_any_element();
+        };
+        let mut editing = Editing {
+            editor: L::editor_in(&mut run.editors),
+            saved: L::saved_in(&mut self.layouts),
+            rules: rules_in(&run.form, L::KIND),
+            can_read,
+            with: layout_with(cx, run_id),
+            on_read: layout_read(cx, L::KIND),
+        };
+        editing.fit(&self.known_items);
+        let icons = &mut self.icons;
+        show(editing, &mut self.run_ui.layouts, icons, window, cx).into_any_element()
     }
 
     fn render_run_settings(
@@ -700,10 +637,7 @@ impl LoaderApp {
                 ("breaks-tab", tab as usize),
                 label,
                 self.breaks_tab == tab,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.breaks_tab = tab;
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.breaks_tab = tab),
             )
         };
         let tabs = widgets::tab_strip()
@@ -745,7 +679,7 @@ impl LoaderApp {
             "breaks-update",
             "Update",
             can_update,
-            cx.listener(|app, _: &ClickEvent, _, cx| {
+            on_click(cx, |app| {
                 let config = app.settings.antiban.clone();
                 if let Some(run) = app.run_mut() {
                     match run.send(|s| s.push_antiban(&config)) {
@@ -756,7 +690,6 @@ impl LoaderApp {
                         Err(error) => run.error(error),
                     }
                 }
-                cx.notify();
             }),
         )
         .when(can_update, |this| {
@@ -784,12 +717,11 @@ impl LoaderApp {
                 (kind, row),
                 "Skip next",
                 true,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                on_click(cx, move |app| {
                     if let Some(run) = app.run_mut() {
                         let result = run.send(|s| s.skip_next(kind, index));
                         run.report(result, &format!("Skipping the next {kind}."));
                     }
-                    cx.notify();
                 }),
             )
         };
@@ -908,7 +840,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             fakes::running(app, RunPage::Tools(ToolsTab::Inventory));
         }),
         ("run-overview", |app| {
-            let id = fakes::add_run(app, Some(Script::idle(false)), true);
+            let id = fakes::add_run(app, Some(Script::stand_in(false, false, false)), true);
             fakes::on_page(app, id, RunPage::Overview);
         }),
         ("run-stats", |app| {
@@ -961,12 +893,12 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             ]);
         }),
         ("run-rating", |app| {
-            let id = fakes::add_run(app, Some(Script::idle(false)), true);
+            let id = fakes::add_run(app, Some(Script::stand_in(false, false, false)), true);
             fakes::on_page(app, id, RunPage::Overview);
             fakes::rateable(app, id, None);
         }),
         ("run-rating-ended", |app| {
-            let id = fakes::add_run(app, Some(Script::idle(false)), true);
+            let id = fakes::add_run(app, Some(Script::stand_in(false, false, false)), true);
             fakes::on_page(app, id, RunPage::Overview);
             fakes::rateable(app, id, Some(8));
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
@@ -1035,11 +967,11 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             }
         }),
         ("run-paused", |app| {
-            let id = fakes::add_run(app, Some(Script::idle(true)), true);
+            let id = fakes::add_run(app, Some(Script::stand_in(true, false, false)), true);
             fakes::on_page(app, id, RunPage::Overview);
         }),
         ("run-ended-queue", |app| {
-            let id = fakes::add_run(app, Some(Script::idle(false)), true);
+            let id = fakes::add_run(app, Some(Script::stand_in(false, false, false)), true);
             if let Some(script) = run_in(&mut app.runs, Some(id)).and_then(|r| r.script.as_mut()) {
                 script.finish_now();
             }
@@ -1356,10 +1288,8 @@ mod fakes {
             &app.settings,
         );
         let mut form = crate::form::Form::new(form_spec(), None);
-        if run.script.is_some()
-            && let crate::form::Outcome::Submitted(values) = form.submitted(&layouts(), &known())
-        {
-            run.form_sent = Some(values);
+        if run.script.is_some() {
+            run.form_sent = Some(form.submitted(&layouts(), &known()));
         }
         run.form = Some(std::mem::replace(
             &mut form,
@@ -1396,7 +1326,7 @@ mod fakes {
     }
 
     pub(super) fn running(app: &mut LoaderApp, sub: RunPage) -> u64 {
-        let id = add_run(app, Some(Script::idle(false)), false);
+        let id = add_run(app, Some(Script::stand_in(false, false, false)), false);
         app.page = Page::Run(sub);
         id
     }

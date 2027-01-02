@@ -104,27 +104,20 @@ function Nexus.find(name: string): Destination?
 end
 
 local function scroll_to(name: string): Destination?
-	local last: number? = nil
-	for _ = 1, Nexus.MAX_SCROLLS do
-		local view = widget(Nexus.GROUP, Nexus.VIEW)
-		local d = Nexus.find(name)
-		if view == nil or d == nil then
-			return nil
-		end
-		local y, height = d.area.y, d.area.height
-		if y >= view.y and y + height <= view.y + view.height then
-			return d
-		end
-		if last == y then
-			return nil
-		end
-		last = y
-		local down = y > view.y
-		local away = if down then y + height - (view.y + view.height) else view.y - y
-		Mouse.scroll(math.clamp(math.ceil(away / Nexus.NOTCH_PIXELS), 1, Nexus.MAX_NOTCHES), down, view)
-		Random.sleep(150, 300)
-	end
-	return nil
+	return Widgets.scroll_to({
+		view = function(): Widget?
+			return widget(Nexus.GROUP, Nexus.VIEW)
+		end,
+		find = function(): Destination?
+			return Nexus.find(name)
+		end,
+		area = function(found: Destination): Widget
+			return found.area
+		end,
+		notches = Widgets.notches(Nexus.NOTCH_PIXELS, Nexus.MAX_NOTCHES),
+		pause = { 150, 300 },
+		tries = Nexus.MAX_SCROLLS,
+	})
 end
 
 local function offers(area: Widget): boolean
@@ -150,19 +143,12 @@ function Nexus.select(name: string): boolean
 		return false
 	end
 	Mouse.click()
-	return Widgets.wait_for(function()
-		return not Nexus.is_open()
-	end, Nexus.GONE_TIMEOUT_MS, Nexus.POLL_MS)
+	return Widgets.wait_gone(Nexus.is_open, Nexus.GONE_TIMEOUT_MS, Nexus.POLL_MS)
 end
 
 function Nexus.close(): boolean
 	return Toplevel.close(Nexus.GROUP, function(): Widget?
-		for _, child in ipairs(widget_children(Nexus.GROUP, Nexus.FRAME) or {}) do
-			if child.index == Nexus.CLOSE_INDEX then
-				return child
-			end
-		end
-		return widget(Nexus.GROUP, Nexus.FRAME)
+		return Widgets.child(Nexus.GROUP, Nexus.FRAME, Nexus.CLOSE_INDEX) or widget(Nexus.GROUP, Nexus.FRAME)
 	end)
 end
 

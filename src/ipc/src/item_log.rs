@@ -1,9 +1,6 @@
 use crate::{ring, Mapped};
 use alloc::{format, string::String};
-use core::{
-    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
-    sync::atomic::{AtomicU32, AtomicU64, Ordering},
-};
+use core::{ptr::addr_of_mut, sync::atomic::AtomicU32};
 
 pub fn item_log_memory_name(pid: u32) -> String {
     format!("AGENT_ITEMS_{pid}")
@@ -13,15 +10,13 @@ pub fn item_wake_event_name(pid: u32, slot: u32) -> String {
     format!("AGENT_ITEMS_WAKE_{pid}_{slot}")
 }
 
-const SUBSCRIBER_SLOTS: u32 = 32;
-
 const SLOT_COUNT: usize = 8192;
 
 pub const NO_TICK: i32 = -1;
 
 #[repr(C)]
-pub(crate) struct Slot {
-    commit: AtomicU64,
+#[derive(Clone, Copy)]
+pub struct Body {
     time_ms: u64,
     tick: i32,
     container: i32,
@@ -33,11 +28,7 @@ pub(crate) struct Slot {
     old_known: u8,
 }
 
-impl ring::Slot for Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-        &*addr_of!((*slot).commit)
-    }
-}
+type Slot = ring::Slot<Body>;
 
 #[repr(C)]
 pub struct Log {
@@ -46,8 +37,6 @@ pub struct Log {
     reserved: [u8; 44],
     entries: [Slot; SLOT_COUNT],
 }
-
-pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Change {
@@ -70,78 +59,51 @@ pub struct Entry {
 
 pub type Page = ring::Page<Entry>;
 
-impl<'a> Mapped<'a, Log> {
-    pub fn init(self) {
-        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
+impl ring::Log for Log {
+    type Body = Body;
+    type Entry = Entry;
+
+    unsafe fn ring(log: *mut Self) -> (*mut ring::Header, *mut [Slot]) {
+        (addr_of_mut!((*log).header), addr_of_mut!((*log).entries))
     }
 
-    pub fn is_compatible(self) -> bool {
-        unsafe {
-            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
+    fn entry(sequence: u64, body: &Body) -> Entry {
+        Entry {
+            sequence,
+            time_ms: body.time_ms,
+            change: Change {
+                tick: body.tick,
+                container: body.container,
+                slot: body.slot,
+                old_known: body.old_known != 0,
+                old_item: body.old_item,
+                old_quantity: body.old_quantity,
+                new_item: body.new_item,
+                new_quantity: body.new_quantity,
+            },
         }
     }
+}
 
+impl ring::Subscribed for Log {
+    unsafe fn subscriber_bits<'a>(log: *mut Self) -> &'a AtomicU32 {
+        &(*log).subscribers
+    }
+}
+
+impl Mapped<'_, Log> {
     pub fn push(self, time_ms: u64, change: &Change) {
-        let log = self.as_ptr();
-        unsafe {
-            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-                write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
-                write_volatile(addr_of_mut!((*slot).tick), change.tick);
-                write_volatile(addr_of_mut!((*slot).container), change.container);
-                write_volatile(addr_of_mut!((*slot).slot), change.slot);
-                write_volatile(addr_of_mut!((*slot).old_item), change.old_item);
-                write_volatile(addr_of_mut!((*slot).old_quantity), change.old_quantity);
-                write_volatile(addr_of_mut!((*slot).new_item), change.new_item);
-                write_volatile(addr_of_mut!((*slot).new_quantity), change.new_quantity);
-                write_volatile(addr_of_mut!((*slot).old_known), change.old_known as u8);
-            });
-        }
-    }
-
-    fn subscriber_bits(self) -> &'a AtomicU32 {
-        unsafe { &(*self.as_ptr()).subscribers }
-    }
-
-    pub fn subscribers(self) -> u32 {
-        self.subscriber_bits().load(Ordering::Acquire)
-    }
-
-    pub fn subscribe(self, create_event: impl FnMut(u32) -> bool) -> Option<u32> {
-        ring::subscribe(self.subscriber_bits(), SUBSCRIBER_SLOTS, create_event)
-    }
-
-    pub fn unsubscribe(self, slot: u32) {
-        ring::unsubscribe(self.subscriber_bits(), slot);
-    }
-
-    pub fn written(self) -> u64 {
-        unsafe { (*self.as_ptr()).header.written() }
-    }
-
-    pub fn read_since(self, since: u64, limit: usize) -> Page {
-        let log = self.as_ptr();
-        unsafe {
-            ring::read_since(
-                &(*log).header,
-                addr_of!((*log).entries),
-                since,
-                limit,
-                |at, slot| Entry {
-                    sequence: at,
-                    time_ms: read_volatile(addr_of!((*slot).time_ms)),
-                    change: Change {
-                        tick: read_volatile(addr_of!((*slot).tick)),
-                        container: read_volatile(addr_of!((*slot).container)),
-                        slot: read_volatile(addr_of!((*slot).slot)),
-                        old_known: read_volatile(addr_of!((*slot).old_known)) != 0,
-                        old_item: read_volatile(addr_of!((*slot).old_item)),
-                        old_quantity: read_volatile(addr_of!((*slot).old_quantity)),
-                        new_item: read_volatile(addr_of!((*slot).new_item)),
-                        new_quantity: read_volatile(addr_of!((*slot).new_quantity)),
-                    },
-                },
-            )
-        }
+        self.push_body(Body {
+            time_ms,
+            tick: change.tick,
+            container: change.container,
+            slot: change.slot,
+            old_item: change.old_item,
+            old_quantity: change.old_quantity,
+            new_item: change.new_item,
+            new_quantity: change.new_quantity,
+            old_known: change.old_known as u8,
+        });
     }
 }
 
@@ -171,7 +133,7 @@ mod tests {
     fn layout() {
         assert_eq!(size_of::<Slot>(), 48);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
-        assert_eq!(LOG_SIZE, 64 + SLOT_COUNT * 48);
+        assert_eq!(size_of::<Log>(), 64 + SLOT_COUNT * 48);
     }
 
     #[test]
@@ -206,5 +168,34 @@ mod tests {
             (page.entries.len(), page.entries[0].sequence, page.next),
             (1, 2, 3)
         );
+    }
+
+    #[test]
+    fn slot_bytes() {
+        let memory = memory();
+        memory.mapped().push(
+            0x0102_0304_0506_0708,
+            &Change {
+                tick: 11,
+                container: 12,
+                slot: 13,
+                old_known: true,
+                old_item: 14,
+                old_quantity: 15,
+                new_item: 16,
+                new_quantity: 17,
+            },
+        );
+        let slot = memory.bytes::<48>(64);
+        assert_eq!(align_of::<Slot>(), 8);
+        assert_eq!(memory.bytes(0), [0, 32, 0, 0, 48, 0, 0, 0]);
+        assert_eq!(memory.bytes(8), 1u64.to_le_bytes());
+        assert_eq!(slot[..8], 1u64.to_le_bytes());
+        assert_eq!(slot[8..16], 0x0102_0304_0506_0708u64.to_le_bytes());
+        for (at, value) in (16..44).step_by(4).zip(11i32..) {
+            assert_eq!(slot[at..at + 4], value.to_le_bytes());
+        }
+        assert_eq!(slot[44], 1);
+        assert_eq!(core::mem::offset_of!(Log, subscribers), 16);
     }
 }

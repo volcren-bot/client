@@ -18,13 +18,6 @@ Objects.WALL_DECORATION = 1
 Objects.GAME_OBJECT = 2
 Objects.GROUND_DECORATION = 3
 
-local function matches(loc: Loc, what: string | number): boolean
-	if type(what) == "number" then
-		return loc.id == what
-	end
-	return loc.name ~= nil and string.lower((string.gsub(loc.name, "<[^>]*>", ""))) == what
-end
-
 local function label(loc: Loc): string
 	return loc.name or tostring(loc.id)
 end
@@ -41,18 +34,11 @@ function Objects.distance(loc: Loc, from: Tile): number
 end
 
 function Objects.find(what: (string | number)?): { Loc }?
-	local all = Host.locs()
-	if all == nil then
-		return nil
-	end
-	local wanted = if type(what) == "string" then string.lower(what) else what
-	local found: { Loc } = {}
-	for _, loc in ipairs(all) do
-		if loc.clickable and (wanted == nil or matches(loc, wanted)) then
-			table.insert(found, loc)
-		end
-	end
-	return found
+	return Host.locs(nil, {
+		clickable = true,
+		ids = if type(what) == "number" then { what } else nil,
+		names = if type(what) == "string" then { what } else nil,
+	})
 end
 
 function Objects.nearest(what: (string | number)?, from: Tile): Loc?
@@ -65,6 +51,27 @@ function Objects.nearest(what: (string | number)?, from: Tile): Loc?
 	for _, loc in ipairs(found) do
 		local d = Objects.distance(loc, from)
 		if d < best_distance then
+			best, best_distance = loc, d
+		end
+	end
+	return best
+end
+
+function Objects.nearest_with(option: string, among: { Loc }, from: Tile): Loc?
+	local ids: { number } = {}
+	for i, loc in ipairs(among) do
+		ids[i] = loc.id
+	end
+	local views = if #ids > 0 then Host.loc_shown(ids) else nil
+	if views == nil then
+		return nil
+	end
+	local best: Loc? = nil
+	local best_distance = math.huge
+	for i, loc in ipairs(among) do
+		local view = views[i]
+		local d = Objects.distance(loc, from)
+		if view and table.find(view.actions, option) and d < best_distance then
 			best, best_distance = loc, d
 		end
 	end

@@ -1,85 +1,55 @@
 use std::{
-    ffi::{c_void, CString},
-    ptr::NonNull,
-    sync::{
-        atomic::{AtomicIsize, AtomicPtr, Ordering},
-        OnceLock,
-    },
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
 use ipc::{read::Memory, Mapped};
 use windows::{
-    core::{PCSTR, PCWSTR},
+    core::PCWSTR,
     Win32::{
-        Foundation::{CloseHandle, HANDLE},
-        System::{
-            Memory::{
-                CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-                MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-            },
-            Threading::{GetCurrentProcessId, OpenEventW, SetEvent, EVENT_MODIFY_STATE},
-        },
+        Foundation::CloseHandle,
+        System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE},
     },
 };
 
 use super::own::OwnMemory;
-use crate::shared::windows::wide;
+use crate::shared::{
+    mapping::{SharedMemory, SharedSlot},
+    windows::wide,
+};
 
 pub struct SharedLog<T> {
-    view: AtomicPtr<T>,
-    mapping: AtomicIsize,
+    memory: SharedSlot<T>,
     start: OnceLock<Instant>,
 }
 
 impl<T> SharedLog<T> {
     pub const fn new() -> Self {
         Self {
-            view: AtomicPtr::new(std::ptr::null_mut()),
-            mapping: AtomicIsize::new(0),
+            memory: SharedSlot::new(),
             start: OnceLock::new(),
         }
     }
 
-    pub fn open(
-        &self,
-        name: fn(u32) -> String,
-        size: usize,
-        what: &str,
-        init: fn(Mapped<'_, T>),
-    ) -> bool {
+    pub fn open(&self, name: fn(u32) -> String, what: &str, init: fn(Mapped<'_, T>)) -> bool {
         if self.get().is_some() {
             return true;
         }
-        let name = CString::new(name(unsafe { GetCurrentProcessId() })).unwrap();
-        unsafe {
-            let Ok(mapping) = CreateFileMappingA(
-                HANDLE::default(),
-                None,
-                PAGE_READWRITE,
-                0,
-                size as u32,
-                PCSTR(name.as_ptr().cast()),
-            ) else {
-                agent_log!("Cannot create the {what} log shared memory.");
+        let memory = match SharedMemory::create(&name(std::process::id())) {
+            Ok(memory) => memory,
+            Err(error) => {
+                agent_log!("Cannot create the {what} log shared memory: {error}.");
                 return false;
-            };
-            let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size);
-            let Some(view) = NonNull::new(view.Value.cast()) else {
-                let _ = CloseHandle(mapping);
-                agent_log!("Cannot map the {what} log.");
-                return false;
-            };
-            init(Mapped::attach(view));
-            self.mapping.store(mapping.0 as isize, Ordering::Release);
-            self.view.store(view.as_ptr(), Ordering::Release);
-        }
+            }
+        };
+        init(memory.mapped());
+        self.memory.set(memory);
         self.start.get_or_init(Instant::now);
         true
     }
 
     pub fn get(&self) -> Option<Mapped<'_, T>> {
-        NonNull::new(self.view.load(Ordering::Acquire)).map(|view| unsafe { Mapped::attach(view) })
+        self.memory.get().map(SharedMemory::mapped)
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -87,19 +57,12 @@ impl<T> SharedLog<T> {
     }
 
     pub unsafe fn close(&self) {
-        let view = self.view.swap(std::ptr::null_mut(), Ordering::AcqRel);
-        if !view.is_null() {
-            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: view.cast() });
-        }
-        let mapping = self.mapping.swap(0, Ordering::AcqRel);
-        if mapping != 0 {
-            let _ = CloseHandle(HANDLE(mapping as *mut c_void));
-        }
+        self.memory.close();
     }
 }
 
 pub fn wake(mut mask: u32, event_name: fn(u32, u32) -> String, mut gone: impl FnMut(u32)) {
-    let pid = unsafe { GetCurrentProcessId() };
+    let pid = std::process::id();
     while mask != 0 {
         let slot = mask.trailing_zeros();
         mask &= mask - 1;

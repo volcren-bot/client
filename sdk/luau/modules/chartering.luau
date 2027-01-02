@@ -12,7 +12,6 @@ local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local Toplevel = require("@volcren/toplevel")
 local Widgets = require("@volcren/widgets")
-local Box = Geometry.Box
 type Box = Geometry.Box
 local Point = Geometry.Point
 type Point = Geometry.Point
@@ -104,36 +103,26 @@ end
 
 function Tab.names(): { string }?
 	local all = Tab.destinations()
-	if all == nil then
-		return nil
-	end
-	local names: { string } = {}
-	for _, d in ipairs(all) do
-		table.insert(names, d.name)
-	end
-	return names
+	return if all then Widgets.names(all) else nil
 end
 
 function Tab.scroll_to(name: string): Destination?
-	local last: number? = nil
-	for _ = 1, Tab.MAX_SCROLLS do
-		local d = Tab.find(name)
-		local view = list()
-		if d == nil or view == nil then
-			return nil
-		end
-		if d.visible then
-			return d
-		end
-		if last == d.row.y then
-			return nil
-		end
-		last = d.row.y
-		local down = d.row.y > view.y
-		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), down, Box.from_area(view))
-		Random.sleep(80, 250)
-	end
-	return nil
+	return Widgets.scroll_to({
+		view = function(): Widget?
+			return list()
+		end,
+		find = function(): Destination?
+			return Tab.find(name)
+		end,
+		area = function(found: Destination): Widget
+			return found.row
+		end,
+		notches = function(): number
+			return Biometrics.random_mode_integer(2, 1, 3)
+		end,
+		pause = { 80, 250 },
+		tries = Tab.MAX_SCROLLS,
+	})
 end
 
 function Tab.select(name: string): boolean
@@ -337,7 +326,7 @@ function Map.close(key_probability: number?): boolean
 	return Toplevel.close(Map.GROUP, function()
 		local w = widget(Map.GROUP, Map.CLOSE)
 		return if w ~= nil and not w.hidden then w else nil
-	end, if key_probability ~= nil and key_probability > 0 then key_probability else nil)
+	end, Toplevel.escape_chance(key_probability))
 end
 
 Chartering.KEY_CHANCE = 0.5
@@ -462,12 +451,6 @@ local function plan(name: string, key_probability: number?, map_probability: num
 	return order
 end
 
-local function gone(): boolean
-	return Widgets.wait_for(function()
-		return not Chartering.is_open()
-	end, Chartering.CONFIRM_TIMEOUT_MS, Chartering.POLL_MS)
-end
-
 function Chartering.select(port: Port, key_probability: number?, map_probability: number?): Method?
 	local name: string = port
 	local order = plan(name, key_probability, map_probability)
@@ -477,7 +460,7 @@ function Chartering.select(port: Port, key_probability: number?, map_probability
 			elseif method == "map" then Map.select(name)
 			else Tab.select(name)
 		if sent then
-			if gone() then
+			if Widgets.wait_gone(Chartering.is_open, Chartering.CONFIRM_TIMEOUT_MS, Chartering.POLL_MS) then
 				return method
 			end
 			Log.log("Chartering", `{method} to {name} left the interface open`)
@@ -492,29 +475,8 @@ function Chartering.select(port: Port, key_probability: number?, map_probability
 end
 
 function Chartering.find_trader(option: string, near: Tile, range: number?): Host.Npc?
-	local npcs = Host.npcs()
-	if npcs == nil then
-		return nil
-	end
-	local reach = range or Chartering.TRADER_RANGE
-	type Candidate = { npc: Host.Npc, distance: number }
-	local candidates: { Candidate } = {}
-	for _, n in ipairs(npcs) do
-		local d = math.max(math.abs(n.x - near.x), math.abs(n.y - near.y))
-		if d <= reach then
-			table.insert(candidates, { npc = n, distance = d })
-		end
-	end
-	table.sort(candidates, function(a: Candidate, b: Candidate)
-		return a.distance < b.distance
-	end)
 	local Npcs = (require :: any)("@volcren/npcs")
-	for _, c in ipairs(candidates) do
-		if table.find(Npcs.options(c.npc.id) or {}, option) ~= nil then
-			return c.npc
-		end
-	end
-	return nil
+	return Npcs.nearest_with(option, near, range or Chartering.TRADER_RANGE)
 end
 
 function Chartering.open(option: string?, near: Tile?, range: number?): (boolean, string?)

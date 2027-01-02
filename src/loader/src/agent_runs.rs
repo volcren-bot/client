@@ -117,7 +117,7 @@ impl Record {
     pub fn create(run: u64, start: &Entry) -> Self {
         let name = format!(
             "{}-{}-{run}.jsonl",
-            crate::paths::unix_secs(),
+            injector::files::unix_secs(),
             std::process::id()
         );
         let opened = dir()
@@ -205,7 +205,10 @@ impl Watcher {
             if path.extension().is_none_or(|ext| ext != "jsonl") {
                 continue;
             }
-            let modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            let modified = metadata.modified().ok();
             if modified
                 .and_then(|at| at.elapsed().ok())
                 .is_some_and(|age| age > KEEP)
@@ -215,7 +218,11 @@ impl Watcher {
                 self.offsets.remove(&path);
                 continue;
             }
-            let first = self.offsets.get(&path).is_none_or(|offset| *offset == 0);
+            let offset = self.offsets.get(&path).copied();
+            if offset.is_some_and(|offset| metadata.len() <= offset) {
+                continue;
+            }
+            let first = offset.is_none_or(|offset| offset == 0);
             let entries = self.read_new(&path);
             let before_window = modified.is_some_and(|at| at < self.opened);
             let ended = entries.iter().any(|e| matches!(e, Entry::End { .. }));

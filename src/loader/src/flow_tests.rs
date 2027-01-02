@@ -526,9 +526,7 @@ fn code(first: char) -> String {
 #[test]
 fn a_redeemed_code_adds_the_script() {
     let fake = Server::healthy().start();
-    let redeemed = api(&fake).redeem(&code('a')).expect("redeem");
-    assert_eq!(redeemed.script_id, COMMUNITY_ID);
-    assert_eq!(redeemed.url.as_deref(), Some("mine"));
+    api(&fake).redeem(&code('a')).expect("redeem");
     let sent = fake
         .requests()
         .into_iter()
@@ -564,7 +562,7 @@ fn a_code_the_server_refuses_says_why() {
 fn a_granted_script_can_be_removed_from_the_account() {
     let fake = Server::healthy().start();
     let api = api(&fake);
-    assert!(api.remove_grant(COMMUNITY_ID).unwrap().removed);
+    api.remove_grant(COMMUNITY_ID).unwrap();
     assert_eq!(
         fake.count("DELETE", &format!("/launcher/scripts/{COMMUNITY_ID}/grant")),
         1

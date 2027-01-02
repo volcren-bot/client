@@ -149,76 +149,62 @@ pub fn region_id(region_x: i32, region_y: i32) -> u32 {
     ((region_x as u32) << 8) | region_y as u32
 }
 
-pub trait Cell: Copy + Default + PartialEq {
-    fn with(self, flags: u32) -> Self;
-}
-
-impl Cell for u32 {
-    fn with(self, flags: u32) -> Self {
-        self | flags
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Movement(pub u16);
 
 impl Movement {
-    pub const BLOCKS: u16 = 0x100;
-    pub const NO_FLOOR: u16 = 0x4000;
-    const DOOR_SHIFT: u32 = 24 - 9;
+    pub const BLOCKS: u16 = flag::OBJECT as u16;
+    pub const NO_FLOOR: u16 = (flag::NO_FLOOR >> Self::HIGH_SHIFT) as u16;
+    const LOW: u32 = 0x1ff;
+    const HIGH_SHIFT: u32 = 24 - 9;
+
+    pub fn flags(self) -> u32 {
+        let bits = u32::from(self.0);
+        bits & Self::LOW | (bits & !Self::LOW) << Self::HIGH_SHIFT
+    }
 
     pub fn opened(self) -> Movement {
-        let doors = (self.0 as u32) << Self::DOOR_SHIFT & flag::DOORS;
-        let blocks = flag::door_blocks(doors);
-        let object = if blocks & flag::OBJECT != 0 {
+        Movement(self.0 & !(flag::door_blocks(self.flags()) as u16))
+    }
+
+    fn with(self, flags: u32) -> Self {
+        let blocks = if flags & flag::BLOCKED != 0 {
             Self::BLOCKS
         } else {
             0
         };
-        Movement(self.0 & !(blocks as u16 & 0xff) & !object)
-    }
-}
-
-impl Cell for Movement {
-    fn with(self, flags: u32) -> Self {
-        let bit = |set: bool, bit: u16| if set { bit } else { 0 };
-        Movement(
-            self.0
-                | (flags & 0xff) as u16
-                | ((flags & flag::DOORS) >> Self::DOOR_SHIFT) as u16
-                | bit(flags & flag::BLOCKED != 0, Self::BLOCKS)
-                | bit(flags & flag::NO_FLOOR != 0, Self::NO_FLOOR),
-        )
+        let high = (flags & (flag::DOORS | flag::NO_FLOOR)) >> Self::HIGH_SHIFT;
+        Movement(self.0 | (flags & 0xff) as u16 | blocks | high as u16)
     }
 }
 
 #[derive(Clone)]
-pub enum Square<T> {
+pub enum Square {
     Missing,
     Open,
-    Same(T),
-    Tiles(Box<[T; TILES]>),
+    Same(Movement),
+    Tiles(Box<[Movement; TILES]>),
 }
 
-impl<T: Cell> Square<T> {
-    pub fn tile(&self, index: usize) -> Option<T> {
+impl Square {
+    pub fn tile(&self, index: usize) -> Option<Movement> {
         match self {
             Square::Missing => None,
-            Square::Open => Some(T::default()),
+            Square::Open => Some(Movement::default()),
             Square::Same(value) => Some(*value),
             Square::Tiles(tiles) => Some(tiles[index]),
         }
     }
 }
 
-pub struct WorldCollision<T: Cell = u32> {
-    squares: Vec<Square<T>>,
+pub struct WorldCollision {
+    squares: Vec<Square>,
 }
 
-impl<T: Cell> Default for WorldCollision<T> {
+impl Default for WorldCollision {
     fn default() -> Self {
         Self {
-            squares: (0..PLANES * SQUARES).map(|_| Square::Missing).collect(),
+            squares: vec![Square::Missing; PLANES * SQUARES],
         }
     }
 }
@@ -237,22 +223,26 @@ pub(crate) fn square_index(x: i32, y: i32) -> Option<(usize, usize)> {
     ))
 }
 
-fn same<T: Cell>(value: T) -> Square<T> {
-    if value == T::default() {
+fn same(value: Movement) -> Square {
+    if value == Movement::default() {
         Square::Open
     } else {
         Square::Same(value)
     }
 }
 
-impl<T: Cell> WorldCollision<T> {
-    pub fn flags(&self, plane: i32, x: i32, y: i32) -> Option<T> {
+impl WorldCollision {
+    pub fn movement(&self, plane: i32, x: i32, y: i32) -> Option<Movement> {
         let plane = plane_index(plane)?;
         let (square, tile) = square_index(x, y)?;
         self.square(plane, square).tile(tile)
     }
 
-    pub fn square(&self, plane: usize, region: usize) -> &Square<T> {
+    pub fn flags(&self, plane: i32, x: i32, y: i32) -> Option<u32> {
+        self.movement(plane, x, y).map(Movement::flags)
+    }
+
+    pub fn square(&self, plane: usize, region: usize) -> &Square {
         &self.squares[plane * SQUARES + region]
     }
 
@@ -278,7 +268,7 @@ impl<T: Cell> WorldCollision<T> {
         };
         let square = &mut self.squares[plane * SQUARES + square];
         match square {
-            Square::Open => *square = Square::Tiles(Box::new([T::default(); TILES])),
+            Square::Open => *square = Square::Tiles(Box::new([Movement::default(); TILES])),
             Square::Same(value) => *square = Square::Tiles(Box::new([*value; TILES])),
             _ => {}
         }
@@ -428,7 +418,7 @@ const OPEN: u8 = 1;
 const TILES_RLE: u8 = 2;
 const END: u8 = 0xff;
 
-impl WorldCollision<Movement> {
+impl WorldCollision {
     pub fn to_bytes(&self, key: u64) -> Vec<u8> {
         let push_run = |out: &mut Vec<u8>, run: usize, value: Movement| {
             out.extend_from_slice(&(run as u16).to_le_bytes());
@@ -592,7 +582,7 @@ mod tests {
                 ..LocDef::default()
             })
         };
-        let mut world = WorldCollision::<Movement>::default();
+        let mut world = WorldCollision::default();
         world.add_square(region_id(50, 50));
         world.add_terrain_and_locs(
             region_id(50, 50),
@@ -600,7 +590,13 @@ mod tests {
             &[door(1, 5), door(LOCKED_DOORS[0], 7)],
             &defs,
         );
-        let opened = |y: i32| world.flags(0, 50 * 64 + 5, 50 * 64 + y).unwrap().opened().0;
+        let opened = |y: i32| {
+            world
+                .movement(0, 50 * 64 + 5, 50 * 64 + y)
+                .unwrap()
+                .opened()
+                .0
+        };
         assert_eq!(opened(5) & flag::WALL_EAST as u16, 0);
         assert_ne!(opened(7) & flag::WALL_EAST as u16, 0);
     }
@@ -634,19 +630,51 @@ mod tests {
                 ..LocDef::default()
             })
         };
-        let mut world = WorldCollision::<Movement>::default();
+        let mut world = WorldCollision::default();
         world.add_square(region);
         world.add_terrain_and_locs(region, &settings, &locs, &defs);
-        let door = world.flags(0, bx + 5, by + 5).unwrap();
+        let door = world.movement(0, bx + 5, by + 5).unwrap();
         assert_eq!(door.opened().0 & flag::WALL_EAST as u16, 0);
         assert_ne!(door.0 & flag::WALL_EAST as u16, 0);
-        let wall = world.flags(0, bx + 5, by + 6).unwrap();
+        let wall = world.movement(0, bx + 5, by + 6).unwrap();
         assert_eq!(wall.opened(), wall);
-        let mut u32_world = WorldCollision::<u32>::default();
-        u32_world.add_square(region);
-        u32_world.add_terrain_and_locs(region, &settings, &locs, &defs);
-        let flags = u32_world.flags(0, bx + 6, by + 5).unwrap();
+        let flags = world.flags(0, bx + 6, by + 5).unwrap();
         assert_eq!(flag::door_blocks(flags), flag::WALL_WEST);
+    }
+
+    #[test]
+    fn a_wall_on_a_border_marks_the_next_square_whichever_is_added_first() {
+        let (west, east) = (region_id(49, 50), region_id(50, 50));
+        let settings = Box::new([[[0u8; 64]; 64]; PLANES]);
+        let wall = [Placement {
+            id: 1,
+            x: 0,
+            y: 5,
+            plane: 0,
+            shape: 0,
+            rotation: 0,
+        }];
+        let defs = |_: u32| Some(LocDef::default());
+        for order in [[west, east], [east, west]] {
+            let mut world = WorldCollision::default();
+            for region in [west, east] {
+                world.add_square(region);
+            }
+            for region in order {
+                let locs = if region == east { &wall[..] } else { &[] };
+                world.add_terrain_and_locs(region, &settings, locs, &defs);
+            }
+            let (x, y) = (50 * 64, 50 * 64 + 5);
+            assert_eq!(world.flags(0, x, y), Some(flag::WALL_WEST));
+            assert_eq!(world.flags(0, x - 1, y), Some(flag::WALL_EAST));
+        }
+    }
+
+    #[test]
+    fn an_object_door_on_a_blocked_floor_opens() {
+        let door = Movement::default().with(flag::FLOOR | flag::OBJECT | flag::DOOR_OBJECT);
+        assert_eq!(door.flags(), flag::OBJECT | flag::DOOR_OBJECT);
+        assert_eq!(door.opened().flags(), flag::DOOR_OBJECT);
     }
 
     #[test]
@@ -691,23 +719,33 @@ mod tests {
             }),
             _ => Some(LocDef::default()),
         };
-        let mut world = WorldCollision::<u32>::default();
+        let mut world = WorldCollision::default();
         world.add_square(region);
         world.add_terrain_and_locs(region, &settings, &locs, &defs);
+        assert_eq!(world.flags(0, bx + 5, by + 5), Some(flag::WALL_NORTH));
+        assert_eq!(world.flags(0, bx + 5, by + 6), Some(flag::WALL_SOUTH));
         assert_eq!(
-            world.flags(0, bx + 5, by + 5),
-            Some(flag::WALL_NORTH | flag::WALL_NORTH << flag::PROJECTILE_SHIFT)
-        );
-        assert_eq!(
-            world.flags(0, bx + 5, by + 6),
-            Some(flag::WALL_SOUTH | flag::WALL_SOUTH << flag::PROJECTILE_SHIFT)
+            loc_marks(0, 1, &LocDef::default()),
+            [
+                (
+                    0,
+                    0,
+                    flag::WALL_NORTH | flag::WALL_NORTH << flag::PROJECTILE_SHIFT
+                ),
+                (
+                    0,
+                    1,
+                    flag::WALL_SOUTH | flag::WALL_SOUTH << flag::PROJECTILE_SHIFT
+                ),
+            ]
         );
         assert_eq!(world.flags(0, bx + 20, by + 20), Some(flag::OBJECT));
         assert_eq!(world.flags(0, bx + 20, by + 21), Some(flag::OBJECT));
         assert_eq!(world.flags(0, bx + 21, by + 20), Some(0));
+        assert_eq!(world.flags(0, bx + 10, by + 10), Some(flag::OBJECT));
         assert_eq!(
-            world.flags(0, bx + 10, by + 10),
-            Some(flag::OBJECT | flag::OBJECT_PROJECTILE)
+            loc_marks(10, 0, &LocDef::default()),
+            [(0, 0, flag::OBJECT | flag::OBJECT_PROJECTILE)]
         );
         assert_eq!(world.flags(1, bx + 10, by + 10), Some(flag::NO_FLOOR));
         assert_eq!(world.flags(0, bx - 1, by), None);
@@ -716,7 +754,7 @@ mod tests {
     #[test]
     fn movement_round_trips_through_bytes() {
         let region = region_id(50, 50);
-        let mut world = WorldCollision::<Movement>::default();
+        let mut world = WorldCollision::default();
         world.add_square(region);
         world.add_square(region_id(51, 50));
         world.add(0, 50 * 64 + 3, 50 * 64 + 4, flag::FLOOR | flag::WALL_EAST);
@@ -725,17 +763,17 @@ mod tests {
         assert!(WorldCollision::from_bytes(&bytes, 8).is_none());
         let back = WorldCollision::from_bytes(&bytes, 7).unwrap();
         assert_eq!(
-            back.flags(0, 50 * 64 + 3, 50 * 64 + 4),
+            back.movement(0, 50 * 64 + 3, 50 * 64 + 4),
             Some(Movement(Movement::BLOCKS | flag::WALL_EAST as u16))
         );
-        assert_eq!(back.flags(0, 51 * 64, 50 * 64), Some(Movement(0)));
+        assert_eq!(back.movement(0, 51 * 64, 50 * 64), Some(Movement(0)));
         assert_eq!(back.flags(0, 52 * 64, 50 * 64), None);
     }
 
     #[test]
     fn a_square_of_one_value_is_kept_as_that_value() {
         let region = region_id(50, 50);
-        let mut world = WorldCollision::<Movement>::default();
+        let mut world = WorldCollision::default();
         world.add_square(region);
         for x in 0..64 {
             for y in 0..64 {
@@ -745,7 +783,7 @@ mod tests {
         world.shrink();
         let no_floor = Movement::default().with(flag::NO_FLOOR);
         assert!(matches!(world.square(1, region as usize), Square::Same(v) if *v == no_floor));
-        assert_eq!(world.flags(1, 50 * 64 + 9, 50 * 64 + 9), Some(no_floor));
+        assert_eq!(world.movement(1, 50 * 64 + 9, 50 * 64 + 9), Some(no_floor));
 
         let back = WorldCollision::from_bytes(&world.to_bytes(7), 7).unwrap();
         assert!(matches!(back.square(1, region as usize), Square::Same(v) if *v == no_floor));
@@ -753,6 +791,6 @@ mod tests {
 
         world.add(1, 50 * 64, 50 * 64, flag::WALL_EAST);
         assert!(matches!(world.square(1, region as usize), Square::Tiles(_)));
-        assert_eq!(world.flags(1, 50 * 64 + 9, 50 * 64 + 9), Some(no_floor));
+        assert_eq!(world.movement(1, 50 * 64 + 9, 50 * 64 + 9), Some(no_floor));
     }
 }

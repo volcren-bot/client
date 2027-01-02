@@ -607,8 +607,8 @@ fn save_layout(context: &Context, args: &Value) -> Result<String, String> {
 
 fn snippet_path(workspace: &Path, pid: u32, source: &str) -> Result<PathBuf, String> {
     let path = workspace.join("runs").join(format!("{pid}.luau"));
-    crate::paths::write_atomic(&path, source.as_bytes())
-        .map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    injector::files::write_atomic(&path, source.as_bytes())
+        .map_err(|e| format!("Couldn't write {e}"))?;
     Ok(path)
 }
 

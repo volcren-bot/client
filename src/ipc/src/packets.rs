@@ -1,12 +1,12 @@
 use crate::{
-    ring,
+    ring::{self, SUBSCRIBER_SLOTS},
     state::{seqlock_read_with, seqlock_write_with},
     Mapped,
 };
 use alloc::{format, string::String, vec::Vec};
 use core::{
     ptr::{addr_of, addr_of_mut, from_ref, read_volatile, write_volatile},
-    sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
+    sync::atomic::{AtomicI32, AtomicU32, Ordering},
 };
 
 pub fn packets_memory_name(pid: u32) -> String {
@@ -16,8 +16,6 @@ pub fn packets_memory_name(pid: u32) -> String {
 pub fn packet_wake_event_name(pid: u32, slot: u32) -> String {
     format!("AGENT_PACKETS_WAKE_{pid}_{slot}")
 }
-
-const SUBSCRIBER_SLOTS: u32 = 32;
 
 pub const FILTER_WORDS: usize = 16;
 
@@ -52,8 +50,8 @@ pub mod direction {
 }
 
 #[repr(C)]
-pub(crate) struct Slot {
-    commit: AtomicU64,
+#[derive(Clone, Copy)]
+pub struct Body {
     time_ms: u64,
     length: u32,
     opcode: u16,
@@ -62,11 +60,7 @@ pub(crate) struct Slot {
     payload: [u8; PAYLOAD_SIZE],
 }
 
-impl ring::Slot for Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-        &*addr_of!((*slot).commit)
-    }
-}
+type Slot = ring::Slot<Body>;
 
 #[repr(C)]
 pub struct Log {
@@ -147,8 +141,6 @@ impl Name {
         Name::ALL.into_iter().find(|&name| name as u8 == code)
     }
 }
-
-pub const LOG_SIZE: usize = size_of::<Log>();
 
 const MOVEMENT_FIELDS: usize = 7;
 
@@ -400,17 +392,37 @@ pub fn decode_named(layout: &Layout, payload: &[u8]) -> Option<Vec<(&'static str
         .collect()
 }
 
-impl<'a> Mapped<'a, Log> {
-    pub fn init(self) {
-        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
+impl ring::Log for Log {
+    type Body = Body;
+    type Entry = Entry;
+
+    unsafe fn ring(log: *mut Self) -> (*mut ring::Header, *mut [Slot]) {
+        (addr_of_mut!((*log).header), addr_of_mut!((*log).entries))
     }
 
-    pub fn is_compatible(self) -> bool {
-        unsafe {
-            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
+    fn entry(sequence: u64, body: &Body) -> Entry {
+        Entry {
+            sequence,
+            time_ms: body.time_ms,
+            direction: body.direction,
+            opcode: body.opcode,
+            length: body.length,
+            payload: ring::stored(&body.payload, body.stored),
         }
     }
+}
 
+impl ring::Subscribed for Log {
+    unsafe fn subscriber_bits<'a>(log: *mut Self) -> &'a AtomicU32 {
+        &(*log).subscribers
+    }
+
+    fn clear_filter(log: Mapped<'_, Self>, slot: u32) {
+        log.set_filter(slot, &[0; FILTER_WORDS]);
+    }
+}
+
+impl<'a> Mapped<'a, Log> {
     fn layouts_ready(self) -> &'a AtomicU32 {
         unsafe { &(*self.as_ptr()).layouts_ready }
     }
@@ -485,18 +497,15 @@ impl<'a> Mapped<'a, Log> {
     }
 
     pub fn push(self, time_ms: u64, direction: u8, opcode: u16, length: u32, data: &[u8]) {
-        let (payload, stored) = ring::prefix::<PAYLOAD_SIZE>(data);
-        let log = self.as_ptr();
-        unsafe {
-            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-                write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
-                write_volatile(addr_of_mut!((*slot).length), length);
-                write_volatile(addr_of_mut!((*slot).opcode), opcode);
-                write_volatile(addr_of_mut!((*slot).direction), direction);
-                write_volatile(addr_of_mut!((*slot).stored), stored);
-                write_volatile(addr_of_mut!((*slot).payload), payload);
-            });
-        }
+        let (payload, stored) = ring::prefix(data);
+        self.push_body(Body {
+            time_ms,
+            length,
+            opcode,
+            direction,
+            stored,
+            payload,
+        });
     }
 
     fn movement_fields(self) -> (&'a AtomicU32, &'a [AtomicI32; MOVEMENT_FIELDS]) {
@@ -535,10 +544,6 @@ impl<'a> Mapped<'a, Log> {
         })
     }
 
-    fn subscriber_bits(self) -> &'a AtomicU32 {
-        unsafe { &(*self.as_ptr()).subscribers }
-    }
-
     fn filter_words(self, slot: usize) -> &'a [AtomicU32; FILTER_WORDS] {
         unsafe { &(*self.as_ptr()).filters[slot] }
     }
@@ -547,55 +552,14 @@ impl<'a> Mapped<'a, Log> {
         let Some((word, mask)) = filter_bit(direction, opcode) else {
             return 0;
         };
-        ring::subscribers_where(self.subscriber_bits(), |slot| {
+        self.subscribers_where(|slot| {
             self.filter_words(slot)[word].load(Ordering::Acquire) & mask != 0
-        })
-    }
-
-    pub fn subscribe(self, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
-        ring::subscribe(self.subscriber_bits(), SUBSCRIBER_SLOTS, |slot| {
-            let created = create_event(slot);
-            if created {
-                self.set_filter(slot, &[0; FILTER_WORDS]);
-            }
-            created
         })
     }
 
     pub fn set_filter(self, slot: u32, filter: &Filter) {
         for (word, &bits) in self.filter_words(slot as usize).iter().zip(filter) {
             word.store(bits, Ordering::Release);
-        }
-    }
-
-    pub fn unsubscribe(self, slot: u32) {
-        ring::unsubscribe(self.subscriber_bits(), slot);
-    }
-
-    pub fn written(self) -> u64 {
-        unsafe { (*self.as_ptr()).header.written() }
-    }
-
-    pub fn read_since(self, since: u64, limit: usize) -> Page {
-        let log = self.as_ptr();
-        unsafe {
-            ring::read_since(
-                &(*log).header,
-                addr_of!((*log).entries),
-                since,
-                limit,
-                |at, slot| Entry {
-                    sequence: at,
-                    time_ms: read_volatile(addr_of!((*slot).time_ms)),
-                    direction: read_volatile(addr_of!((*slot).direction)),
-                    opcode: read_volatile(addr_of!((*slot).opcode)),
-                    length: read_volatile(addr_of!((*slot).length)),
-                    payload: ring::read_prefix(
-                        addr_of!((*slot).payload),
-                        read_volatile(addr_of!((*slot).stored)),
-                    ),
-                },
-            )
         }
     }
 }
@@ -663,7 +627,7 @@ mod tests {
             64 + SLOT_COUNT * 128 + SUBSCRIBER_SLOTS as usize * FILTER_WORDS * 4
         );
         assert_eq!(
-            LOG_SIZE,
+            size_of::<Log>(),
             64 + SLOT_COUNT * 128 + SUBSCRIBER_SLOTS as usize * FILTER_WORDS * 4 + LAYOUT_IDS * 44
         );
         assert_eq!(packet_wake_event_name(32, 5), "AGENT_PACKETS_WAKE_32_5");
@@ -934,5 +898,27 @@ mod tests {
         let entry = &log.read_since(0, 1).entries[0];
         assert_eq!(entry.length, 200);
         assert_eq!(entry.payload, data[..PAYLOAD_SIZE]);
+    }
+
+    #[test]
+    fn slot_bytes() {
+        let memory = memory();
+        memory
+            .mapped()
+            .push(0x0102_0304_0506_0708, direction::SENT, 0x1122, 300, b"data");
+        let slot = memory.bytes::<128>(64);
+        assert_eq!(align_of::<Slot>(), 8);
+        assert_eq!(memory.bytes(0), [0, 16, 0, 0, 128, 0, 0, 0]);
+        assert_eq!(memory.bytes(8), 1u64.to_le_bytes());
+        assert_eq!(slot[..8], 1u64.to_le_bytes());
+        assert_eq!(slot[8..16], 0x0102_0304_0506_0708u64.to_le_bytes());
+        assert_eq!(slot[16..20], 300u32.to_le_bytes());
+        assert_eq!(slot[20..22], 0x1122u16.to_le_bytes());
+        assert_eq!(slot[22..24], [direction::SENT, 4]);
+        assert_eq!(slot[24..28], *b"data");
+        assert_eq!(slot[28..128], [0; 100]);
+        assert_eq!(core::mem::offset_of!(Log, subscribers), 16);
+        assert_eq!(core::mem::offset_of!(Log, movement_sequence), 20);
+        assert_eq!(core::mem::offset_of!(Log, layouts_ready), 52);
     }
 }

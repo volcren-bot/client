@@ -203,9 +203,7 @@ function Balloon.select(place: Place): (boolean, string?)
 	while time() < deadline do
 		local now = Player.position()
 		if now ~= nil and math.max(math.abs(now.x - from.x), math.abs(now.y - from.y)) >= Balloon.LAND_DISTANCE then
-			Widgets.wait_for(function()
-				return not Balloon.is_open()
-			end, Balloon.OPEN_TIMEOUT_MS, Balloon.POLL_MS)
+			Widgets.wait_gone(Balloon.is_open, Balloon.OPEN_TIMEOUT_MS, Balloon.POLL_MS)
 			return true, nil
 		end
 		sleep(Balloon.POLL_MS)
@@ -224,14 +222,7 @@ function Balloon.close_button(): Widget?
 end
 
 function Balloon.close(key_probability: number?): boolean
-	if not Balloon.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Balloon.GROUP,
-		Balloon.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Balloon.GROUP, Balloon.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Balloon.find_pilot(): Npc?

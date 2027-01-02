@@ -2,17 +2,16 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
 };
 
 use ipc::{
     read::Memory,
-    varc_log::{kind, varc_log_memory_name, Change, Log, LOG_SIZE, TEXT_SIZE},
+    varc_log::{kind, varc_log_memory_name, Change, Log, TEXT_SIZE},
 };
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::{self, Hook},
     log::SharedLog,
     offsets::{VarcSetters, VARIANT_KIND, VARIANT_STRING},
     own::OwnMemory,
@@ -26,8 +25,8 @@ type SetInt = unsafe extern "system" fn(*mut c_void, i32, i32);
 type GetInt = unsafe extern "system" fn(*mut c_void, i32) -> i32;
 type SetObject = unsafe extern "system" fn(*mut c_void, i32, *const u8);
 
-static SET_INT: OnceLock<(GenericDetour<SetInt>, GetInt)> = OnceLock::new();
-static SET_OBJECT: OnceLock<GenericDetour<SetObject>> = OnceLock::new();
+static SET_INT: Hook<SetInt, GetInt> = Hook::new("Varc int setter");
+static SET_OBJECT: Hook<SetObject> = Hook::new("Varc object setter");
 
 type Strings = Option<HashMap<i32, (Vec<u8>, u32)>>;
 static STRINGS: Mutex<Strings> = Mutex::new(None);
@@ -99,7 +98,7 @@ unsafe extern "system" fn set_object(varcs: *mut c_void, index: i32, variant: *c
     if plugins::take_text(index, || Some(read_text(variant as u64)?.0)) {
         return;
     }
-    let detour = SET_OBJECT.get().unwrap();
+    let detour = SET_OBJECT.original();
     if !variant.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let Some((text, length)) = read_text(variant as u64) else {
@@ -133,33 +132,21 @@ unsafe extern "system" fn set_object(varcs: *mut c_void, index: i32, variant: *c
 }
 
 pub unsafe fn hook(module_base: u64, rule: VarcSetters) {
-    if SET_INT.get().is_some()
-        || !LOG.open(varc_log_memory_name, LOG_SIZE, "varc", |log| log.init())
-    {
+    if SET_INT.get().is_some() || !LOG.open(varc_log_memory_name, "varc", |log| log.init()) {
         return;
     }
     let at = |rva: u32| module_base + rva as u64;
-    let what = "varc setters";
     let (Some(int), Some(object)) = (
-        detour::create::<SetInt>(at(rule.set_int), set_int, what),
-        detour::create::<SetObject>(at(rule.set_object), set_object, what),
+        SET_INT.create(at(rule.set_int), set_int),
+        SET_OBJECT.create(at(rule.set_object), set_object),
     ) else {
         return;
     };
-    let (int, _) = SET_INT.get_or_init(|| (int, detour::function(at(rule.get_int))));
-    let object = SET_OBJECT.get_or_init(|| object);
-    detour::enable_both(int, object, "varc", "Varc log hooked");
+    SET_INT.enable(int, detour::function(at(rule.get_int)));
+    SET_OBJECT.enable(object, ());
 }
 
 pub unsafe fn unhook() {
-    detour::disable(
-        SET_INT.get().map(|(detour, _)| detour),
-        "varc int hook",
-        None,
-    );
-    detour::disable(
-        SET_OBJECT.get(),
-        "varc object hook",
-        Some("Varc log unhooked"),
-    );
+    SET_INT.disable();
+    SET_OBJECT.disable();
 }

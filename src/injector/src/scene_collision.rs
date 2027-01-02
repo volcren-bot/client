@@ -10,7 +10,7 @@ const BORDER: i32 = collision_map::BORDER as i32;
 const MAX_SIZE: i32 = 256;
 const MAX_MAPS: u64 = 8;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SceneCollision {
     pub base_x: i32,
     pub base_y: i32,

@@ -162,7 +162,7 @@ mod offline {
         fn projectiles(u32) -> Vec<Projectile>;
         fn spot_anims(u32) -> Vec<SpotAnim>;
         fn chat_messages(u32) -> Vec<ChatMessage>;
-        fn locs(u32, Option<i32>) -> Vec<Loc>;
+        fn locs(u32, Option<i32>, &crate::LocFilter) -> Vec<Loc>;
         fn loc_shown(u32, &[u32]) -> Vec<crate::LocView>;
         fn cache_locs(u32, [i32; 4], &crate::CacheLocFilter) -> Vec<crate::CacheLoc>;
         fn find_path(u32, i32, [i32; 2], [i32; 2], Option<usize>) -> Vec<[i32; 2]>;
@@ -181,7 +181,7 @@ mod offline {
         fn npc_overhead_text(u32, &[i32]) -> BTreeMap<i32, String>;
         fn player_overhead_text(u32, &[i32]) -> BTreeMap<i32, String>;
         fn client_cycle(u32) -> i32;
-        fn scene_collision(u32) -> (i32, i32, i32, Vec<Vec<u32>>);
+        fn scene_collision(u32) -> crate::scene_collision::SceneCollision;
         fn scene_route(u32, [i32; 2], [i32; 2], Option<crate::scene_graph::Options>)
             -> crate::pathfinding::Route;
         fn reach_route(u32, [i32; 2], crate::pathfinding::Target) -> crate::pathfinding::Route;
@@ -280,6 +280,25 @@ struct PathTile {
 struct SceneRoute {
     tiles: Vec<PathTile>,
     reached: bool,
+}
+
+fn path_tiles(tiles: Vec<impl Into<[i32; 2]>>) -> Vec<PathTile> {
+    tiles
+        .into_iter()
+        .map(|tile| {
+            let [x, y] = tile.into();
+            PathTile { x, y }
+        })
+        .collect()
+}
+
+impl From<crate::pathfinding::Route> for SceneRoute {
+    fn from(route: crate::pathfinding::Route) -> Self {
+        Self {
+            tiles: path_tiles(route.tiles),
+            reached: route.reached,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -1005,16 +1024,14 @@ fn packet_filter(name: &str, opcodes: &[u16], sent: Option<bool>) -> mlua::Resul
 }
 
 fn collision_cut(
-    scene: (i32, i32, i32, Vec<Vec<u32>>),
+    scene: &crate::scene_collision::SceneCollision,
     area: Option<[i32; 4]>,
 ) -> Result<Collision, String> {
-    let (x0, y0, plane, columns) = scene;
-    let height = columns.first().map_or(0, |c| c.len() as i32);
-    let (x2_max, y2_max) = (x0 + columns.len() as i32 - 1, y0 + height - 1);
-    let [x1, y1, x2, y2] = area.unwrap_or([x0, y0, x2_max, y2_max]);
+    let (x1_min, y1_min, x2_max, y2_max) = scene.bounds();
+    let [x1, y1, x2, y2] = area.unwrap_or([x1_min, y1_min, x2_max, y2_max]);
     let (x1, y1, x2, y2) = (
-        x1.min(x2).max(x0),
-        y1.min(y2).max(y0),
+        x1.min(x2).max(x1_min),
+        y1.min(y2).max(y1_min),
         x1.max(x2).min(x2_max),
         y1.max(y2).min(y2_max),
     );
@@ -1022,18 +1039,14 @@ fn collision_cut(
         return Err("the area is outside the loaded scene".into());
     }
     let flags = (x1..=x2)
-        .flat_map(|x| {
-            columns[(x - x0) as usize][(y1 - y0) as usize..=(y2 - y0) as usize]
-                .iter()
-                .copied()
-        })
+        .flat_map(|x| (y1..=y2).filter_map(move |y| scene.flags(x, y)))
         .collect();
     Ok(Collision {
         x: x1,
         y: y1,
         width: x2 - x1 + 1,
         height: y2 - y1 + 1,
-        plane,
+        plane: scene.plane,
         flags,
     })
 }
@@ -1316,6 +1329,14 @@ impl Sandbox<'_> {
         read: fn(u32) -> Result<T, String>,
     ) -> mlua::Result<()> {
         self.query(name, move |pid, ()| read(pid))
+    }
+
+    fn by_ids<T: Serialize + 'static>(
+        &self,
+        name: &str,
+        read: fn(u32, &[i32]) -> Result<T, String>,
+    ) -> mlua::Result<()> {
+        self.query(name, move |pid, ids: Vec<i32>| read(pid, &ids))
     }
 
     fn menu_query<T: Serialize + 'static>(
@@ -2212,16 +2233,10 @@ fn install(
     s.query("item_name", |pid, id: i32| {
         Ok(item_names(pid, &[id])?.pop().flatten())
     })?;
-    s.query("item_names", |pid, ids: Vec<i32>| item_names(pid, &ids))?;
-    s.query("item_stackable", |pid, ids: Vec<i32>| {
-        item_stackable(pid, &ids)
-    })?;
-    s.query("item_placeholder", |pid, ids: Vec<i32>| {
-        item_placeholder(pid, &ids)
-    })?;
-    s.query("item_two_handed", |pid, ids: Vec<i32>| {
-        item_two_handed(pid, &ids)
-    })?;
+    s.by_ids("item_names", item_names)?;
+    s.by_ids("item_stackable", item_stackable)?;
+    s.by_ids("item_placeholder", item_placeholder)?;
+    s.by_ids("item_two_handed", item_two_handed)?;
     s.query("varc", varc)?;
     s.query("varp", varp_value)?;
     s.read("varps", varps)?;
@@ -2274,29 +2289,33 @@ fn install(
             Ok(WorldRoute::from(route))
         },
     )?;
-    s.query("item_params", |pid, ids: Vec<i32>| item_params(pid, &ids))?;
+    s.by_ids("item_params", item_params)?;
     s.read("npcs", npcs)?;
     s.query("npc_model", |pid, (index, view): (i32, Option<i32>)| {
         Ok(npc_model(pid, index, view)?.map(script_model))
     })?;
-    s.query("npc_sizes", |pid, indices: Vec<i32>| {
-        npc_sizes(pid, &indices)
-    })?;
-    s.query("npc_actions", |pid, ids: Vec<i32>| npc_actions(pid, &ids))?;
-    s.query("npc_hitsplats", |pid, indices: Vec<i32>| {
-        npc_hitsplats(pid, &indices)
-    })?;
-    s.query("player_hitsplats", |pid, indices: Vec<i32>| {
-        player_hitsplats(pid, &indices)
-    })?;
-    s.query("npc_overhead_text", |pid, indices: Vec<i32>| {
-        npc_overhead_text(pid, &indices)
-    })?;
-    s.query("player_overhead_text", |pid, indices: Vec<i32>| {
-        player_overhead_text(pid, &indices)
-    })?;
+    s.by_ids("npc_sizes", npc_sizes)?;
+    s.by_ids("npc_actions", npc_actions)?;
+    s.by_ids("npc_hitsplats", npc_hitsplats)?;
+    s.by_ids("player_hitsplats", player_hitsplats)?;
+    s.by_ids("npc_overhead_text", npc_overhead_text)?;
+    s.by_ids("player_overhead_text", player_overhead_text)?;
     s.read("client_cycle", client_cycle)?;
-    s.query("locs", locs)?;
+    s.query(
+        "locs",
+        |pid, (plane, filter): (Option<i32>, Option<mlua::Table>)| {
+            let filter = match filter {
+                Some(t) => crate::LocFilter {
+                    all_planes: get::<Option<bool>>(&t, "all_planes")? == Some(true),
+                    clickable: get::<Option<bool>>(&t, "clickable")? == Some(true),
+                    ids: get(&t, "ids")?,
+                    names: get(&t, "names")?,
+                },
+                None => crate::LocFilter::default(),
+            };
+            locs(pid, plane, &filter)
+        },
+    )?;
     s.read("map_regions", map_regions)?;
     s.read("in_instance", in_instance)?;
     s.read("server_tile", server_tile)?;
@@ -2318,12 +2337,8 @@ fn install(
                 Some(plane) => plane,
                 None => player_plane(pid)?,
             };
-            Ok(
-                find_path(pid, plane, tile_arg(&from)?, tile_arg(&to)?, max_tiles)?
-                    .into_iter()
-                    .map(|[x, y]| PathTile { x, y })
-                    .collect::<Vec<_>>(),
-            )
+            let path = find_path(pid, plane, tile_arg(&from)?, tile_arg(&to)?, max_tiles)?;
+            Ok(path_tiles(path))
         },
     )?;
     s.query(
@@ -2352,12 +2367,8 @@ fn install(
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            Ok(
-                sea_route(pid, tile_arg(&from)?, tile_arg(&to)?, &hull, &dangers)?
-                    .into_iter()
-                    .map(|[x, y]| PathTile { x, y })
-                    .collect::<Vec<_>>(),
-            )
+            let legs = sea_route(pid, tile_arg(&from)?, tile_arg(&to)?, &hull, &dangers)?;
+            Ok(path_tiles(legs))
         },
     )?;
     s.query("sea_room", |pid, at: mlua::Table| {
@@ -2383,42 +2394,25 @@ fn install(
     )?;
     s.query("collision", |pid, area: Option<mlua::Table>| {
         let area = area.as_ref().map(area_arg).transpose()?;
-        collision_cut(scene_collision(pid)?, area)
+        collision_cut(&scene_collision(pid)?, area)
     })?;
     s.query(
         "scene_route",
         |pid, (from, to, options): (mlua::Table, mlua::Table, Option<mlua::Table>)| {
             let options = options.as_ref().map(scene_options);
             let route = scene_route(pid, tile_arg(&from)?, tile_arg(&to)?, options.transpose()?)?;
-            Ok(SceneRoute {
-                tiles: route
-                    .tiles
-                    .into_iter()
-                    .map(|(x, y)| PathTile { x, y })
-                    .collect(),
-                reached: route.reached,
-            })
+            Ok(SceneRoute::from(route))
         },
     )?;
     s.query(
         "reach_route",
         |pid, (from, to): (mlua::Table, mlua::Table)| {
             let route = reach_route(pid, tile_arg(&from)?, target_arg(&to)?)?;
-            Ok(SceneRoute {
-                tiles: route
-                    .tiles
-                    .into_iter()
-                    .map(|(x, y)| PathTile { x, y })
-                    .collect(),
-                reached: route.reached,
-            })
+            Ok(SceneRoute::from(route))
         },
     )?;
     s.query("reach_tiles", |pid, to: mlua::Table| {
-        Ok(reach_tiles(pid, target_arg(&to)?)?
-            .into_iter()
-            .map(|(x, y)| PathTile { x, y })
-            .collect::<Vec<_>>())
+        Ok(path_tiles(reach_tiles(pid, target_arg(&to)?)?))
     })?;
     s.query(
         "nav_plan",
@@ -2779,19 +2773,19 @@ mod tests {
 
     #[test]
     fn collision_cut_clips_the_area_to_the_scene() {
-        let scene = (
-            100,
-            200,
-            0,
-            (0..3)
-                .map(|x| (0..2).map(|y| x * 10 + y).collect())
-                .collect(),
-        );
-        let cut = collision_cut(scene.clone(), Some([101, 150, 105, 201])).unwrap();
+        let mut scene = crate::scene_collision::from_rows(101, 201, &["."]);
+        for (x, y) in [(101, 200), (101, 201), (102, 200), (102, 201)] {
+            scene.block(x, y, 1 << 24 << ((x - 101) * 2 + y - 200));
+        }
+        let ring = crate::scene_collision::RING;
+        let cut = collision_cut(&scene, Some([101, 150, 105, 201])).unwrap();
         assert_eq!((cut.x, cut.y, cut.width, cut.height), (101, 200, 2, 2));
-        assert_eq!(cut.flags, vec![10, 11, 20, 21]);
-        assert_eq!(collision_cut(scene.clone(), None).unwrap().flags.len(), 6);
-        assert!(collision_cut(scene, Some([90, 190, 95, 195])).is_err());
+        assert_eq!(
+            cut.flags,
+            [ring | 1 << 24, 1 << 25, ring | 1 << 26, ring | 1 << 27]
+        );
+        assert_eq!(collision_cut(&scene, None).unwrap().flags.len(), 9);
+        assert!(collision_cut(&scene, Some([90, 190, 95, 195])).is_err());
     }
 
     #[test]
@@ -4833,7 +4827,7 @@ assert(House.pool_needed('Ornate pool of Rejuvenation')[1] == 'poison', 'and it 
         chooser_test(
             r#"
 local scene = {}
-Host.locs = function(plane) return if plane == 0 then scene else {} end
+Host.locs = function() return scene end
 local House = require('@volcren/house')
 local inside = tile(1858, 7051)
 local tablet = row('teleportation_items', 'Teleport to House tablet: Inside the house', nil, inside, { items = '8013=1', consumable = true })
@@ -4953,7 +4947,7 @@ assert(#clicked == 2 and opened == 2, 'and so does a click that fails')
         chooser_test(
             r#"
 local scene = {}
-Host.locs = function(plane) return if plane == 0 then scene else {} end
+Host.locs = function() return scene end
 local House = require('@volcren/house')
 local inside = tile(1858, 7051)
 local Fairyring = require('@volcren/fairyring')

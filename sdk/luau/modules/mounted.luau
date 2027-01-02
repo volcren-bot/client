@@ -1,9 +1,7 @@
 --!strict
 local Host = require("@volcren/host")
-type Widget = Host.Widget
-local Chat = require("@volcren/chat")
 local House = require("@volcren/house")
-local Mouse = require("@volcren/mouse")
+local ListMenu = require("@volcren/list_menu")
 local Objects = require("@volcren/objects")
 local Random = require("@volcren/random")
 local Toplevel = require("@volcren/toplevel")
@@ -11,13 +9,6 @@ local Widgets = require("@volcren/widgets")
 
 local Mounted = {}
 
-export type List = { group: number, list: number, close: number, close_index: number? }
-
-Mounted.LISTS = {
-	{ group = 187, list = 3, close = 4 },
-	{ group = 947, list = 9, close = 3, close_index = 4 },
-} :: { List }
-Mounted.LOCKED_COLOUR = "5f5f5f"
 Mounted.MENU_OPTION = "Teleport menu"
 Mounted.CAPE_OPTION = "Teleport"
 Mounted.OPEN_TIMEOUT_MS = 8000
@@ -27,42 +18,13 @@ Mounted.SETTLE_MS = { 250, 500 }
 
 export type Kind = "glory" | "cape" | "talisman" | "digsite"
 
-export type Destination = {
-	name: string,
-	available: boolean,
-	row: Widget,
-}
+export type Destination = ListMenu.Destination
 
-local function open_list(): List?
-	for _, list in ipairs(Mounted.LISTS) do
-		if Toplevel.is_open(list.group) then
-			return list
-		end
-	end
-	return nil
-end
+local menu = ListMenu.new()
 
-function Mounted.is_open(): boolean
-	return open_list() ~= nil
-end
-
-function Mounted.destinations(): { Destination }?
-	local list = open_list()
-	if list == nil then
-		return nil
-	end
-	local found: { Destination } = {}
-	for _, row in ipairs(Host.widget_children(list.group, list.list) or {}) do
-		if row.kind == 4 and not row.hidden and row.text ~= nil then
-			local name = string.match(Chat.clean(row.text), "^%w+:%s*(.+)$")
-			if name ~= nil then
-				local locked = string.find(row.text, `<col={Mounted.LOCKED_COLOUR}>`, 1, true) ~= nil
-				table.insert(found, { name = name, available = not locked, row = row })
-			end
-		end
-	end
-	return found
-end
+Mounted.is_open = menu.is_open
+Mounted.destinations = menu.destinations
+Mounted.close = menu.close
 
 function Mounted.find(name: string): Destination?
 	local wanted = string.lower(name)
@@ -83,24 +45,7 @@ function Mounted.select(name: string): boolean
 	if d == nil or not d.available then
 		return false
 	end
-	Mouse.click(d.row)
-	return Widgets.wait_for(function()
-		return not Mounted.is_open()
-	end, Mounted.CLOSE_TIMEOUT_MS, Mounted.POLL_MS)
-end
-
-function Mounted.close(): boolean
-	local list = open_list()
-	if list == nil then
-		return true
-	end
-	return Toplevel.close(list.group, function(): Widget?
-		if list.close_index == nil then
-			local button = Host.widget(list.group, list.close)
-			return if button ~= nil and not button.hidden then button else nil
-		end
-		return Widgets.shown_child(list.group, list.close, list.close_index)
-	end)
+	return ListMenu.click(menu, d, Mounted.CLOSE_TIMEOUT_MS)
 end
 
 local function wait_open(): boolean

@@ -4,6 +4,8 @@ use std::{
     path::PathBuf,
 };
 
+use crate::log_view::{Log, View};
+
 pub struct Pipe {
     path: PathBuf,
     file: File,
@@ -38,10 +40,49 @@ impl Pipe {
 }
 
 pub trait Rows {
-    fn end(&self) -> u64;
-    fn shown_text(&self) -> String;
+    type Row;
+    type Key;
+
+    fn log(&self) -> &Log<Self::Row>;
+    fn visible(&self) -> View<'_, Self::Row, Self::Key>;
+    fn line(&self, row: &Self::Row) -> String;
     fn pipe(&mut self) -> &mut Option<Pipe>;
-    fn write_pipe(&mut self) -> Result<(), String>;
+
+    fn finished(&self, rows: &[(u64, &Self::Row)]) -> usize {
+        rows.len()
+    }
+
+    fn kept(&self) -> usize {
+        self.log().len()
+    }
+
+    fn shown_text(&self) -> String {
+        let visible = self.visible();
+        (0..visible.len())
+            .map(|index| self.line(&visible[index]))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn write_pipe(&mut self) -> Result<(), String> {
+        let Some(next) = self.pipe().as_ref().map(|pipe| pipe.next) else {
+            return Ok(());
+        };
+        let rows: Vec<_> = self.log().since(next).collect();
+        let finished = self.finished(&rows);
+        let next = rows
+            .get(finished)
+            .map_or(self.log().end(), |&(number, _)| number);
+        let lines: Vec<String> = rows[..finished]
+            .iter()
+            .map(|(_, row)| self.line(row))
+            .collect();
+        let pipe = self.pipe();
+        if let Some(pipe) = pipe {
+            pipe.next = next;
+        }
+        write(pipe, lines)
+    }
 }
 
 pub fn write(

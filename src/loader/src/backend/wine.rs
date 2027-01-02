@@ -27,7 +27,8 @@ enum Lane {
     Events,
 }
 
-type Registry = HashMap<(PathBuf, Lane), Arc<Mutex<Server>>>;
+type Key = (PathBuf, PathBuf, Lane);
+type Registry = HashMap<Key, Arc<Mutex<Server>>>;
 
 static SERVERS: OnceLock<Mutex<Registry>> = OnceLock::new();
 
@@ -121,6 +122,10 @@ fn wine_command(location: &Location, helper: &Path) -> Command {
     command
 }
 
+fn server_key(lane: Lane, location: &Location, helper: &Path) -> Key {
+    (location.prefix.clone(), helper.to_path_buf(), lane)
+}
+
 fn ensure_connection(
     lane: Lane,
     location: &Location,
@@ -132,7 +137,7 @@ fn ensure_connection(
             .lock()
             .map_err(|_| "injector connection registry lock poisoned.".to_string())
     };
-    let key = (location.prefix.clone(), lane);
+    let key = server_key(lane, location, helper);
     let existing = lock_registry()?.get(&key).cloned();
     if let Some(server) = &existing
         && server.lock().is_ok_and(|mut server| server.current(helper))
@@ -152,11 +157,11 @@ fn ensure_connection(
     Ok(server)
 }
 
-fn disconnect(lane: Lane, location: &Location) {
+fn disconnect(lane: Lane, location: &Location, helper: &Path) {
     if let Some(registry) = SERVERS.get()
         && let Ok(mut registry) = registry.lock()
     {
-        registry.remove(&(location.prefix.clone(), lane));
+        registry.remove(&server_key(lane, location, helper));
     }
 }
 
@@ -176,7 +181,7 @@ fn send(lane: Lane, location: &Location, helper: &Path, args: &[&str]) -> Result
     let result = server.send(args);
     if result.is_err() {
         drop(server);
-        disconnect(lane, location);
+        disconnect(lane, location, helper);
     }
     result
 }

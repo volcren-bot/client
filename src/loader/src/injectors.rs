@@ -1,7 +1,4 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use crate::{api::Api, session, update};
 
@@ -50,8 +47,7 @@ pub fn pinned(api: &Api, bundled: &Path, version: &str) -> Result<Pinned, String
 }
 
 fn fetch(api: &Api, root: &Path, version: &str, keys: &[&str]) -> Result<PathBuf, String> {
-    let dir = root.join(version);
-    let path = dir.join(FILE);
+    let path = root.join(version).join(FILE);
     if path.is_file() {
         return Ok(path);
     }
@@ -60,37 +56,25 @@ fn fetch(api: &Api, root: &Path, version: &str, keys: &[&str]) -> Result<PathBuf
     let bytes = session::get_bytes(api.agent(), &url(FILE), &what, MAX_INJECTOR_BYTES)?;
     let signature = session::get_bytes(api.agent(), &url(SIGNATURE), &what, MAX_SIGNATURE_BYTES)?;
     verify(&bytes, &signature, version, keys)?;
-    fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
-    let staging = dir.join(format!("{FILE}.{}.new", std::process::id()));
-    fs::write(&staging, &bytes)
-        .and_then(|()| fs::rename(&staging, &path))
-        .map_err(|e| {
-            let _ = fs::remove_file(&staging);
-            format!("Couldn't save {what}: {e}")
-        })?;
+    injector::files::write_atomic(&path, &bytes)
+        .map_err(|e| format!("Couldn't save {what}: {e}"))?;
     Ok(path)
 }
 
 fn verify(bytes: &[u8], signature: &[u8], version: &str, keys: &[&str]) -> Result<(), String> {
-    let refused =
-        || format!("Injector {version} isn't signed for this version, so it wasn't used.");
-    let signature = std::str::from_utf8(signature).map_err(|_| refused())?;
-    let signature = minisign_verify::Signature::decode(signature).map_err(|_| refused())?;
-    let signed = keys.iter().any(|key| {
-        minisign_verify::PublicKey::from_base64(key)
-            .and_then(|key| key.verify(bytes, &signature, false))
-            .is_ok()
-    });
-    if signed && signature.trusted_comment() == version {
-        Ok(())
-    } else {
-        Err(refused())
-    }
+    std::str::from_utf8(signature)
+        .ok()
+        .and_then(|signature| update::trusted_signature(bytes, signature, keys))
+        .filter(|signature| signature.trusted_comment() == version)
+        .map(drop)
+        .ok_or_else(|| {
+            format!("Injector {version} isn't signed for this version, so it wasn't used.")
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
+    use std::{fs, io::Cursor};
 
     use super::*;
     use crate::fake_api::{FakeServer, Reply};

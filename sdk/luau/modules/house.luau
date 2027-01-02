@@ -178,19 +178,17 @@ export type NexusTeleport = {
 
 local surveyed: { [string]: string }? = nil
 
-local function floor_distance(loc: Loc, here: { x: number, y: number, plane: number }, plane: number): number
-	return Objects.distance(loc, here) + (if plane == here.plane then 0 else House.SIZE)
+local function floor_distance(loc: Loc, here: { x: number, y: number, plane: number }): number
+	return Objects.distance(loc, here) + (if loc.plane == here.plane then 0 else House.SIZE)
+end
+
+local function clickable_locs(): { Loc }
+	return locs(nil, { all_planes = true, clickable = true }) or {}
 end
 
 local function scene_has_exit(): boolean
-	for plane = 0, House.PLANES - 1 do
-		for _, loc in ipairs(locs(plane) or {}) do
-			if loc.id == House.EXIT_PORTAL then
-				return true
-			end
-		end
-	end
-	return false
+	local portals = locs(nil, { all_planes = true, ids = { House.EXIT_PORTAL } })
+	return portals ~= nil and #portals > 0
 end
 
 function House.inside(): boolean
@@ -231,13 +229,11 @@ function House.find(what: string | number | { string }): Loc?
 	end
 	local best: Loc? = nil
 	local best_distance = math.huge
-	for plane = 0, House.PLANES - 1 do
-		for _, loc in ipairs(locs(plane) or {}) do
-			if loc.clickable and matches(loc) then
-				local d = floor_distance(loc, here, plane)
-				if d < best_distance then
-					best, best_distance = loc, d
-				end
+	for _, loc in ipairs(clickable_locs()) do
+		if matches(loc) then
+			local d = floor_distance(loc, here)
+			if d < best_distance then
+				best, best_distance = loc, d
 			end
 		end
 	end
@@ -292,14 +288,10 @@ end
 
 function House.survey()
 	local found: { [string]: string } = {}
-	for plane = 0, House.PLANES - 1 do
-		for _, loc in ipairs(locs(plane) or {}) do
-			if loc.clickable then
-				for kind, names in pairs(House.FURNITURE) do
-					if not found[kind] and named(loc.name, names) then
-						found[kind] = loc.name :: string
-					end
-				end
+	for _, loc in ipairs(clickable_locs()) do
+		for kind, names in pairs(House.FURNITURE) do
+			if not found[kind] and named(loc.name, names) then
+				found[kind] = loc.name :: string
 			end
 		end
 	end
@@ -588,7 +580,7 @@ function House.teleport(place: string): (boolean, string?)
 	table.sort(options, function(a: Furniture, b: Furniture): boolean
 		local la, lb = House.find(House.FURNITURE[a]), House.find(House.FURNITURE[b])
 		local function d(loc: Loc?): number
-			return if loc and here then floor_distance(loc, here, loc.plane) else math.huge
+			return if loc and here then floor_distance(loc, here) else math.huge
 		end
 		return d(la) < d(lb)
 	end)

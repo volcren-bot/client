@@ -356,19 +356,6 @@ local sub = Minimenu.submenu()
 print(sub and sub.row, sub and #sub.entries)
 ```
 
-## Minimenu.has_submenu
-
-Definition:
-```luau
-function Minimenu.has_submenu(option: string?, target: Target?): boolean
-```
-Whether the open menu has a line (matching `option`/`target` when given) that opens a submenu. Always `false` while closed.
-
-Example:
-```luau
-print(Minimenu.has_submenu("Reminisce"))
-```
-
 ## Minimenu.is_submenu_open
 
 Definition:
@@ -411,19 +398,6 @@ Example:
 for i, entry in ipairs(Minimenu.submenu_entries("Reminisce") or {}) do
 	print(i, entry.option)
 end
-```
-
-## Minimenu.find_submenu
-
-Definition:
-```luau
-function Minimenu.find_submenu(option: string, target: Target?): (number?, { MenuEntry }?)
-```
-Like `Minimenu.find` for the deepest open submenu; lines are nil when none is open.
-
-Example:
-```luau
-print(Minimenu.find_submenu("History and Hearsay"))
 ```
 
 ## Minimenu.hover_submenu

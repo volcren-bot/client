@@ -122,15 +122,6 @@ function Runepouch.close(): boolean
 	end, Runepouch.TIMEOUT_MS, Runepouch.POLL_MS)
 end
 
-local function cell(component: number, index: number): Widget?
-	for _, child in ipairs(widget_children(Runepouch.GROUP, component) or {}) do
-		if child.index == index then
-			return child
-		end
-	end
-	return nil
-end
-
 local function pouch_index(rune: Item): number?
 	local by_index = rune_ids()
 	if by_index == nil then
@@ -176,13 +167,18 @@ end
 function Runepouch.withdraw(rune: Item, amount: Amount): boolean
 	local option = option_of("Withdraw", amount)
 	local index = pouch_index(rune)
-	return transfer(if index then cell(Runepouch.POUCH, index) else nil, option, rune, false)
+	return transfer(if index then Widgets.child(Runepouch.GROUP, Runepouch.POUCH, index) else nil, option, rune, false)
 end
 
 function Runepouch.store(rune: Item, amount: Amount): boolean
 	local option = option_of("Store", amount)
 	local index = Inventory.index_of(rune)
-	return transfer(if index then cell(Runepouch.INVENTORY, index) else nil, option, rune, true)
+	return transfer(
+		if index then Widgets.child(Runepouch.GROUP, Runepouch.INVENTORY, index) else nil,
+		option,
+		rune,
+		true
+	)
 end
 
 return Runepouch

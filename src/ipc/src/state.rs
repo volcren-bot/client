@@ -466,7 +466,6 @@ impl Layout {
 }
 
 pub mod game_val {
-    pub const OBJ: u32 = 0;
     pub const VARBIT: u32 = 4;
     pub const TABLE: u32 = 10;
     pub const INTERFACE: u32 = 14;
@@ -479,7 +478,6 @@ pub mod menu_kind {
     pub const TILE: u8 = 1;
     pub const NPC: u8 = 2;
     pub const OBJECT: u8 = 3;
-    pub const GROUND_ITEM: u8 = 4;
     pub const PLAYER: u8 = 6;
     pub const WIDGET: u8 = 7;
 }

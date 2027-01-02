@@ -5,13 +5,12 @@ use std::{
 
 use decode::world::{item_slot, Item};
 use ipc::{
-    item_log::{item_log_memory_name, item_wake_event_name, Change, Log, LOG_SIZE, NO_TICK},
+    item_log::{item_log_memory_name, item_wake_event_name, Change, Log, NO_TICK},
     state::WorldLayout,
 };
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::Hook,
     log::{wake, SharedLog, Tick},
     offsets::ItemContainers,
     own::OwnMemory,
@@ -20,7 +19,7 @@ use super::{
 
 type SetSlot = unsafe extern "system" fn(i32, i32, i32, i32);
 
-static SET_SLOT: OnceLock<GenericDetour<SetSlot>> = OnceLock::new();
+static SET_SLOT: Hook<SetSlot> = Hook::new("Item container writes");
 static CONTAINERS: OnceLock<WorldLayout> = OnceLock::new();
 static TICK: Tick = Tick::new();
 static LOG: SharedLog<Log> = SharedLog::new();
@@ -39,7 +38,7 @@ fn log(change: &Change) {
 
 unsafe extern "system" fn set_slot(container: i32, slot: i32, item: i32, quantity: i32) {
     let _call = HookCall::enter();
-    let detour = SET_SLOT.get().unwrap();
+    let detour = SET_SLOT.original();
     let old = catch_unwind(AssertUnwindSafe(|| {
         CONTAINERS
             .get()
@@ -78,9 +77,7 @@ pub unsafe fn hook(
     containers: ItemContainers,
     tick: Option<(u32, u32)>,
 ) {
-    if SET_SLOT.get().is_some()
-        || !LOG.open(item_log_memory_name, LOG_SIZE, "item", |log| log.init())
-    {
+    if SET_SLOT.get().is_some() || !LOG.open(item_log_memory_name, "item", |log| log.init()) {
         return;
     }
     let _ = CONTAINERS.set(WorldLayout {
@@ -92,18 +89,9 @@ pub unsafe fn hook(
         ..Default::default()
     });
     TICK.set(module_base, tick);
-    let Some(created) =
-        detour::create::<SetSlot>(module_base + rule as u64, set_slot, "item container writes")
-    else {
-        return;
-    };
-    detour::enable(
-        SET_SLOT.get_or_init(|| created),
-        "item hook",
-        "Item log hooked",
-    );
+    SET_SLOT.install(module_base + rule as u64, set_slot, ());
 }
 
 pub unsafe fn unhook() {
-    detour::disable(SET_SLOT.get(), "item hook", Some("Item log unhooked"));
+    SET_SLOT.disable();
 }

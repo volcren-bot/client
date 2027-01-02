@@ -1,7 +1,7 @@
 use gpui_kit::component::scroll::ScrollableElement;
 
 use super::*;
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 
 const COLUMN_GAP: Pixels = px(16.0);
 
@@ -77,10 +77,7 @@ impl LoaderApp {
                 label,
                 width,
                 enabled,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.client_action(pid, action);
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.client_action(pid, action)),
             )
         };
         widgets::button_group(false)
@@ -108,7 +105,6 @@ impl LoaderApp {
     }
 
     fn render_client_proxy(&self, pid: u32, cx: &mut Context<Self>) -> Div {
-        let app = cx.entity().downgrade();
         let current = self.assigned_proxies.name(pid).map(str::to_owned);
         let names = std::iter::once(None).chain(
             self.proxies
@@ -118,16 +114,11 @@ impl LoaderApp {
         );
         let choices = names
             .map(|name| {
-                let app = app.clone();
                 let label = name.clone().unwrap_or_else(|| "None".into());
-                widgets::Choice::new(label, name == current, move |_, cx| {
-                    app.update(cx, |app, cx| {
-                        if app.assigned_proxies.name(pid) != name.as_deref() {
-                            app.set_client_proxy(pid, name.clone());
-                            cx.notify();
-                        }
-                    })
-                    .ok();
+                pick(cx, label, name == current, move |app| {
+                    if app.assigned_proxies.name(pid) != name.as_deref() {
+                        app.set_client_proxy(pid, name.clone());
+                    }
                 })
             })
             .collect();
@@ -164,10 +155,12 @@ impl LoaderApp {
             .child(
                 div()
                     .id("client-proxy")
-                    .child(widgets::combo(
+                    .child(fields::select(
                         "client-proxy-choice",
                         current.clone().unwrap_or_else(|| "None".into()),
                         choices,
+                        true,
+                        None,
                     ))
                     .tooltip(widgets::tooltip(crate::proxies::HINT)),
             )
@@ -181,9 +174,8 @@ impl LoaderApp {
             "client-run",
             run.title.clone(),
             true,
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                app.go(Page::Run(RunPage::Overview), Some(id));
-                cx.notify();
+            on_click(cx, move |app| {
+                app.go(Page::Run(RunPage::Overview), Some(id))
             }),
         )))
     }

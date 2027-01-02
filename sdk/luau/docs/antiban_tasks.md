@@ -22,38 +22,6 @@ Example:
 Tasks.skills = { "Fishing", "Cooking" }
 ```
 
-## Tasks.TASKS
-
-Definition:
-
-```luau
-Tasks.TASKS: { [string]: (async: boolean?) -> () }
-```
-
-Every task by name (`HoverSkills`, `TinyCameraRotation`, ...), for picking tasks from config.
-
-Example:
-
-```luau
-Antiban.add_task(Tasks.TASKS.HoverSkills, 10 * Antiban.MINUTE)
-```
-
-## Tasks.WALKING_TASKS
-
-Definition:
-
-```luau
-Tasks.WALKING_TASKS: { [string]: (async: boolean?) -> () }
-```
-
-The subset of `TASKS` safe while walking: no make, deposit, skill-hover, random-event, repair or recharge tasks.
-
-Example:
-
-```luau
-Antiban.add_walk_task(Tasks.WALKING_TASKS.Swivel, 5 * Antiban.MINUTE)
-```
-
 ## Tasks.small_random_mouse
 
 Definition:
@@ -674,7 +642,7 @@ Definition:
 function Tasks.handle_randoms()
 ```
 
-Handles a random event targeting the player via [`Randoms.handle`](randoms.md). Costs one NPC read when there is none. Give it a short interval, since events don't wait; it interrupts the script, so it isn't in `WALKING_TASKS`.
+Handles a random event targeting the player via [`Randoms.handle`](randoms.md). Costs one NPC read when there is none. Give it a short interval, since events don't wait; it interrupts the script, so don't use it as a walking task.
 
 Example:
 
@@ -692,7 +660,7 @@ function Tasks.repair_gear()
 
 Repairs the gear with [`Repair.run`](repair.md#repairrun) when something in the inventory or worn is broken ([`Repair.broken`](repair.md#repairbroken)); otherwise it only reads the two containers. Blocks for the whole trip, a minute or two, and spends the account's coins.
 
-It leaves the player at a bank, not where the task started, so register it only in a script that finds its own way back, and call `do_antiban` only where leaving is safe, never in the middle of a fight. It interrupts the script, so it isn't in `WALKING_TASKS`. A failed repair is logged and tried again at the next interval, but no money or no inventory space for it stops the script.
+It leaves the player at a bank, not where the task started, so register it only in a script that finds its own way back, and call `do_antiban` only where leaving is safe, never in the middle of a fight. It interrupts the script, so don't use it as a walking task. A failed repair is logged and tried again at the next interval, but no money or no inventory space for it stops the script.
 
 Example:
 
@@ -710,7 +678,7 @@ function Tasks.recharge_gear()
 
 Recharges the held and worn items that are low with [`Recharge.run`](recharge.md#rechargerun). Set [`Recharge.below`, `Recharge.to` and `Recharge.items`](recharge.md#settings) at startup. Every run clicks "Check" on each item it looks at, so give it a long interval.
 
-Like `repair_gear`, it ends at a bank, blocks for about half a minute plus the walk, and isn't in `WALKING_TASKS`: call `do_antiban` only where leaving is safe. A failure is logged and tried again at the next interval, but running out of supplies or inventory space stops the script.
+Like `repair_gear`, it ends at a bank, blocks for about half a minute plus the walk, and is no walking task: call `do_antiban` only where leaving is safe. A failure is logged and tried again at the next interval, but running out of supplies or inventory space stops the script.
 
 Example:
 

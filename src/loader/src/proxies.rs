@@ -6,9 +6,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AnchoredPositionMode, AnyElement, App, Div, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Size, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, point, prelude::FluentBuilder, px,
+    AnyElement, App, Div, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Size,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use injector::{Proxy, ProxyStatus, proxy_state};
 use serde::{Deserialize, Serialize};
@@ -25,7 +24,6 @@ const ADDRESS_WIDTH: Pixels = px(240.0);
 const LOGIN_WIDTH: Pixels = px(140.0);
 const LABEL_WIDTH: Pixels = px(80.0);
 const INPUT_WIDTH: Pixels = px(300.0);
-const DIALOG_PADDING: Pixels = px(8.0);
 pub const POLL_EVERY: Duration = Duration::from_secs(2);
 pub const HINT: &str = "Pick a proxy before you log in. Changing it shuts down the client's open connections, so the client reconnects through the new one.";
 
@@ -172,7 +170,7 @@ fn store(saved: &[Saved]) -> Result<(), String> {
     let path = path().ok_or("no data folder on this system")?;
     let key = create_key()?;
     let plain = serde_json::to_vec(saved).map_err(|e| e.to_string())?;
-    crate::paths::write_atomic(&path, &seal_with(&key, AAD, &plain)?)
+    injector::files::write_atomic(&path, &seal_with(&key, AAD, &plain)?)
 }
 
 fn checked(draft: &Draft, taken: impl Fn(&str) -> bool) -> Result<Saved, String> {
@@ -469,82 +467,32 @@ fn render_dialog(
     viewport: Size<Pixels>,
     on_click: OnClick,
 ) -> AnyElement {
-    let (save, cancel, escape) = (on_click.clone(), on_click.clone(), on_click);
-    let fields = Field::ALL.iter().map(|&field| {
-        div()
-            .flex()
-            .items_center()
-            .gap(theme::ITEM_GAP)
-            .child(div().w(LABEL_WIDTH).child(field.label()))
-            .child(Input::new(&inputs[field.index()]).small().w(INPUT_WIDTH))
-    });
+    let fields = div()
+        .child("A SOCKS5 proxy. Leave the username and password empty if it doesn't need a login.")
+        .children(Field::ALL.iter().map(|&field| {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::ITEM_GAP)
+                .child(div().w(LABEL_WIDTH).child(field.label()))
+                .child(Input::new(&inputs[field.index()]).small().w(INPUT_WIDTH))
+        }));
     let title = if draft.editing.is_some() {
         "Edit proxy"
     } else {
         "Add proxy"
     };
-    let card = div()
-        .id("proxy-dialog")
-        .occlude()
-        .flex()
-        .flex_col()
-        .gap(theme::LINE_GAP)
-        .w(LABEL_WIDTH + INPUT_WIDTH + theme::ITEM_GAP + DIALOG_PADDING * 2.0)
-        .p(DIALOG_PADDING)
-        .bg(theme::BG_FLOAT)
-        .border_1()
-        .border_color(theme::BORDER)
-        .child(widgets::heading(title))
-        .child(widgets::separator())
-        .child("A SOCKS5 proxy. Leave the username and password empty if it doesn't need a login.")
-        .children(fields)
-        .when_some(draft.error.clone(), |this, error| {
-            this.child(widgets::error(error))
-        })
-        .child(
-            div()
-                .pt(px(6.0))
-                .flex()
-                .justify_end()
-                .gap(theme::ITEM_GAP)
-                .child(widgets::button(
-                    "proxy-cancel",
-                    "Cancel",
-                    true,
-                    move |_, window, cx| cancel(Click::Cancel, window, cx),
-                ))
-                .child(widgets::button(
-                    "proxy-save",
-                    "Save",
-                    true,
-                    move |_, window, cx| save(Click::Save, window, cx),
-                )),
-        );
-    deferred(
-        anchored()
-            .position(point(px(0.0), px(0.0)))
-            .position_mode(AnchoredPositionMode::Window)
-            .child(
-                div()
-                    .id("proxy-backdrop")
-                    .occlude()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme::alpha(theme::BG_DARK, 0.5))
-                    .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            escape(Click::Cancel, window, cx);
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(card),
-            ),
+    widgets::form_dialog(
+        "proxy",
+        title,
+        LABEL_WIDTH + INPUT_WIDTH + theme::ITEM_GAP,
+        fields,
+        draft.error.as_deref(),
+        viewport,
+        move |save, window, cx| {
+            on_click(if save { Click::Save } else { Click::Cancel }, window, cx)
+        },
     )
-    .with_priority(1)
-    .into_any_element()
 }
 
 #[derive(Default)]

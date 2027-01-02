@@ -31,7 +31,7 @@ Facts about the client's internals that the code does not state, and the steps f
   3. Add a row to `archive/README.md`.
 - **`tools/memscan`** is a Linux-only crate outside the workspace (`cargo build --release` inside it). It reads `/proc/<pid>/mem` of a client running under Wine. Its scan modes are in `src/main.rs`.
   - Workflow: scan for a value you can see in game, change it in game, rescan to narrow the hits, then turn the hit into a rule.
-  - Helpers: `dump.py` dumps `i32` fields for diffing, and `watch.py` prints `i32` changes with timestamps. `snapmenu.py` and `probe_region.py` hardcode addresses from one build.
+  - Helpers: `dump.py` dumps `i32` fields for diffing, and `watch.py` prints `i32` changes with timestamps.
   - Under Wine, a diff that skips stack regions (`0x7ffffe...`) misses objects on the main thread's stack, such as the menu.
 - **gdb probing**:
   - Run `gdb -batch -x script -p <linux pid>` under `timeout -s TERM`. On SIGTERM gdb detaches from an attached process. `-batch` can ignore SIGINT while the inferior runs, so end a probe from inside its breakpoint commands: count hits and run `delete`, `detach`, `quit` at the limit.

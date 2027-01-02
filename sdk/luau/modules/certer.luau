@@ -186,14 +186,7 @@ function Certer.close_button(): Widget?
 end
 
 function Certer.close(key_probability: number?): boolean
-	if not Certer.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Certer.GROUP,
-		Certer.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Certer.GROUP, Certer.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Certer.open(npc: Npc): (boolean, string?)

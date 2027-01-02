@@ -338,12 +338,6 @@ function Quetzal.find(name: string): Marker?
 	return if loose_count == 1 then loose else nil
 end
 
-local function gone(): boolean
-	return Widgets.wait_for(function()
-		return not Quetzal.is_open()
-	end, Quetzal.CONFIRM_TIMEOUT_MS, Quetzal.POLL_MS)
-end
-
 function Quetzal.select(site: Site): boolean
 	local marker = Quetzal.find(site)
 	if marker == nil then
@@ -361,7 +355,7 @@ function Quetzal.select(site: Site): boolean
 	end
 	local whistle = open_group() == Quetzal.WHISTLE_GROUP
 	Mouse.click()
-	if gone() then
+	if Widgets.wait_gone(Quetzal.is_open, Quetzal.CONFIRM_TIMEOUT_MS, Quetzal.POLL_MS) then
 		if whistle then
 			spend()
 		end
@@ -385,11 +379,7 @@ function Quetzal.close(key_probability: number?): boolean
 	if group == nil then
 		return true
 	end
-	return Toplevel.close(
-		group,
-		Quetzal.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(group, Quetzal.close_button, Toplevel.escape_chance(key_probability))
 end
 
 Quetzal.ASK_LIMIT = 6

@@ -76,21 +76,6 @@ local SettingsSide = require("@volcren/settings_side")
 print(SettingsSide.layout()) -- resizable_classic
 ```
 
-## SettingsSide.shows_display
-
-Definition:
-```luau
-function SettingsSide.shows_display(): boolean
-```
-Whether the settings tab is open on its Display settings.
-
-Example:
-```luau
-local SettingsSide = require("@volcren/settings_side")
-
-print(SettingsSide.shows_display())
-```
-
 ## SettingsSide.open_display
 
 Definition:

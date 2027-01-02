@@ -1,6 +1,5 @@
 use std::{
-    ffi::{c_void, CString},
-    ptr::NonNull,
+    mem,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -15,16 +14,10 @@ use ipc::{
     Mapped,
 };
 use windows::{
-    core::PCSTR,
+    core::PCWSTR,
     Win32::{
         Foundation::{CloseHandle, HANDLE},
-        System::{
-            Memory::{
-                CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-                MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-            },
-            Threading::{CreateEventA, SetEvent},
-        },
+        System::Threading::{CreateEventW, SetEvent},
     },
 };
 
@@ -34,6 +27,7 @@ use super::{
     panel::{Panel, Picked},
     Picture, Plugin,
 };
+use crate::shared::{mapping::SharedMemory, windows::wide};
 
 const HOST_CHECK_MS: u64 = 250;
 const ICON_BYTES: usize = wire::ICON_SIZE * wire::ICON_SIZE * 4;
@@ -41,9 +35,7 @@ const ICON_BYTES: usize = wire::ICON_SIZE * wire::ICON_SIZE * 4;
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 struct State {
-    shared: Mapped<'static, Plugins>,
-    view: *mut c_void,
-    mapping: HANDLE,
+    shared: SharedMemory<Plugins>,
     wake: HANDLE,
     host: Owner,
     next_check: u64,
@@ -61,48 +53,20 @@ unsafe impl Send for State {}
 
 impl Drop for State {
     fn drop(&mut self) {
-        self.shared.stop();
+        self.shared.mapped().stop();
         self.wake();
-        unsafe {
-            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.view });
-            let _ = CloseHandle(self.mapping);
-            let _ = CloseHandle(self.wake);
-        }
+        let _ = unsafe { CloseHandle(self.wake) };
     }
 }
 
 impl State {
-    unsafe fn new(pid: u32) -> Result<Self, String> {
-        let text = |name: String| CString::new(name).map_err(|error| error.to_string());
-        let failed = |error: windows::core::Error| error.message();
-        let name = text(plugins::mapping_name(pid))?;
-        let event = text(plugins::wake_event_name(pid))?;
-        let wake =
-            CreateEventA(None, false, false, PCSTR(event.as_ptr().cast())).map_err(failed)?;
-        let mapping = CreateFileMappingA(
-            HANDLE::default(),
-            None,
-            PAGE_READWRITE,
-            0,
-            plugins::SIZE as u32,
-            PCSTR(name.as_ptr().cast()),
-        );
-        let mapping = mapping.map_err(|error| {
-            let _ = CloseHandle(wake);
-            failed(error)
-        })?;
-        let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, plugins::SIZE);
-        let Some(shared) = NonNull::new(view.Value.cast()) else {
-            let _ = CloseHandle(mapping);
-            let _ = CloseHandle(wake);
-            return Err("the memory can't be mapped".into());
-        };
-        let shared = Mapped::attach(shared);
+    fn new(pid: u32) -> windows::core::Result<Self> {
+        let memory = SharedMemory::<Plugins>::create(&plugins::mapping_name(pid))?;
+        let event = wide(&plugins::wake_event_name(pid));
+        let wake = unsafe { CreateEventW(None, false, false, PCWSTR(event.as_ptr())) }?;
+        let shared = memory.mapped();
         shared.start();
         Ok(Self {
-            shared,
-            view: view.Value,
-            mapping,
             wake,
             host: Owner::new(),
             next_check: 0,
@@ -114,6 +78,7 @@ impl State {
             plugins: Vec::new(),
             drawing: Arc::default(),
             shown: None,
+            shared: memory,
         })
     }
 
@@ -121,13 +86,15 @@ impl State {
         let _ = unsafe { SetEvent(self.wake) };
     }
 
-    fn adopt(&mut self, listing: Option<Listing>) {
-        self.plugins = listing.iter().flat_map(externals).collect();
+    fn adopt(&mut self, listing: Option<Listing>, refreshed: &mut Refreshed) {
+        let plugins = listing.iter().flat_map(externals).collect();
+        let replaced = mem::replace(&mut self.plugins, plugins);
+        refreshed.replaced.get_or_insert(replaced);
         self.listing = listing;
     }
 
     fn host_lives(&mut self) -> bool {
-        let host = self.shared.host();
+        let host = self.shared.mapped().host();
         host != 0 && self.host.alive(host)
     }
 
@@ -137,21 +104,19 @@ impl State {
         if now >= self.next_check {
             self.next_check = now + HOST_CHECK_MS;
             if self.listing.is_some() && !self.host_lives() {
-                self.adopt(None);
-                refreshed.listing = true;
+                self.adopt(None, &mut refreshed);
             }
         }
         if let Some(bytes) = fetch(
-            self.shared.listing(),
-            self.shared.host(),
+            self.shared.mapped().listing(),
+            self.shared.mapped().host(),
             &mut self.listing_sequence,
         ) {
-            self.adopt(wire::decode(&bytes));
-            refreshed.listing = true;
+            self.adopt(wire::decode(&bytes), &mut refreshed);
         }
         if let Some(bytes) = fetch(
-            self.shared.drawing(),
-            self.shared.host(),
+            self.shared.mapped().drawing(),
+            self.shared.mapped().host(),
             &mut self.drawing_sequence,
         ) {
             self.drawing = Arc::new(wire::decode(&bytes).unwrap_or_default());
@@ -199,7 +164,11 @@ pub fn run_loot() -> Option<Report> {
     let state = state.as_mut()?;
     let Fetch::Changed {
         sequence, bytes, ..
-    } = state.shared.run_loot().fetch(Some(state.loot_sequence))
+    } = state
+        .shared
+        .mapped()
+        .run_loot()
+        .fetch(Some(state.loot_sequence))
     else {
         return None;
     };
@@ -223,7 +192,11 @@ impl<T> Default for Received<T> {
 
 pub fn account_page() -> Received<Page> {
     with_state(|state| {
-        let fetched = state.shared.account_page().fetch(state.account_sequence);
+        let fetched = state
+            .shared
+            .mapped()
+            .account_page()
+            .fetch(state.account_sequence);
         let sent = match fetched {
             Fetch::Changed {
                 sequence, bytes, ..
@@ -243,7 +216,7 @@ pub fn account_page() -> Received<Page> {
 
 pub fn ask_account(asked: &Asked) -> bool {
     with_state(|state| {
-        let block = state.shared.account_asked();
+        let block = state.shared.mapped().account_asked();
         let published = block.publish(std::process::id(), &wire::encode(asked));
         state.wake();
         published
@@ -251,9 +224,9 @@ pub fn ask_account(asked: &Asked) -> bool {
     .is_some_and(|published| published.is_ok())
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub struct Refreshed {
-    pub listing: bool,
+    pub replaced: Option<Vec<Arc<External>>>,
     pub drawing: bool,
 }
 
@@ -276,7 +249,7 @@ pub fn create(pid: u32) {
     if state.is_some() {
         return;
     }
-    match unsafe { State::new(pid) } {
+    match State::new(pid) {
         Ok(new) => *state = Some(new),
         Err(error) => agent_log!("External plugins are off: {error}."),
     }
@@ -294,12 +267,16 @@ pub fn all() -> Vec<Arc<External>> {
     with_state(|state| state.plugins.clone()).unwrap_or_default()
 }
 
+pub fn get(index: usize) -> Option<Arc<External>> {
+    with_state(|state| state.plugins.get(index).cloned())?
+}
+
 pub fn show(index: Option<usize>) {
     with_state(|state| {
         let shown = index.and_then(|index| Some(state.plugins.get(index)?.at));
         if state.shown != shown {
             state.shown = shown;
-            state.shared.show(shown);
+            state.shared.mapped().show(shown);
             state.wake();
         }
     });
@@ -307,14 +284,14 @@ pub fn show(index: Option<usize>) {
 
 pub fn reload() {
     with_state(|state| {
-        state.shared.reload();
+        state.shared.mapped().reload();
         state.wake();
     });
 }
 
 pub fn status() -> Status {
     with_state(|state| match &state.listing {
-        Some(listing) if listing.reloads != state.shared.reloads() => Status::Reloading,
+        Some(listing) if listing.reloads != state.shared.mapped().reloads() => Status::Reloading,
         Some(listing) => Status::Loaded {
             plugins: state.plugins.len(),
             problems: listing.problems.clone(),
@@ -360,7 +337,7 @@ impl Plugin for External {
 
 fn press(press: Press) {
     with_state(|state| {
-        state.shared.press(press);
+        state.shared.mapped().press(press);
         state.wake();
     });
 }

@@ -7,10 +7,9 @@ use std::{
 };
 
 use ipc::read::Memory;
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::Hook,
     offsets::Frame,
     own::{note_game_thread, OwnMemory},
     unload::HookCall,
@@ -18,8 +17,8 @@ use super::{
 
 type Step = unsafe extern "system" fn(u64, f32);
 
-static TICK: OnceLock<GenericDetour<Step>> = OnceLock::new();
-static DRAW: OnceLock<GenericDetour<Step>> = OnceLock::new();
+static TICK: Hook<Step> = Hook::new("Frame tick");
+static DRAW: Hook<Step> = Hook::new("Frame draw step");
 static DRAW_SLOT: AtomicU32 = AtomicU32::new(0);
 static IMAGE: OnceLock<(u64, u64)> = OnceLock::new();
 static DRAW_TRIED: AtomicBool = AtomicBool::new(false);
@@ -46,7 +45,7 @@ unsafe extern "system" fn draw(app: u64, delta: f32) {
     let _call = HookCall::enter();
     note_game_thread();
     let _ = catch_unwind(super::hider::on_frame);
-    DRAW.get().unwrap().call(app, delta);
+    DRAW.original().call(app, delta);
     let offset = (
         OFFSET_X.load(Ordering::Relaxed),
         OFFSET_Y.load(Ordering::Relaxed),
@@ -68,16 +67,9 @@ unsafe fn hook_draw(app: u64) {
         agent_log!("The frame's draw step isn't in the client image.");
         return;
     };
-    let Some(detour) = detour::create::<Step>(address, draw, "frame draw step") else {
-        return;
-    };
-    let detour = DRAW.get_or_init(|| detour);
-    match detour.enable() {
-        Ok(()) => {
-            ACTIVE.store(true, Ordering::Release);
-            agent_log!("Frame draw step hooked at +{:#x}.", address - base);
-        }
-        Err(error) => agent_log!("Failed to enable the frame draw step hook: {error}."),
+    if DRAW.install(address, draw, ()) {
+        ACTIVE.store(true, Ordering::Release);
+        agent_log!("The frame's draw step is at +{:#x}.", address - base);
     }
 }
 
@@ -86,31 +78,16 @@ unsafe extern "system" fn tick(app: u64, delta: f32) {
     if !DRAW_TRIED.swap(true, Ordering::AcqRel) {
         let _ = catch_unwind(AssertUnwindSafe(|| hook_draw(app)));
     }
-    TICK.get().unwrap().call(app, delta)
+    TICK.original().call(app, delta)
 }
 
 pub unsafe fn hook(module_base: u64, image_size: u64, rule: Frame) {
-    if TICK.get().is_some() {
-        return;
-    }
     let _ = IMAGE.set((module_base, module_base + image_size));
     DRAW_SLOT.store(rule.draw_slot, Ordering::Relaxed);
-    let Some(detour) = detour::create::<Step>(module_base + rule.tick as u64, tick, "frame tick")
-    else {
-        return;
-    };
-    detour::enable(
-        TICK.get_or_init(|| detour),
-        "frame tick hook",
-        "Frame tick hooked",
-    );
+    TICK.install(module_base + rule.tick as u64, tick, ());
 }
 
 pub unsafe fn unhook() {
-    detour::disable(
-        DRAW.get(),
-        "frame draw step hook",
-        Some("Frame draw step unhooked"),
-    );
-    detour::disable(TICK.get(), "frame tick hook", Some("Frame tick unhooked"));
+    DRAW.disable();
+    TICK.disable();
 }

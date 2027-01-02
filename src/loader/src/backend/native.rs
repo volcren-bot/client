@@ -309,7 +309,7 @@ pub fn players(target: &Target, _settings: &Settings) -> Result<Vec<injector::Pl
 }
 
 pub fn locs(target: &Target, _settings: &Settings) -> Result<Vec<injector::Loc>, String> {
-    injector::locs(target.client.pid, None)
+    injector::locs(target.client.pid, None, &Default::default())
 }
 
 pub fn ground_items(

@@ -38,6 +38,42 @@ for _, name in ipairs(Item.names({ 995, 554, 555 }) or {}) do
 end
 ```
 
+## Item.with_names
+
+Definition:
+```luau
+function Item.with_names<T>(slots: { T & { id: number, name: string? } }): { T & { id: number, name: string? } }?
+```
+Fills in `name` on every entry of `slots`, in place, and returns the list. Nil when the names can't be read.
+
+Example:
+```luau
+local Item = require("@volcren/item")
+
+local slots: { { id: number, name: string? } } = { { id = 995 }, { id = 554 } }
+for _, slot in ipairs(Item.with_names(slots) or {}) do
+	print(slot.id, slot.name)
+end
+```
+
+## Item.matching
+
+Definition:
+```luau
+function Item.matching<T>(items: Item | { Item }, slots: { T & { id: number, name: string? } }): { T & { id: number, name: string? } }?
+```
+The entries of `slots` that are any of `items`, in order. It reads the names only when `items` holds one, and then fills them in as `with_names` does. Nil when they can't be read.
+
+Example:
+```luau
+local Item = require("@volcren/item")
+local Shopmain = require("@volcren/shopmain")
+
+for _, slot in ipairs(Item.matching({ "Bronze bar", 995 }, Shopmain.slots() or {}) or {}) do
+	print(slot.slot, slot.quantity)
+end
+```
+
 ## Item.has_amount
 
 Definition:

@@ -151,7 +151,7 @@ Definition:
 ```luau
 function Music.scroll_to(name: string): Track?
 ```
-Scrolls the open list until the track is fully in view and returns it. Nil when there is no such track, the tab isn't open or it didn't come into view.
+Scrolls the open list until the track is fully in view and returns it. Nil when there is no such track, the tab isn't open or a scroll doesn't move the list.
 
 Example:
 ```luau

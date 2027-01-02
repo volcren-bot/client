@@ -76,7 +76,6 @@
 - [Chatbox](chatbox.md)
 - [Make](make.md)
 - [RecommendSurvey](recommend_survey.md)
-- [Skillmulti](skillmulti.md)
 
 ## Main / Interfaces / Gametabs
 
@@ -129,6 +128,7 @@
 - [Jewellerybox](jewellerybox.md)
 - [Lamp](lamp.md)
 - [LightBox](light_box.md)
+- [ListMenu](list_menu.md)
 - [LunarChest](lunar_chest.md)
 - [Minecart](minecart.md)
 - [Minigames](minigames.md)

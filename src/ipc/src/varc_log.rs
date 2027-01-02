@@ -1,9 +1,6 @@
 use crate::{ring, Mapped};
 use alloc::{format, string::String, vec::Vec};
-use core::{
-    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
-    sync::atomic::AtomicU64,
-};
+use core::ptr::addr_of_mut;
 
 pub fn varc_log_memory_name(pid: u32) -> String {
     format!("AGENT_VARCS_{pid}")
@@ -19,8 +16,8 @@ pub mod kind {
 }
 
 #[repr(C)]
-pub(crate) struct Slot {
-    commit: AtomicU64,
+#[derive(Clone, Copy)]
+pub struct Body {
     time_ms: u64,
     index: i32,
     old_int: i32,
@@ -35,11 +32,7 @@ pub(crate) struct Slot {
     old_text: [u8; TEXT_SIZE],
 }
 
-impl ring::Slot for Slot {
-    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
-        &*addr_of!((*slot).commit)
-    }
-}
+type Slot = ring::Slot<Body>;
 
 #[repr(C)]
 pub struct Log {
@@ -47,8 +40,6 @@ pub struct Log {
     reserved: [u8; 48],
     entries: [Slot; SLOT_COUNT],
 }
-
-pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -77,70 +68,49 @@ pub struct Change<'a> {
     pub new_length: u32,
 }
 
-pub(crate) type Page = ring::Page<Entry>;
+impl ring::Log for Log {
+    type Body = Body;
+    type Entry = Entry;
+
+    unsafe fn ring(log: *mut Self) -> (*mut ring::Header, *mut [Slot]) {
+        (addr_of_mut!((*log).header), addr_of_mut!((*log).entries))
+    }
+
+    fn entry(sequence: u64, body: &Body) -> Entry {
+        Entry {
+            sequence,
+            time_ms: body.time_ms,
+            index: body.index,
+            kind: body.kind,
+            old_known: body.old_known != 0,
+            old_int: body.old_int,
+            new_int: body.new_int,
+            old_length: body.old_length,
+            new_length: body.new_length,
+            old_text: ring::stored(&body.old_text, body.old_stored),
+            new_text: ring::stored(&body.new_text, body.new_stored),
+        }
+    }
+}
 
 impl Mapped<'_, Log> {
-    pub fn init(self) {
-        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
-    }
-
-    pub fn is_compatible(self) -> bool {
-        unsafe {
-            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
-        }
-    }
-
     pub fn push(self, time_ms: u64, change: &Change) {
-        let (old_text, old_stored) = ring::prefix::<TEXT_SIZE>(change.old_text);
-        let (new_text, new_stored) = ring::prefix::<TEXT_SIZE>(change.new_text);
-        let log = self.as_ptr();
-        unsafe {
-            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-                write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
-                write_volatile(addr_of_mut!((*slot).index), change.index);
-                write_volatile(addr_of_mut!((*slot).kind), change.kind);
-                write_volatile(addr_of_mut!((*slot).old_known), change.old_known as u8);
-                write_volatile(addr_of_mut!((*slot).old_int), change.old_int);
-                write_volatile(addr_of_mut!((*slot).new_int), change.new_int);
-                write_volatile(addr_of_mut!((*slot).old_length), change.old_length);
-                write_volatile(addr_of_mut!((*slot).new_length), change.new_length);
-                write_volatile(addr_of_mut!((*slot).old_text), old_text);
-                write_volatile(addr_of_mut!((*slot).new_text), new_text);
-                write_volatile(addr_of_mut!((*slot).old_stored), old_stored);
-                write_volatile(addr_of_mut!((*slot).new_stored), new_stored);
-            });
-        }
-    }
-
-    pub fn read_since(self, since: u64, limit: usize) -> Page {
-        let log = self.as_ptr();
-        unsafe {
-            ring::read_since(
-                &(*log).header,
-                addr_of!((*log).entries),
-                since,
-                limit,
-                |at, slot| Entry {
-                    sequence: at,
-                    time_ms: read_volatile(addr_of!((*slot).time_ms)),
-                    index: read_volatile(addr_of!((*slot).index)),
-                    kind: read_volatile(addr_of!((*slot).kind)),
-                    old_known: read_volatile(addr_of!((*slot).old_known)) != 0,
-                    old_int: read_volatile(addr_of!((*slot).old_int)),
-                    new_int: read_volatile(addr_of!((*slot).new_int)),
-                    old_length: read_volatile(addr_of!((*slot).old_length)),
-                    new_length: read_volatile(addr_of!((*slot).new_length)),
-                    old_text: ring::read_prefix(
-                        addr_of!((*slot).old_text),
-                        read_volatile(addr_of!((*slot).old_stored)),
-                    ),
-                    new_text: ring::read_prefix(
-                        addr_of!((*slot).new_text),
-                        read_volatile(addr_of!((*slot).new_stored)),
-                    ),
-                },
-            )
-        }
+        let (old_text, old_stored) = ring::prefix(change.old_text);
+        let (new_text, new_stored) = ring::prefix(change.new_text);
+        self.push_body(Body {
+            time_ms,
+            index: change.index,
+            old_int: change.old_int,
+            new_int: change.new_int,
+            kind: change.kind,
+            old_known: change.old_known as u8,
+            new_stored,
+            old_stored,
+            new_length: change.new_length,
+            old_length: change.old_length,
+            new_text,
+            old_text,
+        });
     }
 }
 
@@ -185,7 +155,7 @@ mod tests {
     fn layout() {
         assert_eq!(size_of::<Slot>(), 160);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
-        assert_eq!(LOG_SIZE, 64 + SLOT_COUNT * 160);
+        assert_eq!(size_of::<Log>(), 64 + SLOT_COUNT * 160);
     }
 
     #[test]
@@ -250,5 +220,40 @@ mod tests {
             ),
             (200, TEXT_SIZE, b"old".as_slice())
         );
+    }
+
+    #[test]
+    fn slot_bytes() {
+        let memory = memory();
+        memory.mapped().push(
+            0x0102_0304_0506_0708,
+            &Change {
+                index: 11,
+                kind: kind::STRING,
+                old_known: true,
+                old_int: 12,
+                new_int: 13,
+                old_text: b"old",
+                old_length: 14,
+                new_text: b"newer",
+                new_length: 15,
+            },
+        );
+        let slot = memory.bytes::<160>(64);
+        assert_eq!(align_of::<Slot>(), 8);
+        assert_eq!(memory.bytes(0), [0, 16, 0, 0, 160, 0, 0, 0]);
+        assert_eq!(memory.bytes(8), 1u64.to_le_bytes());
+        assert_eq!(slot[..8], 1u64.to_le_bytes());
+        assert_eq!(slot[8..16], 0x0102_0304_0506_0708u64.to_le_bytes());
+        assert_eq!(slot[16..20], 11i32.to_le_bytes());
+        assert_eq!(slot[20..24], 12i32.to_le_bytes());
+        assert_eq!(slot[24..28], 13i32.to_le_bytes());
+        assert_eq!(slot[28..32], [kind::STRING, 1, 5, 3]);
+        assert_eq!(slot[32..36], 15u32.to_le_bytes());
+        assert_eq!(slot[36..40], 14u32.to_le_bytes());
+        assert_eq!(slot[40..45], *b"newer");
+        assert_eq!(slot[45..100], [0; 55]);
+        assert_eq!(slot[100..103], *b"old");
+        assert_eq!(slot[103..160], [0; 57]);
     }
 }

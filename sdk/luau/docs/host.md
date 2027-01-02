@@ -28,6 +28,7 @@ All are plain tables; see `host.luau` for every field.
 | `Collision` | Corner `x`, `y`, `width`, `height`, `plane`, per-tile `flags`. |
 | `CacheLoc` / `CacheLocFilter` | An object the cache places on the map (`name`, tile, `plane`, size, `shape`, `rotation`, `actions`), and the filter for `Host.cache_locs`. |
 | `Loc` / `LocView` | A scene object with tile, `map_x`/`map_y` (its tile in its own view's map, which menu entries use), size, shape, `clickable` and `animation`, the sequence its model plays now (-1 none; how wizard statues and fires show their state); how an object id looks now (`name`, `actions`). |
+| `LocFilter` | The filter for `Host.locs`. |
 | `GroundItem` | An item on the ground. |
 | `Projectile` | Graphic `id`, endpoints, start/end `cycle`, current position. See [Projectiles](projectiles.md). |
 | `SpotAnim` | Graphic `id`, tile, `plane`, start. See [Spot animations](spot_anims.md). |
@@ -995,18 +996,18 @@ print(Host.client_cycle())
 
 Definition:
 ```luau
-Host.locs: (plane: number?) -> { Loc }?
+Host.locs: (plane: number?, filter: LocFilter?) -> { Loc }?
 ```
-Scene objects on a plane (default yours). `clickable` is the client's flag, which also makes the minimap draw a wall red: a clickable wall is a door, gate or curtain.
+Scene objects on a plane (default yours), or on all four with `all_planes` in the filter. `clickable` is the client's flag, which also makes the minimap draw a wall red: a clickable wall is a door, gate or curtain.
 
 Aboard a boat, the list also holds the objects of the sea and docks around it, on the player's plane of that map, with `view` set to that map (0). Their `x`, `y` and `scene_x`, `scene_y` are in that map, not the boat's, so distances to the player's tile mean nothing. Objects aboard other boats follow, with `view` set to that boat's map and `x`, `y` on the main map where the boat now is, while `map_x`, `map_y` stay in the boat's own map, as its menu entries name them. `view` is nil for objects of the player's own map.
 
+The filter keeps `clickable` objects, object `ids` and whole `names` (case-insensitive, colour tags in the object's name ignored); an object must match every field given. Filter here instead of in Luau: turning the objects into tables is most of a call's cost, about 1 ms per 1,000, and a filtered-out object is never turned into one.
+
 Example:
 ```luau
-for _, loc in ipairs(Host.locs() or {}) do
-	if loc.name == "Bank booth" then
-		print(loc.x, loc.y)
-	end
+for _, loc in ipairs(Host.locs(nil, { clickable = true, names = { "Bank booth" } }) or {}) do
+	print(loc.x, loc.y)
 end
 ```
 

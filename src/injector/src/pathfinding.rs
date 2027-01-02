@@ -6,7 +6,6 @@ use std::{
 
 use crate::collision::{Movement, WorldCollision, flag};
 
-const BLOCKS: u16 = Movement::BLOCKS;
 const STRAIGHT: u32 = 10;
 const DIAGONAL: u32 = 11;
 const DOOR_COST: u32 = 30;
@@ -61,63 +60,10 @@ pub(crate) fn straight_blocks(dx: i32, dy: i32) -> u16 {
         (_, dy) if dy < 0 => flag::WALL_NORTH,
         _ => flag::WALL_SOUTH,
     };
-    BLOCKS | wall as u16
+    Movement::BLOCKS | wall as u16
 }
 
 pub type Tile = (i32, i32);
-
-fn walkable(
-    world: &WorldCollision<Movement>,
-    plane: i32,
-    x: i32,
-    y: i32,
-    mask: u16,
-    doors: bool,
-) -> bool {
-    world
-        .flags(plane, x, y)
-        .is_some_and(|m| if doors { m.opened() } else { m }.0 & mask == 0)
-}
-
-pub fn can_step(
-    world: &WorldCollision<Movement>,
-    plane: i32,
-    x: i32,
-    y: i32,
-    dx: i32,
-    dy: i32,
-) -> bool {
-    can_step_with(world, plane, x, y, dx, dy, false)
-}
-
-fn can_step_with(
-    world: &WorldCollision<Movement>,
-    plane: i32,
-    x: i32,
-    y: i32,
-    dx: i32,
-    dy: i32,
-    doors: bool,
-) -> bool {
-    use flag::*;
-    let walkable = |x: i32, y: i32, mask: u16| walkable(world, plane, x, y, mask, doors);
-    let straight_x = |dx: i32| walkable(x + dx, y, straight_blocks(dx, 0));
-    let straight_y = |dy: i32| walkable(x, y + dy, straight_blocks(0, dy));
-    match (dx, dy) {
-        (0, 0) => true,
-        (dx, 0) => straight_x(dx),
-        (0, dy) => straight_y(dy),
-        (dx, dy) => {
-            let corner = match (dx < 0, dy < 0) {
-                (true, true) => WALL_NORTH | WALL_NORTH_EAST | WALL_EAST,
-                (false, true) => WALL_NORTH | WALL_NORTH_WEST | WALL_WEST,
-                (true, false) => WALL_SOUTH | WALL_SOUTH_EAST | WALL_EAST,
-                (false, false) => WALL_SOUTH | WALL_SOUTH_WEST | WALL_WEST,
-            };
-            walkable(x + dx, y + dy, BLOCKS | corner as u16) && straight_x(dx) && straight_y(dy)
-        }
-    }
-}
 
 fn key((x, y): Tile) -> u32 {
     ((x as u32) << 16) | (y as u32 & 0xffff)
@@ -140,7 +86,7 @@ pub enum PathError {
 }
 
 pub fn find_path(
-    world: &WorldCollision<Movement>,
+    world: &WorldCollision,
     plane: i32,
     from: Tile,
     to: Tile,
@@ -158,7 +104,7 @@ pub fn find_path(
 }
 
 pub fn find_path_with(
-    world: &WorldCollision<Movement>,
+    world: &WorldCollision,
     plane: i32,
     from: Tile,
     to: Tile,
@@ -166,8 +112,10 @@ pub fn find_path_with(
     doors: bool,
     closed: &crate::nav::Closed,
 ) -> Result<Vec<Tile>, PathError> {
+    let walked = |x: i32, y: i32| world.flags(plane, x, y);
+    let through = |x: i32, y: i32| Some(world.movement(plane, x, y)?.opened().flags());
     for t in [from, to] {
-        if !walkable(world, plane, t.0, t.1, BLOCKS, false) {
+        if walked(t.0, t.1).is_none_or(|f| f & flag::BLOCKED != 0) {
             return Err(PathError::Blocked(t));
         }
     }
@@ -197,10 +145,10 @@ pub fn find_path_with(
         }
         let (x, y) = tile(at);
         for (dx, dy) in DIRECTIONS {
-            let door = if can_step(world, plane, x, y, dx, dy) {
+            let door = if step_open(&walked, x, y, dx, dy) {
                 0
             } else if doors
-                && can_step_with(world, plane, x, y, dx, dy, true)
+                && step_open(&through, x, y, dx, dy)
                 && !crate::nav::step_closed(closed, (x, y, plane), dx, dy)
             {
                 DOOR_COST
@@ -526,13 +474,17 @@ mod tests {
 
     const BASE: i32 = 50 * 64;
 
-    fn empty() -> WorldCollision<Movement> {
-        let mut world = WorldCollision::<Movement>::default();
+    fn empty() -> WorldCollision {
+        let mut world = WorldCollision::default();
         world.add_square(region_id(50, 50));
         world
     }
 
-    fn square(rows: &[&str]) -> (WorldCollision<Movement>, i32, i32) {
+    fn can_step(world: &WorldCollision, x: i32, y: i32, dx: i32, dy: i32) -> bool {
+        step_open(&|x, y| world.flags(0, x, y), x, y, dx, dy)
+    }
+
+    fn square(rows: &[&str]) -> (WorldCollision, i32, i32) {
         let mut world = empty();
         for (row, line) in rows.iter().enumerate() {
             let y = (rows.len() - 1 - row) as i32;
@@ -554,7 +506,7 @@ mod tests {
         for w in path.windows(2) {
             let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
             assert!(
-                can_step(&world, 0, w[0].0, w[0].1, dx, dy),
+                can_step(&world, w[0].0, w[0].1, dx, dy),
                 "illegal step {w:?}"
             );
         }
@@ -564,16 +516,63 @@ mod tests {
     #[test]
     fn no_diagonal_through_a_corner() {
         let (world, bx, by) = square(&["#.", ".."]);
-        assert!(!can_step(&world, 0, bx, by, 1, 1));
-        assert!(can_step(&world, 0, bx, by, 1, 0));
+        assert!(!can_step(&world, bx, by, 1, 1));
+        assert!(can_step(&world, bx, by, 1, 0));
         let (world, bx, by) = square(&["#.", ".#"]);
-        assert!(!can_step(&world, 0, bx, by, 1, 1));
+        assert!(!can_step(&world, bx, by, 1, 1));
+    }
+
+    #[test]
+    fn a_step_is_stopped_only_by_the_walls_it_crosses() {
+        use flag::*;
+        let crossed = [
+            WALL_EAST,
+            WALL_WEST,
+            WALL_NORTH,
+            WALL_SOUTH,
+            WALL_NORTH | WALL_NORTH_EAST | WALL_EAST,
+            WALL_NORTH | WALL_NORTH_WEST | WALL_WEST,
+            WALL_SOUTH | WALL_SOUTH_EAST | WALL_EAST,
+            WALL_SOUTH | WALL_SOUTH_WEST | WALL_WEST,
+        ];
+        for ((dx, dy), crossed) in DIRECTIONS.into_iter().zip(crossed) {
+            for wall in (0..8).map(|bit| 1 << bit) {
+                let mut world = empty();
+                let (x, y) = (BASE + 5, BASE + 5);
+                world.add(0, x + dx, y + dy, wall);
+                let open = can_step(&world, x, y, dx, dy);
+                assert_eq!(open, crossed & wall == 0, "{dx}, {dy} past {wall:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_goes_through_a_door_only_when_asked_and_not_closed_off() {
+        let mut world = empty();
+        for y in 0..64 {
+            let (west, east) = if y == 9 {
+                (flag::DOOR_EAST, flag::DOOR_WEST)
+            } else {
+                (0, 0)
+            };
+            world.add(0, BASE + 5, BASE + y, flag::WALL_EAST | west);
+            world.add(0, BASE + 6, BASE + y, flag::WALL_WEST | east);
+        }
+        let (from, to) = ((BASE + 5, BASE + 5), (BASE + 6, BASE + 5));
+        let path = |doors: bool, closed: &crate::nav::Closed| {
+            find_path_with(&world, 0, from, to, 10_000, doors, closed)
+        };
+        let door = (BASE + 5, BASE + 9);
+        assert_eq!(path(false, &Default::default()), Err(PathError::NoPath));
+        assert!(path(true, &Default::default()).unwrap().contains(&door));
+        let closed = crate::nav::Closed::from_iter([((door.0, door.1, 0), (1, 0))]);
+        assert_eq!(path(true, &closed), Err(PathError::NoPath));
     }
 
     #[test]
     fn missing_squares_block() {
         let (world, bx, by) = square(&["."]);
-        assert!(!can_step(&world, 0, bx, by, -1, 0));
+        assert!(!can_step(&world, bx, by, -1, 0));
         assert_eq!(
             find_path(&world, 0, (bx, by), (bx - 5, by), 1000),
             Err(PathError::Blocked((bx - 5, by)))
@@ -760,9 +759,9 @@ mod tests {
         world.add(0, BASE, BASE, flag::WALL_EAST);
         world.add(0, BASE + 1, BASE, flag::WALL_WEST);
         let (bx, by) = (BASE, BASE);
-        assert!(!can_step(&world, 0, bx, by, 1, 0));
-        assert!(!can_step(&world, 0, bx + 1, by, -1, 0));
-        assert!(can_step(&world, 0, bx, by, 0, 1));
+        assert!(!can_step(&world, bx, by, 1, 0));
+        assert!(!can_step(&world, bx + 1, by, -1, 0));
+        assert!(can_step(&world, bx, by, 0, 1));
         let path = find_path(&world, 0, (bx, by), (bx + 1, by), 1000).unwrap();
         assert_eq!(path.len(), 4, "{path:?}");
     }

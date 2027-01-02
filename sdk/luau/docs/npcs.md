@@ -131,6 +131,22 @@ Example:
 local npc = Npcs.nearest("Man", assert(Walker.position()))
 ```
 
+## Npcs.nearest_with
+
+Definition:
+
+```luau
+function Npcs.nearest_with(option: string, from: Tile, range: number?): Npc?
+```
+
+The NPC closest to `from`, at most `range` tiles away (default any), whose menu offers `option` (`Npcs.options`), or nil. It asks the nearest NPC first and stops at the first that offers it.
+
+Example:
+
+```luau
+local trader = Npcs.nearest_with("Trade", assert(Walker.position()), 10)
+```
+
 ## Npcs.refresh
 
 Definition:

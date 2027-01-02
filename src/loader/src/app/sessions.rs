@@ -13,10 +13,7 @@ impl LoaderApp {
         act: fn(&mut Self, u64),
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |app, _: &ClickEvent, _, cx| {
-            act(app, id);
-            cx.notify();
-        })
+        on_click(cx, move |app| act(app, id))
     }
 
     pub(super) fn render_session_billing(&self, run: &Run, store: &StoreRun, rate: f64) -> Div {

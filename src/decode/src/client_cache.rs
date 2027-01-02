@@ -83,7 +83,7 @@ fn folder(pid: u32) -> Result<PathBuf, String> {
     ))
 }
 
-fn handles_of(pid: u32) -> Result<Vec<usize>, String> {
+pub fn handles_of(pid: u32) -> Result<Vec<usize>, String> {
     let mut words = vec![0usize; FIRST_LIST_WORDS];
     loop {
         let mut needed = 0;

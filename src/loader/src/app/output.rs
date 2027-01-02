@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::*;
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 
 const TEXT_MARGIN: Pixels = px(4.0);
 const PANEL_MARGIN_X: Pixels = px(8.0);
@@ -610,10 +610,7 @@ fn collapse_button(collapsed: bool, cx: &mut Context<LoaderApp>) -> Stateful<Div
         .px(theme::BUTTON_PADDING)
         .text_color(theme::FG)
         .tooltip(widgets::tooltip(hint))
-        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-            app.collapse_log(!collapsed);
-            cx.notify();
-        }))
+        .on_click(on_click(cx, move |app| app.collapse_log(!collapsed)))
         .child(widgets::icon(icon))
 }
 
@@ -638,19 +635,6 @@ impl Default for Ui {
             slides: std::array::from_fn(|_| widgets::Slide::new(widgets::SLIDE_LENGTH)),
             view: LogView::default(),
         }
-    }
-}
-
-fn pick_log_tab(
-    app: gpui_kit::WeakEntity<LoaderApp>,
-    tab: LogTab,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    move |_, cx| {
-        app.update(cx, |app, cx| {
-            app.log_tab = tab;
-            cx.notify();
-        })
-        .ok();
     }
 }
 
@@ -705,25 +689,15 @@ impl LoaderApp {
                 line.tone,
             )
         });
-        let app = cx.entity().downgrade();
-        let mut choices = vec![widgets::Choice::new(
-            "Loader",
-            tab == LogTab::Loader,
-            pick_log_tab(app.clone(), LogTab::Loader),
-        )];
+        let choice = |label: String, value: LogTab| {
+            pick(cx, label, tab == value, move |app| app.log_tab = value)
+        };
+        let mut choices = vec![choice("Loader".into(), LogTab::Loader)];
         if let Some((id, run_title)) = shown_run {
-            choices.push(widgets::Choice::new(
-                run_title,
-                tab == LogTab::Run(id),
-                pick_log_tab(app.clone(), LogTab::Run(id)),
-            ));
+            choices.push(choice(run_title, LogTab::Run(id)));
         }
         if let Some(pid) = agent {
-            choices.push(widgets::Choice::new(
-                "Agent",
-                tab == LogTab::Agent(pid),
-                pick_log_tab(app.clone(), LogTab::Agent(pid)),
-            ));
+            choices.push(choice("Agent".into(), LogTab::Agent(pid)));
         }
         let picker = match choices.len() {
             2.. => div()
@@ -732,7 +706,7 @@ impl LoaderApp {
                 .max_w(relative(0.5))
                 .overflow_hidden()
                 .text_color(theme::COMMENT)
-                .child(widgets::combo("log-line-tab", title, choices)),
+                .child(fields::select("log-line-tab", title, choices, true, None)),
             _ => div().flex_none().text_color(theme::COMMENT).child(title),
         };
         div()
@@ -761,10 +735,7 @@ impl LoaderApp {
                 id,
                 label,
                 current == value,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.log_tab = value;
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.log_tab = value),
             )
         };
         let current = self.log_tab;
@@ -830,15 +801,9 @@ impl LoaderApp {
         let filter = if let LogTab::Run(_) | LogTab::Agent(_) = tab {
             let log = self.log_ref(tab);
             let current = log.filter;
-            let app = cx.entity().downgrade();
             let choice = |label: String, value: Option<usize>| {
-                let app = app.clone();
-                widgets::Choice::new(label, current == value, move |_, cx| {
-                    app.update(cx, |app, cx| {
-                        app.log_of(tab).set_filter(value);
-                        cx.notify();
-                    })
-                    .ok();
+                pick(cx, label, current == value, move |app| {
+                    app.log_of(tab).set_filter(value)
                 })
             };
             let choices = std::iter::once(choice("All".to_owned(), None))
@@ -850,7 +815,7 @@ impl LoaderApp {
                 )
                 .collect();
             let text = current.map_or("All".to_owned(), |index| log.tags[index].clone());
-            Some(widgets::combo("log-tag", text, choices).into_any_element())
+            Some(fields::select("log-tag", text, choices, true, None).into_any_element())
         } else {
             None
         };
@@ -887,7 +852,7 @@ impl LoaderApp {
             window,
             cx,
             move |app, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(app.log_of(tab).text.clone()));
+                cx.write_to_clipboard(ClipboardItem::new_string(app.log_of(tab).shown_text()));
             },
         );
         let save = self.render_log_slide(
@@ -895,7 +860,7 @@ impl LoaderApp {
             window,
             cx,
             move |app, _, cx| {
-                let text = app.log_of(tab).text.clone();
+                let text = app.log_of(tab).shown_text();
                 app.save_text("output", "output.txt", text, cx);
             },
         );
@@ -1264,14 +1229,14 @@ mod tests {
         assert_eq!(log.tags, ["Bank", "Walk", "1:2:3"]);
         log.set_filter(Some(0));
         log.set_stamps(false);
-        assert_eq!(log.text, "[Bank]: open\n[Bank]: no stamp");
+        assert_eq!(log.shown_text(), "[Bank]: open\n[Bank]: no stamp");
         log.set_filter(None);
         assert_eq!(
-            log.text,
+            log.shown_text(),
             "[Bank]: open\n[Walk]: far\n[Bank]: no stamp\n[1:2:3]: not a stamp"
         );
         log.set_stamps(true);
-        assert!(log.text.starts_with("[01:02:03:004][Bank]: open\n"));
+        assert!(log.shown_text().starts_with("[01:02:03:004][Bank]: open\n"));
     }
 
     #[test]

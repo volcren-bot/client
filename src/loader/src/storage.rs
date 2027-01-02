@@ -89,16 +89,10 @@ impl Drop for Storage {
 }
 
 fn write(path: &std::path::Path, values: &HashMap<String, String>) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
     let Ok(text) = ron::ser::to_string_pretty(values, ron::ser::PrettyConfig::default()) else {
         return;
     };
-    let partial = path.with_extension("ron.partial");
-    if std::fs::write(&partial, text).is_ok() {
-        std::fs::rename(&partial, path).ok();
-    }
+    injector::files::write_atomic(path, text.as_bytes()).ok();
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ Make.QUERY = "Enter amount"
 Make.HOVER_TIMEOUT = 600
 Make.SELECT_TIMEOUT = 1500
 ```
-The interface (same as [Skillmulti](skillmulti.md)), the quantity button components, the chat query "X" opens, and the hover and select timeouts in milliseconds.
+The interface, the quantity button components, the chat query "X" opens, and the hover and select timeouts in milliseconds.
 
 ## Types
 

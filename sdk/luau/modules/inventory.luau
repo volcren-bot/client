@@ -140,6 +140,20 @@ function Inventory.wait_slot_locked(slot: number, locked: boolean, timeout_ms: n
 	end, timeout_ms or SELECT_TIMEOUT_MS, POLL_MS)
 end
 
+function Inventory.lock_slot(shown: Inv.Inv, slot: number, locked: boolean): boolean
+	local slots = Inventory.locked_slots()
+	if slots == nil then
+		return false
+	end
+	if (slots[slot] == true) == locked then
+		return true
+	end
+	if not shown.interact_slot(slot, if locked then "Lock-slot" else "Unlock-slot") then
+		return false
+	end
+	return Inventory.wait_slot_locked(slot, locked)
+end
+
 function Inventory.is_full(): boolean
 	local free = Inventory.free_slots()
 	return free ~= nil and free == 0

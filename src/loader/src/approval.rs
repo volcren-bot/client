@@ -155,8 +155,7 @@ fn set_allowed(path: &Path, username: &str, on: bool) -> Result<(), String> {
         allowed.usernames.remove(username);
     }
     let bytes = serde_json::to_vec(&allowed).map_err(|e| e.to_string())?;
-    crate::paths::write_atomic(path, &bytes)
-        .map_err(|e| format!("Couldn't write {}: {e}", path.display()))
+    injector::files::write_atomic(path, &bytes).map_err(|e| format!("Couldn't write {e}"))
 }
 
 struct Approval {

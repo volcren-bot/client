@@ -121,7 +121,7 @@ fn pinned_for(api: &Api, bundled: &Path, quote: &Quote) -> Result<Pinned, String
     }
 }
 
-fn joined<T>(handle: ScopedJoinHandle<'_, T>) -> T {
+pub fn joined<T>(handle: ScopedJoinHandle<'_, T>) -> T {
     handle
         .join()
         .unwrap_or_else(|payload| panic::resume_unwind(payload))

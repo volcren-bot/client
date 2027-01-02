@@ -40,7 +40,7 @@ pub use strip::{
 };
 pub use typing::{on_char, on_key};
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use game::Game;
 use panel::Panel;
@@ -52,7 +52,7 @@ enum Picture<'a> {
     Game(i32),
 }
 
-trait Plugin {
+trait Plugin: Send + Sync {
     fn name(&self) -> &str;
     fn icon(&self) -> Picture<'_>;
     fn update(&self, _game: &Game) {}
@@ -63,7 +63,7 @@ trait Plugin {
     fn draw(&self, panel: &mut Panel);
 }
 
-fn built_in() -> Vec<Arc<dyn Plugin>> {
+static BUILT_IN: LazyLock<Vec<Arc<dyn Plugin>>> = LazyLock::new(|| {
     vec![
         Arc::new(volcren::Volcren),
         Arc::new(account::AccountSettings),
@@ -73,4 +73,4 @@ fn built_in() -> Vec<Arc<dyn Plugin>> {
         #[cfg(feature = "control-gallery")]
         Arc::new(gallery::Gallery),
     ]
-}
+});

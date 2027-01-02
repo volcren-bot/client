@@ -1,37 +1,12 @@
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorldSelect {
-    pub switcher: u32,
-    pub current_world: u32,
-    pub master_count: u32,
-    pub master_worlds: u32,
-    pub open: u32,
-    pub list: u32,
-    pub state: u32,
-    pub layout: u32,
-    pub selected: u32,
-    pub hovered: u32,
-    pub page: u32,
-    pub compact: u32,
-    pub list_rect: u32,
-    pub row_offset: u32,
-    pub row_height: u32,
-    pub rows: u32,
-    pub columns: u32,
-    pub compact_columns: u32,
-    pub previous: u32,
-    pub next: u32,
-    pub world: WorldFields,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorldFields {
-    pub id: u32,
-    pub types: u32,
-    pub players: u32,
-    pub activity: u32,
-    pub location: u32,
+struct WorldFields {
+    id: u32,
+    types: u32,
+    players: u32,
+    activity: u32,
+    location: u32,
 }
 
 const FLAG_SPRITES: &str = "sl_flags";
@@ -613,7 +588,7 @@ fn world_box(pe: &Pe, function: u32) -> Option<WorldFields> {
     })
 }
 
-pub fn find_world_select(pe: &Pe, client: u32) -> Result<WorldSelect, ScanError> {
+pub fn find_world_select(pe: &Pe, client: u32) -> Result<WorldSelectLayout, ScanError> {
     let opener = opener(pe, client)?;
     let methods = switcher_methods(pe, opener.switcher);
     let dispatch = dispatch(pe, &methods)?;
@@ -629,7 +604,7 @@ pub fn find_world_select(pe: &Pe, client: u32) -> Result<WorldSelect, ScanError>
     );
     let (previous, next) = arrows(pe, &parts, &state.hit)?;
     let header = header(pe, &parts)?;
-    Ok(WorldSelect {
+    Ok(WorldSelectLayout {
         switcher: opener.switcher,
         current_world: opener.current_world,
         master_count: header.master_count,
@@ -650,7 +625,12 @@ pub fn find_world_select(pe: &Pe, client: u32) -> Result<WorldSelect, ScanError>
         compact_columns: state.hit.compact_columns,
         previous,
         next,
-        world: header.world,
+        id: header.world.id,
+        types: header.world.types,
+        players: header.world.players,
+        activity: header.world.activity,
+        location: header.world.location,
+        reserved: 0,
     })
 }
 
@@ -669,7 +649,7 @@ mod tests {
             let found = find_world_select(pe, client);
             assert_eq!(
                 found,
-                Ok(WorldSelect {
+                Ok(WorldSelectLayout {
                     switcher: 0x1c21a68,
                     current_world: 0x32fc,
                     master_count: 0x15a7a38,
@@ -690,13 +670,12 @@ mod tests {
                     compact_columns: 0xf0,
                     previous: 0x40,
                     next: 0x50,
-                    world: WorldFields {
-                        id: 0,
-                        types: 4,
-                        players: 8,
-                        activity: 0x28,
-                        location: 0x40,
-                    },
+                    id: 0,
+                    types: 4,
+                    players: 8,
+                    activity: 0x28,
+                    location: 0x40,
+                    reserved: 0,
                 })
             );
         });

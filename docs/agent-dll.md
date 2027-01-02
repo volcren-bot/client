@@ -50,7 +50,7 @@ Our own entries in the game's popout strip. The game's XP Tracker, Loot Tools an
 
 The VOLCREN plugin (`plugins/volcren.rs`) holds all our tools as tabs. **To add a tab:** write its `draw` in `plugins/<name>.rs`, draw `assets/<name>.svg` in a 14x14 view box, run `tools/plugin_icon.py 16` on it and add it to `PAGES`.
 
-**To add a separate entry to the strip:** draw a 28x28 `assets/<name>.svg`, run `tools/plugin_icon.py 30` on it (`Picture::Own`; `Picture::Game` takes the icon of a game entry from the client's cache instead, so we host no game art), implement `Plugin` in `plugins/<name>.rs` and add it to `built_in`, whose order is the order in the strip. Plugins from disk follow them ([plugins.md](plugins.md)); `plugins/external.rs` draws those.
+**To add a separate entry to the strip:** draw a 28x28 `assets/<name>.svg`, run `tools/plugin_icon.py 30` on it (`Picture::Own`; `Picture::Game` takes the icon of a game entry from the client's cache instead, so we host no game art), implement `Plugin` in `plugins/<name>.rs` and add it to `BUILT_IN`, whose order is the order in the strip. Plugins from disk follow them ([plugins.md](plugins.md)); `plugins/external.rs` draws those.
 
 - `draw` describes the whole panel each time. While a panel is open the framework calls it every `REFRESH_INTERVAL_MS` and compares the result with what is on screen, so a plugin just draws its current state and never asks for a redraw. When only texts differ, just those texts are set in place (`Code::text_changes`). Any other difference recreates every component, which makes what is under the mouse flash, so nothing that changes with time alone may change anything but a text. Keep it cheap: it runs on the game thread.
 - Each control takes the closure to run when it is used, so it needs no id. A closure runs on the game thread and gets the new value; the plugin stores it, and the next `draw` shows it, on the control and on any label that reads it.
@@ -162,4 +162,4 @@ The agent writes its own lines to the `AGENT_LOG_<pid>` ring instead of a consol
 ## Gotchas
 
 - A panic in a hook kills the client: wrap hook bodies in `catch_unwind`.
-- Save and restore OpenGL state around overlay drawing (`graphics::restore_state`).
+- Save and restore OpenGL state around overlay drawing (`graphics::keeping_state`).

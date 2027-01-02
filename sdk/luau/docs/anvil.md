@@ -118,21 +118,6 @@ local s = Anvil.find("Iron platebody")
 print(s and s.label)
 ```
 
-## Anvil.can_smith
-
-Definition:
-```luau
-function Anvil.can_smith(items: Item | { Item }): boolean
-```
-Whether the window offers one of `items` and both the level and the bars allow it.
-
-Example:
-```luau
-local Anvil = require("@volcren/anvil")
-
-print(Anvil.can_smith("Iron platebody"))
-```
-
 ## Anvil.buttons
 
 Definition:

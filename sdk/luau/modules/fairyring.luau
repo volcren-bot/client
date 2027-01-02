@@ -6,7 +6,6 @@ type Loc = Host.Loc
 type Tile = { x: number, y: number, plane: number? }
 local Biometrics = require("@volcren/biometrics")
 local Diaries = require("@volcren/diaries")
-local Geometry = require("@volcren/geometry")
 local Inventory = require("@volcren/inventory")
 local Item = require("@volcren/item")
 type Item = Item.Item
@@ -21,8 +20,6 @@ local Toplevel = require("@volcren/toplevel")
 local Walker = require("@volcren/walker")
 local Widgets = require("@volcren/widgets")
 local Wornitems = require("@volcren/wornitems")
-
-local Box = Geometry.Box
 
 local function varbit(id: number): number
 	return (Host.varbit(id)) or 0
@@ -380,14 +377,7 @@ function Dial.close_button(): Widget?
 end
 
 function Dial.close(key_probability: number?): boolean
-	if not Dial.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Dial.GROUP,
-		Dial.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Dial.GROUP, Dial.close_button, Toplevel.escape_chance(key_probability))
 end
 
 export type Destination = {
@@ -474,25 +464,22 @@ function TravelLog.find(text: string): Destination?
 end
 
 function TravelLog.scroll_to(text: string): Destination?
-	local last: number? = nil
-	for _ = 1, TravelLog.MAX_SCROLLS do
-		local d = TravelLog.find(text)
-		local view = widget(TravelLog.GROUP, TravelLog.LIST)
-		if d == nil or view == nil then
-			return nil
-		end
-		if d.visible then
-			return d
-		end
-		if last == d.row.y then
-			return nil
-		end
-		last = d.row.y
-		local down = d.row.y > view.y
-		Mouse.scroll(Random.int(1, 3), down, Box.from_area(view))
-		Random.sleep(80, 250)
-	end
-	return nil
+	return Widgets.scroll_to({
+		view = function(): Widget?
+			return widget(TravelLog.GROUP, TravelLog.LIST)
+		end,
+		find = function(): Destination?
+			return TravelLog.find(text)
+		end,
+		area = function(found: Destination): Widget
+			return found.row
+		end,
+		notches = function(): number
+			return Random.int(1, 3)
+		end,
+		pause = { 80, 250 },
+		tries = TravelLog.MAX_SCROLLS,
+	})
 end
 
 function TravelLog.select(text: string): boolean

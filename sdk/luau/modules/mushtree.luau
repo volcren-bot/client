@@ -88,14 +88,7 @@ end
 
 function Mushtree.names(): { string }?
 	local all = Mushtree.destinations()
-	if all == nil then
-		return nil
-	end
-	local names: { string } = {}
-	for _, d in ipairs(all) do
-		table.insert(names, d.name)
-	end
-	return names
+	return if all then Widgets.names(all) else nil
 end
 
 function Mushtree.find(name: string): Destination?
@@ -106,12 +99,6 @@ function Mushtree.find(name: string): Destination?
 	return Widgets.find_by_name(all, name, function(d: Destination): string?
 		return d.name
 	end)
-end
-
-local function gone(): boolean
-	return Widgets.wait_for(function()
-		return not Mushtree.is_open()
-	end, Mushtree.CONFIRM_TIMEOUT_MS, Mushtree.POLL_MS)
 end
 
 function Mushtree.select(tree: Tree, key_probability: number?): string?
@@ -125,7 +112,7 @@ function Mushtree.select(tree: Tree, key_probability: number?): string?
 		else Biometrics.random_double(Mushtree.KEY_CHANCE)
 	if d.number >= 1 and d.number <= Mushtree.MAX_TREES and Random.chance(probability) then
 		Keyboard.key_press(Keyboard.keys.NUM_0 + d.number)
-		if gone() then
+		if Widgets.wait_gone(Mushtree.is_open, Mushtree.CONFIRM_TIMEOUT_MS, Mushtree.POLL_MS) then
 			return "key"
 		end
 		Log.log("Mushtree", `key {d.number} to {d.name} left the list open`)
@@ -139,7 +126,7 @@ function Mushtree.select(tree: Tree, key_probability: number?): string?
 		d = refreshed
 	end
 	Mouse.click(d.panel)
-	if gone() then
+	if Widgets.wait_gone(Mushtree.is_open, Mushtree.CONFIRM_TIMEOUT_MS, Mushtree.POLL_MS) then
 		return "click"
 	end
 	Log.log("Mushtree", `clicking {d.name} left the list open`)
@@ -151,11 +138,7 @@ function Mushtree.close_button(): Widget?
 end
 
 function Mushtree.close(key_probability: number?): boolean
-	return Toplevel.close(
-		Mushtree.GROUP,
-		Mushtree.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Mushtree.GROUP, Mushtree.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Mushtree.nearest(): Loc?

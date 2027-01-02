@@ -1,31 +1,15 @@
 --!strict
 local Host = require("@volcren/host")
-type Widget = Host.Widget
 type Loc = Host.Loc
-local Chat = require("@volcren/chat")
-local Mouse = require("@volcren/mouse")
+local ListMenu = require("@volcren/list_menu")
 local Objects = require("@volcren/objects")
 local Player = require("@volcren/player")
 local Random = require("@volcren/random")
-local Toplevel = require("@volcren/toplevel")
 local Walker = require("@volcren/walker")
 local Widgets = require("@volcren/widgets")
 
 local Obelisk = {}
 
-export type List = {
-	group: number,
-	title: number,
-	title_index: number,
-	list: number,
-	close: number,
-	close_index: number?,
-}
-
-Obelisk.LISTS = {
-	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
-	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
-} :: { List }
 Obelisk.TITLE_TEXT = "Select Obelisk destination"
 Obelisk.OBJECT = "Obelisk"
 Obelisk.SET = "Set Destination"
@@ -63,10 +47,15 @@ Obelisk.Level = table.freeze({
 	Level50: "Level 50 Wilderness",
 }
 
-export type Destination = {
-	name: string,
-	row: Widget,
-}
+export type Destination = ListMenu.Destination
+
+local menu = ListMenu.new(function(title: string): boolean
+	return title == Obelisk.TITLE_TEXT
+end)
+
+Obelisk.is_open = menu.is_open
+Obelisk.destinations = menu.destinations
+Obelisk.close = menu.close
 
 function Obelisk.stones(): { Loc }
 	local here = Player.position()
@@ -85,23 +74,6 @@ function Obelisk.stones(): { Loc }
 	return found
 end
 
-local function open_list(): List?
-	for _, list in ipairs(Obelisk.LISTS) do
-		if Toplevel.is_open(list.group) then
-			for _, child in ipairs(Host.widget_children(list.group, list.title) or {}) do
-				if child.index == list.title_index and child.text == Obelisk.TITLE_TEXT then
-					return list
-				end
-			end
-		end
-	end
-	return nil
-end
-
-function Obelisk.is_open(): boolean
-	return open_list() ~= nil
-end
-
 function Obelisk.open(): boolean
 	if Obelisk.is_open() then
 		return true
@@ -117,47 +89,13 @@ function Obelisk.open(): boolean
 	return true
 end
 
-function Obelisk.destinations(): { Destination }?
-	local list = open_list()
-	if list == nil then
-		return nil
-	end
-	local found: { Destination } = {}
-	for _, row in ipairs(Host.widget_children(list.group, list.list) or {}) do
-		if row.kind == 4 and not row.hidden and row.text ~= nil then
-			local name = string.match(Chat.clean(row.text), "^%w+:%s*(.+)$")
-			if name ~= nil then
-				table.insert(found, { name = name, row = row })
-			end
-		end
-	end
-	return found
-end
-
 function Obelisk.select(level: Level): boolean
 	for _, d in ipairs(Obelisk.destinations() or {}) do
 		if string.lower(d.name) == string.lower(level) then
-			Mouse.click(d.row)
-			return Widgets.wait_for(function()
-				return not Obelisk.is_open()
-			end, Obelisk.CLOSE_TIMEOUT_MS, Obelisk.POLL_MS)
+			return ListMenu.click(menu, d, Obelisk.CLOSE_TIMEOUT_MS)
 		end
 	end
 	return false
-end
-
-function Obelisk.close(): boolean
-	local list = open_list()
-	if list == nil then
-		return true
-	end
-	return Toplevel.close(list.group, function(): Widget?
-		if list.close_index == nil then
-			local button = Host.widget(list.group, list.close)
-			return if button ~= nil and not button.hidden then button else nil
-		end
-		return Widgets.shown_child(list.group, list.close, list.close_index)
-	end)
 end
 
 function Obelisk.on_grid(): boolean

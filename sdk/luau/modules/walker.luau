@@ -1319,8 +1319,8 @@ local function loc_key(l: NavLoc): string
 end
 
 local function live_loc(target: NavLoc): Host.Loc?
-	for _, loc in ipairs(Host.locs(target.plane) or {}) do
-		if loc.id == target.id and loc.x == target.x and loc.y == target.y then
+	for _, loc in ipairs(Host.locs(target.plane, { ids = { target.id } }) or {}) do
+		if loc.x == target.x and loc.y == target.y then
 			return loc
 		end
 	end

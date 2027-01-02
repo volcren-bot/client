@@ -129,10 +129,7 @@ impl LoaderApp {
                 label,
                 button_width,
                 idle,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.change_plugins(pid, action.clone());
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.change_plugins(pid, action.clone())),
             )
         };
         let install = |label| {
@@ -199,10 +196,7 @@ impl LoaderApp {
                 label,
                 width,
                 enabled,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.change_plugins(pid, action(ids.clone()));
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.change_plugins(pid, action(ids.clone()))),
             )
         };
         div().flex().child(

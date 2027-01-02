@@ -69,8 +69,6 @@ pub struct StoreScript {
     #[serde(default)]
     pub updated_at: Option<String>,
     #[serde(default)]
-    pub cover_url: Option<String>,
-    #[serde(default)]
     pub can_access: bool,
     #[serde(default)]
     pub author: String,
@@ -95,13 +93,6 @@ pub struct ScriptManifest {
 pub struct ScriptContent {
     #[serde(default)]
     pub content: String,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Redeemed {
-    pub script_id: String,
-    #[serde(default)]
-    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -135,15 +126,9 @@ impl Message {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct MessageReply {
-    pub id: i64,
     pub from_team: bool,
     pub body: String,
     pub created_at: String,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct MessageReplied {
-    pub id: i64,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
@@ -158,12 +143,6 @@ pub struct Messages {
 pub struct MessagesRead {
     #[serde(default)]
     pub read: u32,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Removed {
-    #[serde(default)]
-    pub removed: bool,
 }
 
 pub fn normalize_share_code(input: &str) -> Option<String> {
@@ -403,11 +382,6 @@ pub struct Report {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Scored {
     pub score: u8,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Reported {
-    pub report_id: String,
 }
 
 pub fn end_reason_message(reason: Option<&str>) -> &'static str {

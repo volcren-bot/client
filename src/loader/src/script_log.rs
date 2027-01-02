@@ -155,10 +155,6 @@ impl Default for Inspector {
 }
 
 impl Inspector {
-    pub fn kept(&self) -> usize {
-        self.rows.len()
-    }
-
     pub fn finish_names(&mut self, result: Result<Names, String>) {
         self.loading_names = false;
         match result {
@@ -237,50 +233,37 @@ impl Inspector {
             }
         }
     }
+}
 
-    pub fn visible(&self) -> View<'_, Row, bool> {
+impl Rows for Inspector {
+    type Row = Row;
+    type Key = bool;
+
+    fn log(&self) -> &Log<Row> {
+        &self.rows
+    }
+
+    fn visible(&self) -> View<'_, Row, bool> {
         let triggers = self.triggers;
         self.shown.view(&self.rows, triggers, |row| {
             triggers || row.script_id().is_some()
         })
     }
-}
 
-impl Rows for Inspector {
-    fn end(&self) -> u64 {
-        self.rows.end()
+    fn line(&self, row: &Row) -> String {
+        row.line(&self.names)
     }
 
-    fn shown_text(&self) -> String {
-        let visible = self.visible();
-        (0..visible.len())
-            .map(|index| visible[index].line(&self.names))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn write_pipe(&mut self) -> Result<(), String> {
-        let Some(next) = self.pipe.as_ref().map(|pipe| pipe.next) else {
-            return Ok(());
-        };
-        let rows: Vec<(u64, &Row)> = self.rows.since(next).collect();
-        let mut lines = Vec::new();
-        let mut piped = next;
-        for (at, &(number, row)) in rows.iter().enumerate() {
-            let over = row.duration_us.is_some()
-                || rows[at + 1..]
-                    .iter()
-                    .any(|(_, later)| later.run.depth <= row.run.depth);
-            if !over {
-                break;
-            }
-            lines.push(row.line(&self.names));
-            piped = number + 1;
-        }
-        if let Some(pipe) = &mut self.pipe {
-            pipe.next = piped;
-        }
-        crate::pipe::write(&mut self.pipe, lines)
+    fn finished(&self, rows: &[(u64, &Row)]) -> usize {
+        rows.iter()
+            .enumerate()
+            .take_while(|&(at, (_, row))| {
+                row.duration_us.is_some()
+                    || rows[at + 1..]
+                        .iter()
+                        .any(|(_, later)| later.run.depth <= row.run.depth)
+            })
+            .count()
     }
 
     fn pipe(&mut self) -> &mut Option<Pipe> {
@@ -466,7 +449,7 @@ mod tests {
         };
         inspector.start(32);
         inspector.finish(32, now, poll(vec![script(0, 9)], 0));
-        inspector.pipe = Some(Pipe::open(path.clone(), inspector.end()).unwrap());
+        inspector.pipe = Some(Pipe::open(path.clone(), inspector.log().end()).unwrap());
         let (parent, child) = (run(1, 76, 0, &["1"], 1), run(2, 12, 1, &["5"], 1));
         inspector.start(32);
         inspector.finish(32, now, poll(vec![parent.clone(), child], 0));

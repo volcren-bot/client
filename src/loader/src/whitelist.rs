@@ -3,9 +3,8 @@ use std::rc::Rc;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AnchoredPositionMode, AnyElement, App, Div, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Size, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, point, prelude::FluentBuilder, px,
+    AnyElement, App, Div, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Size,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use injector::http;
 
@@ -14,7 +13,6 @@ use crate::ui::{theme, widgets};
 
 const ACTIONS_WIDTH: Pixels = px(90.0);
 const INPUT_WIDTH: Pixels = px(300.0);
-const DIALOG_PADDING: Pixels = px(8.0);
 const PLUGIN_HOSTS: [&str; 2] = ["togcrowdsourcing.com", "www.togcrowdsourcing.com"];
 const MAX_USER_ENTRIES: usize = 200;
 
@@ -287,69 +285,20 @@ fn render_dialog(
     viewport: Size<Pixels>,
     on_click: OnClick,
 ) -> AnyElement {
-    let (save, cancel, escape) = (on_click.clone(), on_click.clone(), on_click);
-    let card = div()
-        .id("whitelist-dialog")
-        .occlude()
-        .flex()
-        .flex_col()
-        .gap(theme::LINE_GAP)
-        .w(INPUT_WIDTH + DIALOG_PADDING * 2.0)
-        .p(DIALOG_PADDING)
-        .bg(theme::BG_FLOAT)
-        .border_1()
-        .border_color(theme::BORDER)
-        .child(widgets::heading("Add URL"))
-        .child(widgets::separator())
+    let fields = div()
         .child("A host or URL scripts and plugins may send requests to. Use *.example.com for every subdomain.")
-        .child(Input::new(input).small().w(INPUT_WIDTH))
-        .when_some(draft.error.clone(), |this, error| {
-            this.child(widgets::error(error))
-        })
-        .child(
-            div()
-                .pt(px(6.0))
-                .flex()
-                .justify_end()
-                .gap(theme::ITEM_GAP)
-                .child(widgets::button(
-                    "whitelist-cancel",
-                    "Cancel",
-                    true,
-                    move |_, window, cx| cancel(Click::Cancel, window, cx),
-                ))
-                .child(widgets::button(
-                    "whitelist-save",
-                    "Save",
-                    true,
-                    move |_, window, cx| save(Click::Save, window, cx),
-                )),
-        );
-    deferred(
-        anchored()
-            .position(point(px(0.0), px(0.0)))
-            .position_mode(AnchoredPositionMode::Window)
-            .child(
-                div()
-                    .id("whitelist-backdrop")
-                    .occlude()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme::alpha(theme::BG_DARK, 0.5))
-                    .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            escape(Click::Cancel, window, cx);
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(card),
-            ),
+        .child(Input::new(input).small().w(INPUT_WIDTH));
+    widgets::form_dialog(
+        "whitelist",
+        "Add URL",
+        INPUT_WIDTH,
+        fields,
+        draft.error.as_deref(),
+        viewport,
+        move |save, window, cx| {
+            on_click(if save { Click::Save } else { Click::Cancel }, window, cx)
+        },
     )
-    .with_priority(1)
-    .into_any_element()
 }
 
 #[cfg(test)]

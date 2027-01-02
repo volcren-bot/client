@@ -3868,13 +3868,18 @@ function Transports.whistle(choice: Choice): (boolean, boolean?)
 	return wait_to_land(t.name, to, Transports.ITEM_TIMEOUT_MS), nil
 end
 
-function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option: string): boolean
+local function climb_row(from: Host.NavTile, to: Host.NavTile, option: string): Transport?
 	local t: Transport? = nil
 	for _, row in ipairs(gated().by_ends[`{from.x},{from.y},{from.plane}>{to.x},{to.y},{to.plane}`] or {}) do
 		if string.sub(row.menu, 1, #option + 1) == `{option} ` then
 			t = row
 		end
 	end
+	return t
+end
+
+function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option: string): boolean
+	local t = climb_row(from, to, option)
 	if t == nil then
 		return true
 	end
@@ -3907,12 +3912,7 @@ function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option:
 end
 
 function Transports.buy_for_climb(from: Host.NavTile, to: Host.NavTile, option: string): boolean
-	local t: Transport? = nil
-	for _, row in ipairs(gated().by_ends[`{from.x},{from.y},{from.plane}>{to.x},{to.y},{to.plane}`] or {}) do
-		if string.sub(row.menu, 1, #option + 1) == `{option} ` then
-			t = row
-		end
-	end
+	local t = climb_row(from, to, option)
 	if t == nil or not needs_pass(t) then
 		return true
 	end
@@ -3926,18 +3926,7 @@ function Transports.buy_for_climb(from: Host.NavTile, to: Host.NavTile, option: 
 	local o = t.origin :: Host.TransportTile
 	local range = Transports.PASS_GATES[pass_gate(t) :: number]
 	local Npcs = lib("@volcren/npcs")
-	local seller: Host.Npc? = nil
-	local npcs: { Host.Npc } = Npcs.find() or {}
-	for _, npc in ipairs(npcs) do
-		local near = Npcs.distance(npc, o)
-		if
-			near <= range
-			and (seller == nil or near < Npcs.distance(seller, o))
-			and table.find(Npcs.options(npc.id) or {}, Transports.PASS_OPTION) ~= nil
-		then
-			seller = npc
-		end
-	end
+	local seller: Host.Npc? = Npcs.nearest_with(Transports.PASS_OPTION, o, range)
 	if seller == nil then
 		return fail(Transports.PASS_ITEM, `no one near the {o.x}, {o.y} gate offers {Transports.PASS_OPTION}`)
 	end

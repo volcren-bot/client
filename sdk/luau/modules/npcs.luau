@@ -99,6 +99,24 @@ function Npcs.nearest(what: (string | number)?, from: Tile): Npc?
 	return best
 end
 
+function Npcs.nearest_with(option: string, from: Tile, range: number?): Npc?
+	local near: { Npc } = {}
+	for _, npc in ipairs(npcs() or {}) do
+		if Npcs.distance(npc, from) <= (range or math.huge) then
+			table.insert(near, npc)
+		end
+	end
+	table.sort(near, function(a: Npc, b: Npc): boolean
+		return Npcs.distance(a, from) < Npcs.distance(b, from)
+	end)
+	for _, npc in ipairs(near) do
+		if table.find(Npcs.options(npc.id) or {}, option) then
+			return npc
+		end
+	end
+	return nil
+end
+
 function Npcs.refresh(npc: Npc): Npc?
 	local all = npcs()
 	if all == nil then

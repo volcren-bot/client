@@ -1,5 +1,4 @@
 use std::{
-    ffi::CString,
     ptr::{null_mut, NonNull},
     sync::{
         atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering},
@@ -9,23 +8,12 @@ use std::{
 };
 
 use ipc::{
-    agent_log::{agent_log_memory_name, Log, LOG_SIZE},
+    agent_log::{agent_log_memory_name, Log},
     Mapped,
 };
-use windows::{
-    core::PCSTR,
-    Win32::{
-        Foundation::{CloseHandle, HANDLE},
-        System::{
-            Memory::{
-                CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-                MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
-            },
-            SystemInformation::GetLocalTime,
-            Threading::GetCurrentProcessId,
-        },
-    },
-};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+use crate::shared::mapping::{unmap, SharedMemory};
 
 const REPEAT_MS: u64 = 1000;
 
@@ -33,31 +21,14 @@ static VIEW: AtomicPtr<Log> = AtomicPtr::new(null_mut());
 static OPENED: Mutex<bool> = Mutex::new(false);
 
 fn open() {
-    let Ok(name) = CString::new(agent_log_memory_name(unsafe { GetCurrentProcessId() })) else {
+    let Ok(memory) = SharedMemory::<Log>::create(&agent_log_memory_name(std::process::id())) else {
         return;
     };
-    unsafe {
-        let Ok(mapping) = CreateFileMappingA(
-            HANDLE::default(),
-            None,
-            PAGE_READWRITE,
-            0,
-            LOG_SIZE as u32,
-            PCSTR(name.as_ptr().cast()),
-        ) else {
-            return;
-        };
-        let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, LOG_SIZE);
-        let Some(view) = NonNull::new(view.Value.cast::<Log>()) else {
-            let _ = CloseHandle(mapping);
-            return;
-        };
-        let log = Mapped::attach(view);
-        if !log.is_compatible() {
-            log.init();
-        }
-        VIEW.store(view.as_ptr(), Ordering::Release);
+    let log = memory.mapped();
+    if !log.is_compatible() {
+        log.init();
     }
+    VIEW.store(memory.keep_mapping().as_ptr(), Ordering::Release);
 }
 
 fn log() -> Option<Mapped<'static, Log>> {
@@ -84,9 +55,8 @@ pub fn line(tag: &str, text: &str) {
 }
 
 pub unsafe fn close() {
-    let view = VIEW.swap(null_mut(), Ordering::AcqRel);
-    if !view.is_null() {
-        let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: view.cast() });
+    if let Some(view) = NonNull::new(VIEW.swap(null_mut(), Ordering::AcqRel)) {
+        unmap(view);
     }
 }
 

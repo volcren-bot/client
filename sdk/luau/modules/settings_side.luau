@@ -110,10 +110,6 @@ local function open_tab(tab: number, title: string): boolean
 	return false
 end
 
-function SettingsSide.shows_display(): boolean
-	return shows(SettingsSide.DISPLAY_TITLE)
-end
-
 function SettingsSide.open_display(): boolean
 	return open_tab(SettingsSide.DISPLAY_TAB, SettingsSide.DISPLAY_TITLE)
 end

@@ -167,10 +167,6 @@ pub fn diff(
 }
 
 impl Inspector {
-    pub fn kept(&self) -> usize {
-        self.log.len()
-    }
-
     pub fn clear(&mut self) {
         self.log.clear();
     }
@@ -263,8 +259,17 @@ impl Inspector {
             Err(error) => self.error = Some(error),
         }
     }
+}
 
-    pub fn visible(&self) -> View<'_, Entry, [bool; 4]> {
+impl Rows for Inspector {
+    type Row = Entry;
+    type Key = [bool; 4];
+
+    fn log(&self) -> &Log<Entry> {
+        &self.log
+    }
+
+    fn visible(&self) -> View<'_, Entry, [bool; 4]> {
         let boxes = [self.varbits, self.varps, self.varc_ints, self.varc_strings];
         self.shown.view(&self.log, boxes, |e| match e.kind {
             Kind::Varbit => boxes[0],
@@ -273,34 +278,9 @@ impl Inspector {
             Kind::VarcStr => boxes[3],
         })
     }
-}
 
-impl Rows for Inspector {
-    fn end(&self) -> u64 {
-        self.log.end()
-    }
-
-    fn shown_text(&self) -> String {
-        let visible = self.visible();
-        (0..visible.len())
-            .map(|index| visible[index].line())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn write_pipe(&mut self) -> Result<(), String> {
-        let Some(next) = self.pipe.as_ref().map(|pipe| pipe.next) else {
-            return Ok(());
-        };
-        let lines: Vec<String> = self
-            .log
-            .since(next)
-            .map(|(_, entry)| entry.line())
-            .collect();
-        if let Some(pipe) = &mut self.pipe {
-            pipe.next = self.log.end();
-        }
-        crate::pipe::write(&mut self.pipe, lines)
+    fn line(&self, entry: &Entry) -> String {
+        entry.line()
     }
 
     fn pipe(&mut self) -> &mut Option<Pipe> {

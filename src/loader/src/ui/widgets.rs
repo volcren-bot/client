@@ -4,15 +4,13 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, ClickEvent, DispatchPhase, Div, ElementId, FontWeight, HitboxBehavior, InteractiveElement,
-    IntoElement, ParentElement, Pixels, ScrollEvent, SharedString, Size, Stateful,
-    StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, font, prelude::FluentBuilder,
-    px,
+    AnchoredPositionMode, AnyElement, App, ClickEvent, DispatchPhase, Div, ElementId, FontWeight,
+    HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    ScrollEvent, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, TextRun, Window,
+    anchored, canvas, deferred, div, font, point, prelude::FluentBuilder, px,
 };
 
 use super::theme;
-
-type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn text_width(window: &Window, text: &str, size: Pixels, bold: bool) -> Pixels {
     shaped_width(window, text, theme::current_ui_family(), size, bold)
@@ -434,52 +432,74 @@ pub fn menu_scrolls(items: usize) -> bool {
     items > MENU_SCROLLS_PAST
 }
 
-pub struct Choice {
-    label: SharedString,
-    selected: bool,
-    on_select: OnSelect,
-}
+const DIALOG_PADDING: Pixels = px(8.0);
 
-impl Choice {
-    pub fn new(
-        label: impl Into<SharedString>,
-        selected: bool,
-        on_select: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            label: label.into(),
-            selected,
-            on_select: std::rc::Rc::new(on_select),
-        }
-    }
-}
-
-pub fn combo(
-    id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    choices: Vec<Choice>,
-) -> impl IntoElement {
-    use gpui_kit::component::button::Button;
-    use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-    use gpui_kit::component::{Disableable, Sizable};
-    let choices = std::rc::Rc::new(choices);
-    let empty = choices.is_empty();
-    Button::new(id)
-        .label(text.into())
-        .small()
-        .dropdown_caret(true)
-        .disabled(empty)
-        .dropdown_menu(move |menu, _, _| {
-            choices.iter().fold(
-                menu.scrollable(menu_scrolls(choices.len())),
-                |menu, choice| {
-                    let on_select = choice.on_select.clone();
-                    menu.item(
-                        PopupMenuItem::new(choice.label.clone())
-                            .checked(choice.selected)
-                            .on_click(move |_, window, cx| on_select(window, cx)),
-                    )
-                },
-            )
-        })
+pub fn form_dialog(
+    name: &str,
+    title: &'static str,
+    width: Pixels,
+    fields: Div,
+    error: Option<&str>,
+    viewport: Size<Pixels>,
+    on_close: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let id = |part: &str| ElementId::Name(format!("{name}-{part}").into());
+    let on_close = Rc::new(on_close);
+    let (save, cancel, escape) = (on_close.clone(), on_close.clone(), on_close);
+    let card = div()
+        .id(id("dialog"))
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap(theme::LINE_GAP)
+        .w(width + DIALOG_PADDING * 2.0)
+        .p(DIALOG_PADDING)
+        .bg(theme::BG_FLOAT)
+        .border_1()
+        .border_color(theme::BORDER)
+        .child(heading(title))
+        .child(separator())
+        .child(fields.flex().flex_col().gap(theme::LINE_GAP))
+        .children(error.map(|why| self::error(why.to_owned())))
+        .child(
+            div()
+                .pt(px(6.0))
+                .flex()
+                .justify_end()
+                .gap(theme::ITEM_GAP)
+                .child(button(
+                    id("cancel"),
+                    "Cancel",
+                    true,
+                    move |_, window, cx| cancel(false, window, cx),
+                ))
+                .child(button(id("save"), "Save", true, move |_, window, cx| {
+                    save(true, window, cx)
+                })),
+        );
+    deferred(
+        anchored()
+            .position(point(px(0.0), px(0.0)))
+            .position_mode(AnchoredPositionMode::Window)
+            .child(
+                div()
+                    .id(id("backdrop"))
+                    .occlude()
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme::alpha(theme::BG_DARK, 0.5))
+                    .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            escape(false, window, cx);
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(card),
+            ),
+    )
+    .with_priority(1)
+    .into_any_element()
 }

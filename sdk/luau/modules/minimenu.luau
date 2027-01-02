@@ -430,17 +430,6 @@ local function submenu_index(entries: { MenuEntry }, option: string?, target: Ta
 	return nil
 end
 
-function Minimenu.has_submenu(option: string?, target: Target?): boolean
-	if not menu_open() then
-		return false
-	end
-	local entries = menu()
-	if entries == nil then
-		return false
-	end
-	return submenu_index(entries, option, target) ~= nil
-end
-
 function Minimenu.is_submenu_open(level: number?): boolean
 	if not menu_open() then
 		return false
@@ -532,14 +521,6 @@ local function find_in(sub: Host.MenuSubmenu, option: string, target: Target?): 
 		end
 	end
 	return nil, sub.entries
-end
-
-function Minimenu.find_submenu(option: string, target: Target?): (number?, { MenuEntry }?)
-	local sub = Minimenu.submenu()
-	if sub == nil then
-		return nil, nil
-	end
-	return find_in(sub, option, target)
 end
 
 function Minimenu.hover_submenu(option: string, target: Target?): boolean

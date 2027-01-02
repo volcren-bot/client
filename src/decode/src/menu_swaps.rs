@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::memory::{Memory, byte};
+use crate::memory::{Memory, Snapshot, byte};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SwapOption {
@@ -124,16 +124,22 @@ const MAX_RULES: u64 = 4096;
 const MAX_ITEMS: u64 = 256;
 const MAX_TEXT: u64 = 0x400;
 
-pub(crate) fn vector(memory: &impl Memory, at: u64, size: u64, max: u64) -> Option<Vec<u64>> {
+pub(crate) fn vector<M: Memory>(
+    memory: &M,
+    at: u64,
+    size: u64,
+    max: u64,
+) -> Option<(Snapshot<'_, M>, impl Iterator<Item = u64>)> {
     let (begin, end) = (memory.u64(at)?, memory.u64(at + 8)?);
     if end < begin || (end - begin) % size != 0 || (end - begin) / size > max {
         return None;
     }
-    Some(
-        (0..(end - begin) / size)
-            .map(|k| begin + k * size)
-            .collect(),
-    )
+    let mut items = Snapshot::new(memory, (end - begin) as usize);
+    items.load(begin);
+    Some((
+        items,
+        (0..(end - begin) / size).map(move |k| begin + k * size),
+    ))
 }
 
 fn text(memory: &impl Memory, at: u64) -> Option<String> {
@@ -151,10 +157,8 @@ fn text(memory: &impl Memory, at: u64) -> Option<String> {
 }
 
 fn segments(memory: &impl Memory, at: u64) -> Option<Vec<String>> {
-    vector(memory, at, SEGMENT_SIZE, MAX_ITEMS)?
-        .into_iter()
-        .map(|segment| text(memory, segment))
-        .collect()
+    let (items, addresses) = vector(memory, at, SEGMENT_SIZE, MAX_ITEMS)?;
+    addresses.map(|segment| text(&items, segment)).collect()
 }
 
 fn rule(memory: &impl Memory, at: u64, hidden: bool) -> Option<Swap> {
@@ -166,11 +170,11 @@ fn rule(memory: &impl Memory, at: u64, hidden: bool) -> Option<Swap> {
     } else {
         u64::from(byte(memory, at + RULE_ABOVE)?)
     };
-    let options = vector(memory, at + RULE_OPTIONS, OPTION_SIZE, MAX_ITEMS)?
-        .into_iter()
+    let (items, addresses) = vector(memory, at + RULE_OPTIONS, OPTION_SIZE, MAX_ITEMS)?;
+    let options = addresses
         .enumerate()
         .map(|(i, path)| {
-            let mut path = segments(memory, path)?;
+            let mut path = segments(&items, path)?;
             let option = path.pop()?;
             Some(SwapOption {
                 option,
@@ -189,19 +193,18 @@ fn rule(memory: &impl Memory, at: u64, hidden: bool) -> Option<Swap> {
 }
 
 pub fn read_set(memory: &impl Memory, set: u64) -> Option<Vec<Swap>> {
-    let ordered = vector(memory, set, RULE_SIZE, MAX_RULES)?;
-    let hidden = vector(memory, set + SET_HIDDEN, HIDDEN_RULE_SIZE, MAX_RULES)?;
-    ordered
-        .into_iter()
-        .map(|at| rule(memory, at, false))
-        .chain(hidden.into_iter().map(|at| rule(memory, at, true)))
+    let (ordered, rules) = vector(memory, set, RULE_SIZE, MAX_RULES)?;
+    let (hidden, hidden_rules) = vector(memory, set + SET_HIDDEN, HIDDEN_RULE_SIZE, MAX_RULES)?;
+    rules
+        .map(|at| rule(&ordered, at, false))
+        .chain(hidden_rules.map(|at| rule(&hidden, at, true)))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::Fake;
+    use crate::memory::{Counting, Fake};
 
     fn swap(target: &str, options: &[&str]) -> Swap {
         Swap {
@@ -287,6 +290,7 @@ mod tests {
     }
 
     fn put_segments(m: &mut Fake, at: u64, base: u64, values: &[&str]) {
+        m.put(base, &vec![0; values.len() * SEGMENT_SIZE as usize]);
         m.put_u64(at, base);
         m.put_u64(at + 8, base + values.len() as u64 * SEGMENT_SIZE);
         for (k, value) in values.iter().enumerate() {
@@ -299,6 +303,10 @@ mod tests {
     fn read_set_reads_ordered_and_hidden_rules() {
         let mut m = Fake::default();
         let set = 0x1000;
+        m.put(0x2000, &[0; RULE_SIZE as usize]);
+        m.put(0x3000, &[0; HIDDEN_RULE_SIZE as usize]);
+        m.put(0x5000, &[0; 2 * OPTION_SIZE as usize]);
+        m.put(0x9000, &[0; OPTION_SIZE as usize]);
         m.put_u64(set, 0x2000);
         m.put_u64(set + 8, 0x2000 + RULE_SIZE);
         m.put_u64(set + SET_HIDDEN, 0x3000);
@@ -325,7 +333,9 @@ mod tests {
         m.put_u64(0x3000 + RULE_OPTIONS, 0x9000);
         m.put_u64(0x3000 + RULE_OPTIONS + 8, 0x9000 + OPTION_SIZE);
         put_segments(&mut m, 0x9000, 0xa000, &["Use"]);
-        let swaps = read_set(&m, set).unwrap();
+        let counting = Counting(&m, Default::default());
+        let swaps = read_set(&counting, set).unwrap();
+        assert_eq!(counting.1.get(), 13);
         assert_eq!(swaps.len(), 2);
         assert_eq!(
             (swaps[0].id, swaps[0].target.as_str()),

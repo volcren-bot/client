@@ -365,27 +365,6 @@ function ChatOptions.leveled_up(): boolean
 	return string.find(text, "Congratulations", 1, true) ~= nil
 end
 
-export type LevelUp = { skill: string, level: number }
-
-function ChatOptions.parse_level_up(text: string): LevelUp?
-	local clean = Chat.clean(text)
-	local skill = string.match(clean, "advanced an? ([%w ]-) level")
-		or string.match(clean, "advanced your ([%w ]-) level")
-	local level = string.match(clean, "[Ll]evel is now (%d+)") or string.match(clean, "You are now level (%d+)")
-	if skill == nil or level == nil then
-		return nil
-	end
-	return { skill = skill, level = tonumber(level) :: number }
-end
-
-function ChatOptions.level_up(): LevelUp?
-	local text = Chatbox.text()
-	if text == nil then
-		return nil
-	end
-	return ChatOptions.parse_level_up(text)
-end
-
 function ChatOptions.handle_level_up(key_probability: number?): boolean
 	local deadline = time() + LEVEL_UP_MS
 	while time() < deadline do

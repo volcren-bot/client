@@ -32,8 +32,6 @@ type Point = Geometry.Point
 local CONTAINER = 95
 local GROUP_ID = 12
 local FRAME_CHILD = 2
-local CLOSE_INDEX = 11
-local CLOSE_MAX_SIZE = 60
 local GRID_CHILD = 12
 local SCROLL_NOTCH = 79
 local MIN_SHOWN = 0.5
@@ -73,11 +71,7 @@ end
 
 local placeholder_ids: { [number]: boolean } = {}
 
-local function placeholders(): { [number]: boolean }?
-	local slots = Host.item_container(CONTAINER)
-	if slots == nil then
-		return nil
-	end
+local function placeholders(slots: { Host.ItemSlot }): { [number]: boolean }?
 	local unknown: { number } = {}
 	for _, s in ipairs(slots) do
 		if s.id ~= -1 and placeholder_ids[s.id] == nil and not table.find(unknown, s.id) then
@@ -266,19 +260,7 @@ function Bankmain.is_open(): boolean
 end
 
 function Bankmain.close_button(): Widget?
-	local kids = widget_children(Bankmain.GROUP, FRAME_CHILD)
-	if kids == nil then
-		return nil
-	end
-	for _, k in ipairs(kids) do
-		if k.index == CLOSE_INDEX then
-			if k.hidden or k.width > CLOSE_MAX_SIZE or k.height > CLOSE_MAX_SIZE then
-				return nil
-			end
-			return k
-		end
-	end
-	return nil
+	return Widgets.close_button(Bankmain.GROUP, FRAME_CHILD)
 end
 
 function Bankmain.tab(): number?
@@ -387,7 +369,7 @@ local function has_tile(tiles: { Tile }, x: number, y: number): boolean
 	return false
 end
 
-function Bankmain.counter_tiles(npc: Npc): { Tile }
+function Bankmain.counter_tiles(npc: Npc, banks: { Loc }?): { Tile }
 	local banker = Npcs.reach(npc)
 	local tiles: { Tile } = {}
 	local grid = Host.collision({ x1 = banker.x, y1 = banker.y, x2 = banker.x, y2 = banker.y })
@@ -395,7 +377,7 @@ function Bankmain.counter_tiles(npc: Npc): { Tile }
 		return tiles
 	end
 	local flags = grid.flags[1]
-	for _, loc in ipairs(bank_locs()) do
+	for _, loc in ipairs(banks or bank_locs()) do
 		for _, d in ipairs(SIDES) do
 			local x, y = banker.x + d.x, banker.y + d.y
 			if covers(loc, x, y) and bit32.band(flags, d.wall) == 0 then
@@ -411,12 +393,12 @@ function Bankmain.counter_tiles(npc: Npc): { Tile }
 	return tiles
 end
 
-local function banker_cost(npc: Npc): number?
+local function banker_cost(npc: Npc, banks: { Loc }): number?
 	local me = Walker.position()
 	if me == nil then
 		return nil
 	end
-	local tiles: { Tile } = Bankmain.counter_tiles(npc)
+	local tiles: { Tile } = Bankmain.counter_tiles(npc, banks)
 	for _, t in ipairs(Host.reach_tiles(Npcs.reach(npc)) or {}) do
 		table.insert(tiles, t)
 	end
@@ -440,7 +422,8 @@ function Bankmain.nearest(): Source?
 	end
 	type Candidate = { source: Source, straight: number, plane: number? }
 	local candidates: { Candidate } = {}
-	for _, loc in ipairs(bank_locs()) do
+	local banks = bank_locs()
+	for _, loc in ipairs(banks) do
 		table.insert(
 			candidates,
 			{ source = { loc = loc, npc = nil }, straight = Objects.distance(loc, me), plane = loc.plane }
@@ -461,7 +444,7 @@ function Bankmain.nearest(): Source?
 	local best_cost = math.huge
 	for i = 1, math.min(#candidates, Bankmain.PLAN_CANDIDATES) do
 		local c = candidates[i]
-		local cost = if c.source.npc then banker_cost(c.source.npc) else walk_cost(c.source.loc :: Tile, c.plane)
+		local cost = if c.source.npc then banker_cost(c.source.npc, banks) else walk_cost(c.source.loc :: Tile, c.plane)
 		if cost and cost < best_cost then
 			best, best_cost = c.source, cost
 		end
@@ -841,17 +824,7 @@ function Bankmain.set_quantity(amount: number): boolean
 end
 
 function Bankmain.lock_slot(slot: number, locked: boolean): boolean
-	local slots = Inventory.locked_slots()
-	if slots == nil then
-		return false
-	end
-	if (slots[slot] == true) == locked then
-		return true
-	end
-	if not inventory.interact_slot(slot, if locked then "Lock-slot" else "Unlock-slot") then
-		return false
-	end
-	return Inventory.wait_slot_locked(slot, locked)
+	return Inventory.lock_slot(inventory, slot, locked)
 end
 
 function Bankmain.deposit_inventory(): boolean
@@ -967,12 +940,7 @@ function Bankmain.find_tab(item: Item | { Item }): (number?, number?)
 end
 
 local function slot_widget(slot: number): Widget?
-	for _, k in ipairs(widget_children(GROUP_ID, GRID_CHILD) or {}) do
-		if k.index == slot then
-			return if k.hidden then nil else k
-		end
-	end
-	return nil
+	return Widgets.shown_child(GROUP_ID, GRID_CHILD, slot)
 end
 
 function Bankmain.is_slot_shown(slot: number): boolean

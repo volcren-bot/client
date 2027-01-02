@@ -25,7 +25,7 @@ use loader::backend::{self, Scan, Settings, Target};
 
 use crate::account::{self, Auth};
 use crate::api::{
-    Api, ApiError, Config, Heartbeat, Me, Redeemed, Removed, StoreScript,
+    Api, ApiError, Config, Heartbeat, Me, StoreScript,
     models::{API_VERSION, Ended, Quote, RecentSession, ReportKind, ReportTarget, Scored},
 };
 use crate::feedback;
@@ -167,7 +167,7 @@ enum Event {
     MessageReplied {
         fetch: u64,
         message: i64,
-        result: Result<crate::api::models::MessageReplied, ApiError>,
+        result: Result<(), ApiError>,
     },
     Scripts {
         fetch: u64,
@@ -178,10 +178,10 @@ enum Event {
         id: String,
         result: Result<crate::api::models::ScriptContent, ApiError>,
     },
-    Redeemed(Result<Redeemed, ApiError>),
+    Redeemed(Result<(), ApiError>),
     GrantRemoved {
         id: String,
-        result: Result<Removed, ApiError>,
+        result: Result<(), ApiError>,
     },
     StoreStarted {
         pid: u32,
@@ -313,7 +313,6 @@ struct Run {
     source: Option<Source>,
     target: Option<Target>,
     store: Option<StoreRun>,
-    file: Option<ScriptFile>,
     form: Option<crate::form::Form>,
     form_sent: Option<serde_json::Value>,
     replaces: Option<u64>,
@@ -358,7 +357,6 @@ impl Run {
             source: None,
             target,
             store,
-            file: None,
             form: None,
             form_sent: None,
             replaces: None,
@@ -458,6 +456,13 @@ impl Run {
 
     fn failed(&self) -> bool {
         matches!(self.finished, Some((Err(_), false)))
+    }
+
+    fn file(&self) -> Option<&ScriptFile> {
+        match &self.source {
+            Some(Source::File(file)) => Some(file),
+            _ => None,
+        }
     }
 
     fn is_configuring(&self) -> bool {
@@ -1018,13 +1023,6 @@ const KNOWN_VARPS: [(&str, usize); 11] = [
     ("Last home teleport", 892),
 ];
 
-fn paired<K: Copy, V, C: FromIterator<(K, V)>>(ids: &[K], values: Vec<Option<V>>) -> C {
-    ids.iter()
-        .zip(values)
-        .filter_map(|(&id, value)| Some((id, value?)))
-        .collect()
-}
-
 fn missed(dropped: impl Into<u64>) -> String {
     let dropped = dropped.into();
     if dropped > 0 {
@@ -1105,7 +1103,6 @@ struct Log {
     filter: Option<usize>,
     stamps: bool,
     view: Vec<usize>,
-    text: String,
     revision: u64,
     keep: usize,
     pipe: Option<crate::pipe::Pipe>,
@@ -1150,7 +1147,8 @@ impl Log {
             stamp,
         };
         if self.filter.is_none() || self.filter == tag {
-            self.show(self.lines.len(), line.shown(self.stamps));
+            self.view.push(self.lines.len());
+            self.revision += 1;
         }
         let piped = crate::pipe::write(&mut self.pipe, [line.text.as_str()]);
         self.lines.push(line);
@@ -1163,13 +1161,13 @@ impl Log {
         }
     }
 
-    fn show(&mut self, index: usize, text: &str) {
-        if !self.view.is_empty() {
-            self.text.push('\n');
-        }
-        self.text.push_str(text);
-        self.view.push(index);
-        self.revision += 1;
+    fn shown_text(&self) -> String {
+        let shown: Vec<&str> = self
+            .view
+            .iter()
+            .map(|&index| self.lines[index].shown(self.stamps))
+            .collect();
+        shown.join("\n")
     }
 
     fn last(&self) -> Option<&LogLine> {
@@ -1198,15 +1196,12 @@ impl Log {
 
     fn rebuild(&mut self) {
         self.view.clear();
-        self.text.clear();
-        self.revision += 1;
-        let lines = std::mem::take(&mut self.lines);
-        for (index, line) in lines.iter().enumerate() {
+        for (index, line) in self.lines.iter().enumerate() {
             if self.filter.is_none() || self.filter == line.tag {
-                self.show(index, line.shown(self.stamps));
+                self.view.push(index);
             }
         }
-        self.lines = lines;
+        self.revision += 1 + self.view.len() as u64;
     }
 
     fn clear(&mut self) {
@@ -1655,9 +1650,9 @@ impl LoaderApp {
         self.store.contents.insert(id, content);
     }
 
-    fn store_changed<T>(&mut self, result: Result<T, ApiError>, done: &str) -> bool {
+    fn store_changed(&mut self, result: Result<(), ApiError>, done: &str) -> bool {
         match result {
-            Ok(_) => {
+            Ok(()) => {
                 self.store.redeem_result = Some((true, done.into()));
                 self.fetch_scripts();
                 true
@@ -2045,7 +2040,7 @@ impl LoaderApp {
             self.warning.as_ref(),
         ];
         self.starting == Some(pid)
-            || self.queue_runners.iter().any(|r| r.pid == pid)
+            || self.queue_on(pid).is_some()
             || pending
                 .into_iter()
                 .flatten()
@@ -2132,11 +2127,7 @@ impl LoaderApp {
                     {
                         let mut form = crate::form::Form::new(spec, Some(values));
                         form.title = run.title.clone();
-                        if let crate::form::Outcome::Submitted(sent) =
-                            form.submitted(&self.layouts, &self.known_items)
-                        {
-                            run.form_sent = Some(sent);
-                        }
+                        run.form_sent = Some(form.submitted(&self.layouts, &self.known_items));
                         run.form = Some(form);
                     }
                     run.history = history;
@@ -2369,10 +2360,7 @@ impl LoaderApp {
                 diagnostics,
                 settings: None,
             };
-            let result = api
-                .report_client(&report)
-                .map(|_| ())
-                .map_err(|e| e.to_string());
+            let result = api.report_client(&report).map_err(|e| e.to_string());
             let _ = tx.send(Event::Reported {
                 session_id: feedback::CLIENT.to_owned(),
                 kind,
@@ -2450,7 +2438,6 @@ impl LoaderApp {
             };
             let result = api
                 .report_session(&session_id, &report)
-                .map(|_| ())
                 .map_err(|e| e.to_string());
             let _ = tx.send(Event::Reported {
                 session_id,
@@ -2487,7 +2474,7 @@ impl LoaderApp {
                 agent_log,
                 snapshot,
                 settings: feedback::scrubbed_settings(values.as_ref(), &names),
-                ended_at: crate::paths::unix_secs(),
+                ended_at: injector::files::unix_secs(),
             };
             Event::RunKept(feedback::store_record(&record))
         });
@@ -2730,7 +2717,7 @@ impl LoaderApp {
                         crate::widgets::INTERFACE_GAME_VAL,
                         &groups,
                     )?;
-                    paired(&groups, names)
+                    crate::layouts::paired(&groups, names)
                 };
                 Ok(crate::widgets::Poll { tree, names })
             };
@@ -2830,7 +2817,7 @@ impl LoaderApp {
                 let container_names = if new_containers.is_empty() {
                     Vec::new()
                 } else {
-                    paired(
+                    crate::layouts::paired(
                         &new_containers,
                         backend::game_val_names(
                             &target,
@@ -3664,9 +3651,7 @@ impl LoaderApp {
                     self.runs[index].ended = Some(Instant::now());
                     self.keep_run_record(index);
                     let pid = self.runs[index].pid();
-                    if let Some(pid) =
-                        pid.filter(|pid| !self.queue_runners.iter().any(|r| r.pid == *pid))
-                    {
+                    if let Some(pid) = pid.filter(|&pid| self.queue_on(pid).is_none()) {
                         self.load_current_agent_back(pid);
                     }
                 }
@@ -3808,15 +3793,10 @@ impl LoaderApp {
         }
     }
 
-    fn answer_form(&mut self, id: u64, outcome: crate::form::Outcome) {
-        match outcome {
-            crate::form::Outcome::Submitted(values) => {
-                self.remember_form(id);
-                self.go(Page::Run(RunPage::Overview), Some(id));
-                self.launch_run(id, values);
-            }
-            crate::form::Outcome::Cancelled => self.close_run(id),
-        }
+    fn submit_form(&mut self, id: u64, values: serde_json::Value) {
+        self.remember_form(id);
+        self.go(Page::Run(RunPage::Overview), Some(id));
+        self.launch_run(id, values);
     }
 
     fn launch_run(&mut self, id: u64, values: serde_json::Value) {
@@ -3839,11 +3819,7 @@ impl LoaderApp {
         let Some(form) = self.run().and_then(|r| r.form.as_ref()) else {
             return;
         };
-        let crate::form::Outcome::Submitted(values) =
-            form.submitted(&self.layouts, &self.known_items)
-        else {
-            return;
-        };
+        let values = form.submitted(&self.layouts, &self.known_items);
         if let Some(id) = self.active_run {
             self.remember_form(id);
         }
@@ -4023,7 +3999,7 @@ impl LoaderApp {
                     None => {
                         let id = self.next_run_id();
                         let run = Run::new(id, title.to_owned(), None, None, None, &self.settings);
-                        if self.queue_runners.iter().any(|r| r.pid == pid) {
+                        if self.queue_on(pid).is_some() {
                             self.runs.push(run);
                         } else {
                             self.add_run(run);
@@ -4031,7 +4007,7 @@ impl LoaderApp {
                         id
                     }
                 };
-                let quiet = self.queue_runners.iter().any(|r| r.pid == pid);
+                let quiet = self.queue_on(pid).is_some();
                 let run = self.run_by_id_mut(id)?;
                 run.script = Some(process);
                 run.target = Some(target);
@@ -4060,7 +4036,7 @@ impl LoaderApp {
     }
 
     fn restart_file(&mut self, id: u64) {
-        let Some(file) = self.run_by_id(id).and_then(|r| r.file.clone()) else {
+        let Some(file) = self.run_by_id(id).and_then(Run::file).cloned() else {
             return;
         };
         match file.changed_on_disk() {
@@ -4118,7 +4094,6 @@ impl LoaderApp {
             &self.settings,
         );
         run.source = Some(Source::File(file.clone()));
-        run.file = Some(file.clone());
         run.replaces = replaces;
         run.form = manifest
             .settings
@@ -4274,7 +4249,7 @@ impl LoaderApp {
                     file_name,
                     move |app, path| {
                         let rows = rows(app);
-                        let next = rows.end();
+                        let next = rows.log().end();
                         let started = crate::pipe::start(rows.pipe(), path, next);
                         app.report_pipe(started);
                     },
@@ -4461,10 +4436,9 @@ impl LoaderApp {
     pub fn save(&mut self) {
         self.last_save = Instant::now();
         self.sync_queue_form();
-        let script = self.editor.file.clone();
         let storage = &mut self.storage;
         storage.set(crate::storage::SETTINGS_KEY, &self.settings);
-        storage.set(SCRIPT_KEY, &script);
+        storage.set(SCRIPT_KEY, &self.editor.file);
         storage.set(LAST_SCRIPT_KEY, &self.last_script);
         storage.set(FORMS_KEY, &self.remembered_forms);
         storage.set(crate::queue::STORAGE_KEY, &self.queues);
@@ -4578,10 +4552,14 @@ mod tests {
             log.lines.last().unwrap().text,
             format!("[even] {}", keep + keep / 4)
         );
-        assert_eq!(log.text.lines().count(), keep);
+        assert_eq!(log.shown_text().lines().count(), keep);
         log.set_filter(Some(0));
         assert_eq!(log.view.len(), keep / 2);
-        assert!(log.text.lines().all(|line| line.starts_with("[even]")));
+        assert!(
+            log.shown_text()
+                .lines()
+                .all(|line| line.starts_with("[even]"))
+        );
         log.set_keep(keep / 2);
         assert_eq!(log.lines.len(), keep / 2);
         assert_eq!(log.view.len(), keep / 4);

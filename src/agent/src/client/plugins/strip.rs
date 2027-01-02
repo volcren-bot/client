@@ -12,12 +12,13 @@ use std::{
 
 use super::{
     super::{
-        detour, name,
+        detour::Hook,
+        name,
         own::{OwnMemory, LAYOUT},
         total_xp,
         unload::HookCall,
     },
-    account, built_in,
+    account,
     controls::{Click, Control, Drag},
     external,
     game::{self, Game},
@@ -29,7 +30,7 @@ use super::{
     raised::Sign,
     run_xp, runs,
     script::{op, Built, Code, Script, Shared, TOOLTIP_SCRIPT},
-    settings_link, typing, Icon, Picture, Plugin,
+    settings_link, typing, Icon, Picture, Plugin, BUILT_IN,
 };
 use decode::{
     state::{root_interface, ui_scale},
@@ -39,7 +40,6 @@ use ipc::{
     plugins::MAX_PLUGINS,
     state::{part, Layout},
 };
-use retour::GenericDetour;
 
 const POPOUT: i32 = 728;
 const ENTRIES: u16 = 6;
@@ -100,8 +100,8 @@ type ScriptLookup = unsafe extern "system" fn(i32) -> *const [u64; 2];
 type SpriteLookup =
     unsafe extern "system" fn(*mut c_void, i32, i32, u8, u8, i32, *mut u8) -> *const [u64; 2];
 
-static SCRIPTS: OnceLock<GenericDetour<ScriptLookup>> = OnceLock::new();
-static SPRITES: OnceLock<GenericDetour<SpriteLookup>> = OnceLock::new();
+static SCRIPTS: Hook<ScriptLookup> = Hook::new("Script lookup");
+static SPRITES: Hook<SpriteLookup> = Hook::new("Sprite lookup");
 static STRIP: OnceLock<Strip> = OnceLock::new();
 static WORK: AtomicU32 = AtomicU32::new(work::NONE);
 static REMOVING: AtomicBool = AtomicBool::new(false);
@@ -234,13 +234,8 @@ pub fn now_ms() -> u64 {
 }
 
 fn plugins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins = built_in();
-    plugins.extend(
-        external::all()
-            .into_iter()
-            .map(|plugin| plugin as Arc<dyn Plugin>),
-    );
-    plugins
+    let external = external::all().into_iter().map(|plugin| plugin as _);
+    BUILT_IN.iter().cloned().chain(external).collect()
 }
 
 fn open_now() -> i32 {
@@ -255,11 +250,15 @@ fn open_plugin() -> Option<Arc<dyn Plugin>> {
 }
 
 fn plugin(index: i32) -> Option<Arc<dyn Plugin>> {
-    plugins().into_iter().nth(usize::try_from(index).ok()?)
+    let at = usize::try_from(index).ok()?;
+    match external_index(index) {
+        Some(external) => external::get(external).map(|plugin| plugin as _),
+        None => BUILT_IN.get(at).cloned(),
+    }
 }
 
 fn external_index(index: i32) -> Option<usize> {
-    usize::try_from(index).ok()?.checked_sub(built_in().len())
+    usize::try_from(index).ok()?.checked_sub(BUILT_IN.len())
 }
 
 fn follow_open(before: &[Arc<external::External>]) {
@@ -271,7 +270,7 @@ fn follow_open(before: &[Arc<external::External>]) {
             .iter()
             .position(|plugin| plugin.id() == open.id())
     });
-    let index = now.map_or(NONE, |now| (built_in().len() + now) as i32);
+    let index = now.map_or(NONE, |now| (BUILT_IN.len() + now) as i32);
     OPEN.store(index, Ordering::Relaxed);
 }
 
@@ -334,7 +333,7 @@ fn hide_game_button(code: &mut Code, slot: i32) {
 fn entries(open: i32, removing: bool) -> Code {
     let mut code = Code::default();
     let plugins = if removing { Vec::new() } else { plugins() };
-    let unused = plugins.len() as i32..(built_in().len() + MAX_PLUGINS) as i32;
+    let unused = plugins.len() as i32..(BUILT_IN.len() + MAX_PLUGINS) as i32;
     for index in unused {
         code.create(ENTRIES_ID, op::GRAPHIC, FIRST_SLOT + index)
             .run(op::DELETE);
@@ -403,7 +402,7 @@ fn panel() -> Drawing {
 }
 
 unsafe fn load(id: i32, expected: u64) -> Result<Option<Script>, String> {
-    let Some(found) = SCRIPTS.get().map(|detour| detour.call(id)) else {
+    let Some(found) = SCRIPTS.get().map(|(detour, _)| detour.call(id)) else {
         return Ok(None);
     };
     let Some(&[control, address]) = found.as_ref().filter(|pair| pair[0] != 0 && pair[1] != 0)
@@ -460,7 +459,7 @@ pub fn layout() -> Option<&'static Layout> {
 }
 
 pub fn unchanged(scripts: &[(i32, u64)]) -> Option<bool> {
-    let detour = SCRIPTS.get()?;
+    let (detour, _) = SCRIPTS.get()?;
     let mut same = true;
     for &(id, expected) in scripts {
         let found = unsafe { detour.call(id).as_ref() }?;
@@ -554,7 +553,7 @@ unsafe extern "system" fn script_lookup(id: i32) -> *const [u64; 2] {
             return script;
         }
     }
-    SCRIPTS.get().unwrap().call(id)
+    SCRIPTS.original().call(id)
 }
 
 unsafe extern "system" fn sprite_lookup(
@@ -577,7 +576,7 @@ unsafe extern "system" fn sprite_lookup(
             return own;
         }
     }
-    let detour = SPRITES.get().unwrap();
+    let detour = SPRITES.original();
     detour.call(cache, id, border, flip_x, flip_y, shadow, loaded)
 }
 
@@ -855,9 +854,8 @@ fn follow_external(redraw: &impl Fn(i32)) {
     if REMOVING.load(Ordering::Relaxed) {
         return;
     }
-    let before = external::all();
     let refreshed = external::refresh();
-    if refreshed.listing {
+    if let Some(before) = refreshed.replaced {
         follow_open(&before);
         if shown() {
             redraw(REDRAW_SCRIPT);
@@ -894,7 +892,7 @@ fn continue_lookup(redraw: &impl Fn(i32)) {
         return;
     };
     hiscores::look_up(name);
-    let index = built_in()
+    let index = BUILT_IN
         .iter()
         .position(|plugin| plugin.name() == hiscores::NAME);
     if let Some(index) = index {
@@ -978,21 +976,13 @@ pub unsafe fn hook(scripts: u64, sprites: u64) {
         return;
     }
     let (Some(scripts), Some(sprites)) = (
-        detour::create::<ScriptLookup>(scripts, script_lookup, "script lookup"),
-        detour::create::<SpriteLookup>(sprites, sprite_lookup, "sprite lookup"),
+        SCRIPTS.create(scripts, script_lookup),
+        SPRITES.create(sprites, sprite_lookup),
     ) else {
         return;
     };
-    detour::enable(
-        SPRITES.get_or_init(|| sprites),
-        "sprite lookup hook",
-        "Sprite lookup hooked",
-    );
-    detour::enable(
-        SCRIPTS.get_or_init(|| scripts),
-        "script lookup hook",
-        "Script lookup hooked",
-    );
+    SPRITES.enable(sprites, ());
+    SCRIPTS.enable(scripts, ());
     WORK.store(work::ADD, Ordering::Release);
 }
 
@@ -1014,14 +1004,6 @@ pub unsafe fn unhook() {
             agent_log!("Plugins left in the popout: no script ran to remove them.");
         }
     }
-    detour::disable(
-        SCRIPTS.get(),
-        "script lookup hook",
-        Some("Script lookup unhooked"),
-    );
-    detour::disable(
-        SPRITES.get(),
-        "sprite lookup hook",
-        Some("Sprite lookup unhooked"),
-    );
+    SCRIPTS.disable();
+    SPRITES.disable();
 }

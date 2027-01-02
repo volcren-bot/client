@@ -26,7 +26,7 @@ export type View = {
 	open: () -> boolean,
 	boxes: () -> { [number]: Widget }?,
 	owns: (slot: number) -> (MenuEntry) -> boolean,
-	empty: (() -> { [number]: boolean }?)?,
+	empty: ((slots: { ItemSlot }) -> { [number]: boolean }?)?,
 }
 
 export type Inv = {
@@ -85,7 +85,7 @@ Inv.LOSES_ITEM = table.freeze({ Drop = true, Destroy = true, Release = true }) :
 function Inv.new(container: number, size: number?, view: View?): Inv
 	local function slots(): { ItemSlot }?
 		local items = Host.item_container(container)
-		local empty = items and view and view.empty and view.empty()
+		local empty = items and view and view.empty and view.empty(items)
 		if items and empty and next(empty) then
 			local fixed: { ItemSlot } = {}
 			for i, s in ipairs(items) do
@@ -114,35 +114,12 @@ function Inv.new(container: number, size: number?, view: View?): Inv
 				table.insert(items, { slot = s.slot, id = s.id, quantity = s.quantity })
 			end
 		end
-		if with_names and #items > 0 then
-			local ids: { number } = {}
-			for i, s in ipairs(items) do
-				ids[i] = s.id
-			end
-			local names = Item.names(ids)
-			if names == nil then
-				return nil
-			end
-			for i, s in ipairs(items) do
-				s.name = names[i]
-			end
-		end
-		return items
+		return if with_names then Item.with_names(items) else items
 	end
 
 	local function matching(items: Item | { Item }): { Slot }?
-		local matcher = Item.matcher(items)
-		local all = filled(Item.needs_names(matcher))
-		if all == nil then
-			return nil
-		end
-		local found: { Slot } = {}
-		for _, s in ipairs(all) do
-			if Item.matches(matcher, s.id, s.name) then
-				table.insert(found, s)
-			end
-		end
-		return found
+		local all = filled(false)
+		return if all then Item.matching(items, all) else nil
 	end
 
 	local function item(slot: number): Slot?

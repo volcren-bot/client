@@ -2,33 +2,6 @@ use super::*;
 
 const SLOPE_FACTOR: f64 = 0.02454369;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Projectiles {
-    pub list: u32,
-    pub node: u32,
-    pub cycle: u32,
-    pub source_level: u32,
-    pub source_x: u32,
-    pub source_y: u32,
-    pub source_actor: u32,
-    pub start_height: u32,
-    pub target_level: u32,
-    pub target_x: u32,
-    pub target_y: u32,
-    pub target_actor: u32,
-    pub end_height: u32,
-    pub start_cycle: u32,
-    pub end_cycle: u32,
-    pub slope: u32,
-    pub start_pos: u32,
-    pub id: u32,
-    pub x: u32,
-    pub z: u32,
-    pub y: u32,
-    pub orientation: u32,
-    pub moving: u32,
-}
-
 fn field(i: &Instruction) -> Option<u32> {
     (i.op_kinds().any(|k| k == OpKind::Memory)
         && !matches!(
@@ -79,7 +52,7 @@ fn position_args(before: &[Instruction]) -> Option<(u32, u32, u32, u32)> {
     Some((actor?, x?, y?, level?))
 }
 
-fn update_fields(instrs: &[Instruction], slope_rvas: &HashSet<u32>) -> Option<Projectiles> {
+fn update_fields(instrs: &[Instruction], slope_rvas: &HashSet<u32>) -> Option<ProjectileLayout> {
     let start_cycle = instrs
         .iter()
         .take(16)
@@ -186,7 +159,7 @@ fn update_fields(instrs: &[Instruction], slope_rvas: &HashSet<u32>) -> Option<Pr
         .flatten()
     })?;
 
-    Some(Projectiles {
+    Some(ProjectileLayout {
         list: 0,
         node: 0,
         cycle: 0,
@@ -210,6 +183,7 @@ fn update_fields(instrs: &[Instruction], slope_rvas: &HashSet<u32>) -> Option<Pr
         y,
         orientation,
         moving,
+        reserved: 0,
     })
 }
 
@@ -254,7 +228,7 @@ fn list_thunk(instrs: &[Instruction], loop_rva: u32) -> Option<u32> {
         .then(|| add.immediate(1) as u32)
 }
 
-fn constructor_id(instrs: &[Instruction], fields: &Projectiles) -> Option<u32> {
+fn constructor_id(instrs: &[Instruction], fields: &ProjectileLayout) -> Option<u32> {
     let stores = |mnemonic: Mnemonic, at: u32| {
         instrs.iter().any(|i| {
             i.mnemonic() == mnemonic && i.op0_kind() == OpKind::Memory && field(i) == Some(at)
@@ -283,7 +257,7 @@ fn constructor_id(instrs: &[Instruction], fields: &Projectiles) -> Option<u32> {
     })
 }
 
-pub fn find_projectiles(pe: &Pe) -> Result<Projectiles, ScanError> {
+pub fn find_projectiles(pe: &Pe) -> Result<ProjectileLayout, ScanError> {
     let slope_rvas = constant_rvas(pe, SLOPE_FACTOR);
     if slope_rvas.is_empty() {
         return Err(ScanError::NotFound);

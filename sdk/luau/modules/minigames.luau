@@ -59,33 +59,15 @@ local function offers(option: string, id: number?, index: number?): boolean
 	end, Minigames.HOVER_TIMEOUT_MS, Minigames.POLL_MS)
 end
 
-local function shown(w: Widget, view: Widget): boolean
-	return w.y >= view.y and w.y + w.height <= view.y + view.height
-end
-
 local function scroll_to<T>(view: () -> Widget?, find: () -> T?, area: (T) -> Widget): T?
-	local last: number? = nil
-	for _ = 1, Minigames.MAX_SCROLLS do
-		local v = view()
-		local found = find()
-		if v == nil or found == nil then
-			return nil
-		end
-		local w = area(found)
-		if shown(w, v) then
-			return found
-		end
-		if last == w.y then
-			return nil
-		end
-		last = w.y
-		local down = w.y > v.y
-		local away = if down then w.y + w.height - (v.y + v.height) else v.y - w.y
-		local notches = math.clamp(math.ceil(away / Minigames.NOTCH_PIXELS), 1, Minigames.MAX_NOTCHES)
-		Mouse.scroll(notches, down, v)
-		Random.sleep(150, 300)
-	end
-	return nil
+	return Widgets.scroll_to({
+		view = view,
+		find = find,
+		area = area,
+		notches = Widgets.notches(Minigames.NOTCH_PIXELS, Minigames.MAX_NOTCHES),
+		pause = { 150, 300 },
+		tries = Minigames.MAX_SCROLLS,
+	})
 end
 
 function Minigames.is_open(): boolean
@@ -178,14 +160,7 @@ function Minigames.close_button(): Widget?
 end
 
 function Minigames.close(key_probability: number?): boolean
-	if not Minigames.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Minigames.GROUP,
-		Minigames.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Minigames.GROUP, Minigames.close_button, Toplevel.escape_chance(key_probability))
 end
 
 local Grouping = {}

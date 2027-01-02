@@ -5,7 +5,7 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement;
 
-use crate::api::models::{Message, MessageReplied, MessageReply, Messages, MessagesRead};
+use crate::api::models::{Message, MessageReply, Messages, MessagesRead};
 use crate::ui::{theme, widgets};
 
 const POLL_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -95,10 +95,10 @@ impl Inbox {
         self.messages.first().map(|m| m.activity)
     }
 
-    fn replied(&mut self, message: i64, result: Result<MessageReplied, ApiError>) {
+    fn replied(&mut self, message: i64, result: Result<(), ApiError>) {
         self.sending = None;
         match result {
-            Ok(_) => {
+            Ok(()) => {
                 self.replies.remove(&message);
                 self.reply_error = None;
                 self.next_fetch = None;
@@ -181,7 +181,7 @@ impl LoaderApp {
         &mut self,
         fetch: u64,
         message: i64,
-        result: Result<MessageReplied, ApiError>,
+        result: Result<(), ApiError>,
     ) {
         if fetch == self.inbox.fetch {
             self.inbox.replied(message, result);
@@ -245,12 +245,8 @@ impl LoaderApp {
         let unread = self.inbox.unread;
         (unread > 0).then(|| {
             let noun = if unread == 1 { "message" } else { "messages" };
-            badge("topbar-inbox", ICON_INBOX, format!("{unread} new {noun}")).on_click(cx.listener(
-                |app, _: &ClickEvent, _, cx| {
-                    app.go(Page::Inbox, None);
-                    cx.notify();
-                },
-            ))
+            badge("topbar-inbox", ICON_INBOX, format!("{unread} new {noun}"))
+                .on_click(on_click(cx, |app| app.go(Page::Inbox, None)))
         })
     }
 
@@ -258,11 +254,11 @@ impl LoaderApp {
         let unread = self.inbox.unread_reports;
         (unread > 0 && !self.api.config().site_url.is_empty()).then(|| {
             let noun = if unread == 1 { "report" } else { "reports" };
-            badge("topbar-reports", ICON_REPORTS, format!("{unread} {noun}")).on_click(cx.listener(
-                |app, _: &ClickEvent, _, cx| {
+            badge("topbar-reports", ICON_REPORTS, format!("{unread} {noun}")).on_click(on_click(
+                cx,
+                |app| {
                     open_site(&app.api.config().site_url, "/reports/unread");
                     app.inbox.reports_opened(Instant::now());
-                    cx.notify();
                 },
             ))
         })
@@ -473,9 +469,7 @@ fn conversation(id: i64, activity: i64, replies: &[(bool, &str)], read: bool) ->
         activity,
         replies: replies
             .iter()
-            .enumerate()
-            .map(|(i, &(from_team, body))| MessageReply {
-                id: i as i64 + 1,
+            .map(|&(from_team, body)| MessageReply {
                 from_team,
                 body: body.into(),
                 created_at: "2026-12-12T11:00:00.000+00:00".into(),
@@ -621,7 +615,7 @@ mod tests {
         assert_eq!(inbox.sending, None);
         assert!(inbox.reply_error.as_ref().is_some_and(|(id, _)| *id == 2));
         assert!(!inbox.due(Instant::now()));
-        inbox.replied(2, Ok(MessageReplied { id: 9 }));
+        inbox.replied(2, Ok(()));
         assert_eq!(inbox.reply_error, None);
         assert!(inbox.due(Instant::now()));
     }

@@ -186,14 +186,7 @@ function Lamp.close_button(): Widget?
 end
 
 function Lamp.close(key_probability: number?): boolean
-	if not Lamp.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Lamp.GROUP,
-		Lamp.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Lamp.GROUP, Lamp.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Lamp.slot(item: (number | string)?): number?

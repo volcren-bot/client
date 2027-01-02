@@ -85,7 +85,9 @@ use ipc::{
 
 use crate::{
     Client, Connection, GameState, Image, ItemIconRequest, Layer, LoadReport, NamedItem, Overlay,
-    Position, Proxy, ProxyStatus, Rgba, Widget, dll_version,
+    Position, Proxy, ProxyStatus, Rgba, Widget,
+    cache::file_in,
+    dll_version,
     memory::Memory,
     projection::{self, Terrain},
     state,
@@ -601,7 +603,7 @@ fn read_header(pid: u32) -> Option<Result<Header, Incompatible>> {
         .ok()
         .and_then(|session| {
             session
-                .shared(pid, |_| String::new())
+                .shared(pid)
                 .ok()
                 .map(|view| view.data().header().read())
         })
@@ -699,19 +701,16 @@ struct Session {
     frame: OnceLock<Option<Handle>>,
     shared: OnceLock<AgentView>,
     world: OnceLock<View>,
+    packets: OnceLock<LogView<Log>>,
     requests: Mutex<HashMap<u32, Arc<Handle>>>,
 }
 
 impl Session {
-    fn shared(
-        &self,
-        pid: u32,
-        unmapped: impl FnOnce(io::Error) -> String,
-    ) -> Result<&AgentView, String> {
+    fn shared(&self, pid: u32) -> Result<&AgentView, String> {
         if let Some(view) = self.shared.get() {
             return Ok(view);
         }
-        let view = AgentView::open(pid, unmapped)?;
+        let view = AgentView::open(pid)?;
         Ok(self.shared.get_or_init(|| view))
     }
 
@@ -729,6 +728,17 @@ impl Session {
             }
         };
         Ok(unsafe { Mapped::attach(view.ptr()) })
+    }
+
+    fn packets(&self, pid: u32) -> Result<Mapped<'_, Log>, String> {
+        let view = match self.packets.get() {
+            Some(view) => view,
+            None => {
+                let view = PACKET_LOG.open(pid, FILE_MAP_READ, "")?;
+                self.packets.get_or_init(|| view)
+            }
+        };
+        Ok(view.log())
     }
 
     fn request_mutex(&self, pid: u32, message: u32) -> Option<Arc<Handle>> {
@@ -765,6 +775,7 @@ fn session(pid: u32) -> Result<Arc<Session>, String> {
         frame: OnceLock::new(),
         shared: OnceLock::new(),
         world: OnceLock::new(),
+        packets: OnceLock::new(),
         requests: Mutex::new(HashMap::new()),
     });
     sessions.push((pid, session.clone()));
@@ -991,16 +1002,20 @@ fn model(pid: u32, request: ModelRequest) -> Result<Option<crate::EntityModel>, 
     let args = decode::model::args(&request).ok_or("the model request is out of range")?;
     let model: Option<decode::model::Model> =
         ask_worker(pid, worker_kind::MODEL, args).ok_or_else(|| no_frame("model"))?;
-    Ok(model.map(|m| crate::EntityModel {
-        bounding_box: m.bounding_box,
-        orientation: m.orientation,
-        vertex_count: m.vertex_count,
-        corners: m.corners,
-        hull: m.hull,
-        face_count: m.face_count,
-        faces: m.faces,
-        frame_count: 0,
-    }))
+    Ok(model.map(|model| entity_model(model, 0)))
+}
+
+fn entity_model(model: decode::model::Model, frame_count: u32) -> crate::EntityModel {
+    crate::EntityModel {
+        bounding_box: model.bounding_box,
+        orientation: model.orientation,
+        vertex_count: model.vertex_count,
+        corners: model.corners,
+        hull: model.hull,
+        face_count: model.face_count,
+        faces: model.faces,
+        frame_count,
+    }
 }
 
 pub(crate) fn act_send(pid: u32, request: &ActRequest) -> Result<(u32, ActState), String> {
@@ -1175,18 +1190,8 @@ pub fn npc_type_model(
     })?;
     let projected =
         decode::model::project(&geometry, orientation, |offset| projector.point(offset));
-    Ok(
-        decode::model::summary(&[projected], orientation).map(|m| crate::EntityModel {
-            bounding_box: m.bounding_box,
-            orientation: m.orientation,
-            vertex_count: m.vertex_count,
-            corners: m.corners,
-            hull: m.hull,
-            face_count: m.face_count,
-            faces: m.faces,
-            frame_count,
-        }),
-    )
+    Ok(decode::model::summary(&[projected], orientation)
+        .map(|model| entity_model(model, frame_count)))
 }
 
 pub fn player_model(pid: u32, player_index: i32) -> Result<Option<crate::EntityModel>, String> {
@@ -1274,25 +1279,36 @@ fn cached_locs(pid: u32) -> Result<Arc<decode::locs::Locs>, String> {
     })
 }
 
-pub fn locs(pid: u32, plane: Option<i32>) -> Result<Vec<crate::Loc>, String> {
-    use decode::locs::request::PLAYER_PLANE;
+pub fn locs(
+    pid: u32,
+    plane: Option<i32>,
+    filter: &crate::LocFilter,
+) -> Result<Vec<crate::Loc>, String> {
+    use decode::locs::request::{ALL_PLANES, CLICKABLE_ONLY, PLAYER_PLANE};
     use decode::world::TOP_LEVEL_VIEW;
-    let request = match plane {
+    let planes = match plane {
+        _ if filter.all_planes => ALL_PLANES,
         Some(plane @ 0..=3) => plane,
         Some(plane) => return Err(format!("there is no plane {plane}")),
         None => PLAYER_PLANE,
     };
-    let own = locs_state(pid, request)?;
+    let clickable = if filter.clickable { CLICKABLE_ONLY } else { 0 };
+    let read = |planes: i32, view: i32| {
+        let mut reply = view_locs_state(pid, planes | clickable, view)?;
+        filter.apply(&mut reply);
+        Ok::<_, String>(reply)
+    };
+    let own = read(planes, ipc::state::OWN_VIEW)?;
     let mut list = loc_list(&own, None);
     if own.view != TOP_LEVEL_VIEW {
-        let main = view_locs_state(pid, PLAYER_PLANE, TOP_LEVEL_VIEW)?;
+        let main = read(PLAYER_PLANE, TOP_LEVEL_VIEW)?;
         list.extend(loc_list(&main, Some(main.view)));
     }
     let (layout, memory) = world_reader(pid)?;
     let boats = world::world_entities(&memory, &layout.world).unwrap_or_default();
     for view in boats.iter().map(|b| b.view_id).filter(|&v| v != own.view) {
         let (Ok(locs), Some(placer)) = (
-            view_locs_state(pid, PLAYER_PLANE, view),
+            read(PLAYER_PLANE, view),
             world::main_placer(&memory, &layout.world, view),
         ) else {
             continue;
@@ -1449,7 +1465,7 @@ impl DiskCache {
         let files = Arc::new(files);
         let mut groups = lock(&self.groups);
         if groups.len() >= CACHED_GROUPS {
-            groups.clear();
+            groups.retain(|(index, _), _| *index == crate::cache::CONFIG_INDEX);
         }
         groups.insert((index, group), files.clone());
         Ok(Some(files))
@@ -1491,14 +1507,6 @@ impl DiskCache {
             .get_or_init(|| Arc::new(Items { names, notes }))
             .clone())
     }
-}
-
-fn file_in(group: &[(u32, Vec<u8>)], file: i32) -> Option<&[u8]> {
-    let file = u32::try_from(file).ok()?;
-    group
-        .iter()
-        .find(|(id, _)| *id == file)
-        .map(|(_, data)| data.as_slice())
 }
 
 fn fingerprint(seed: u64, ids: &[u32]) -> u64 {
@@ -1597,14 +1605,8 @@ fn cache_batches<T, R>(
     Ok(out)
 }
 
-fn config_ids(pid: u32, archive: i32) -> Result<Vec<i32>, String> {
-    Ok(
-        cache_archive_files(pid, crate::cache::CONFIG_INDEX, archive)?
-            .ids
-            .iter()
-            .map(|&id| id as i32)
-            .collect(),
-    )
+fn config_group(pid: u32, archive: i32) -> Result<Files, String> {
+    disk(pid)?.group(crate::cache::CONFIG_INDEX, archive as u32)
 }
 
 fn config_files(pid: u32, archive: i32, ids: &[i32]) -> Result<Vec<Option<Vec<u8>>>, String> {
@@ -1727,16 +1729,16 @@ pub fn item_two_handed(pid: u32, ids: &[i32]) -> Result<Vec<Option<bool>>, Strin
 }
 
 pub fn item_families(pid: u32, ids: &[i32]) -> Result<Vec<crate::config::ItemFamily>, String> {
-    let decode = |data: Option<Vec<u8>>| {
-        data.and_then(|data| crate::config::decode_obj(&data))
+    let decode = |data: &[u8]| {
+        crate::config::decode_obj(data)
             .filter(|def| !def.copy)
             .and_then(|def| Some((def.name?, crate::config::bonuses_of(&def.params))))
     };
-    let named: Vec<Option<(String, crate::config::Bonuses)>> =
-        config_files(pid, crate::config::OBJ_ARCHIVE, ids)?
-            .into_iter()
-            .map(decode)
-            .collect();
+    let items = config_group(pid, crate::config::OBJ_ARCHIVE)?;
+    let named: Vec<Option<(String, crate::config::Bonuses)>> = ids
+        .iter()
+        .map(|&id| file_in(&items, id).and_then(decode))
+        .collect();
     let wanted: Vec<(i32, Option<&str>, crate::config::Bonuses)> = ids
         .iter()
         .copied()
@@ -1746,13 +1748,11 @@ pub fn item_families(pid: u32, ids: &[i32]) -> Result<Vec<crate::config::ItemFam
             None => (id, None, crate::config::Bonuses::default()),
         })
         .collect();
-    let all = config_ids(pid, crate::config::OBJ_ARCHIVE)?;
-    let every: Vec<(i32, String, crate::config::Bonuses)> = all
+    let every: Vec<(i32, String, crate::config::Bonuses)> = items
         .iter()
-        .zip(config_files(pid, crate::config::OBJ_ARCHIVE, &all)?)
-        .filter_map(|(&id, data)| {
+        .filter_map(|(id, data)| {
             let (name, bonuses) = decode(data)?;
-            Some((id, name, bonuses))
+            Some((*id as i32, name, bonuses))
         })
         .collect();
     Ok(crate::config::item_families(
@@ -1764,12 +1764,9 @@ pub fn item_families(pid: u32, ids: &[i32]) -> Result<Vec<crate::config::ItemFam
 }
 
 pub fn every_item_def(pid: u32) -> Result<BTreeMap<i32, crate::config::ObjDef>, String> {
-    let ids = config_ids(pid, crate::config::OBJ_ARCHIVE)?;
-    let files = config_files(pid, crate::config::OBJ_ARCHIVE, &ids)?;
-    Ok(ids
-        .into_iter()
-        .zip(files)
-        .filter_map(|(id, data)| Some((id, crate::config::decode_obj(&data?)?)))
+    Ok(config_group(pid, crate::config::OBJ_ARCHIVE)?
+        .iter()
+        .filter_map(|(id, data)| Some((*id as i32, crate::config::decode_obj(data)?)))
         .collect())
 }
 
@@ -1777,20 +1774,12 @@ pub fn varbits_of(
     pid: u32,
     varp: u16,
 ) -> Result<Vec<(i32, decode::definitions::VarbitDef, Option<String>)>, String> {
-    let ids = config_ids(pid, crate::config::VARBIT_ARCHIVE)?;
-    let mut found = Vec::new();
-    for (&id, data) in ids
-        .iter()
-        .zip(config_files(pid, crate::config::VARBIT_ARCHIVE, &ids)?)
-    {
-        if let Some(def) = data
-            .as_deref()
-            .and_then(decode::definitions::decode_varbit)
-            .filter(|d| d.varp == varp)
-        {
-            found.push((id, def));
-        }
-    }
+    let mut found: Vec<(i32, decode::definitions::VarbitDef)> =
+        config_group(pid, crate::config::VARBIT_ARCHIVE)?
+            .iter()
+            .filter_map(|(id, data)| Some((*id as i32, decode::definitions::decode_varbit(data)?)))
+            .filter(|(_, def)| def.varp == varp)
+            .collect();
     found.sort_by_key(|(_, d)| d.lsb);
     let names = game_val_names(
         pid,
@@ -2124,43 +2113,6 @@ fn cache_climbables(
     Ok(crate::nav::scene_locs(flags, &locs, &lookup, request).1)
 }
 
-fn world_collision(pid: u32, regions: &[u32]) -> Result<crate::collision::WorldCollision, String> {
-    use crate::{cache::*, collision::*};
-    use decode::definitions::*;
-    let data = cache_files(pid, MAPS_INDEX, &map_square_files(regions))?;
-    let mut squares = Vec::new();
-    for (pair, &region) in data.as_chunks::<2>().0.iter().zip(regions) {
-        let (Some(terrain), Some(locs)) = (&pair[0], &pair[1]) else {
-            continue;
-        };
-        let settings = decode_terrain(terrain)
-            .ok_or_else(|| format!("map square {region}'s terrain doesn't decode"))?;
-        let locs =
-            decode_locs(locs).ok_or_else(|| format!("map square {region}'s locs don't decode"))?;
-        squares.push((region, settings, locs));
-    }
-    let mut ids: Vec<u32> = squares
-        .iter()
-        .flat_map(|(_, _, locs)| locs.iter().map(|l| l.id))
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let files: Vec<[i32; 2]> = ids.iter().map(|&id| [LOC_ARCHIVE, id as i32]).collect();
-    let defs: HashMap<u32, LocDef> = ids
-        .iter()
-        .zip(cache_files(pid, CONFIG_INDEX, &files)?)
-        .filter_map(|(&id, data)| Some((id, decode_loc(&data?)?)))
-        .collect();
-    let mut world = WorldCollision::default();
-    for (region, _, _) in &squares {
-        world.add_square(*region);
-    }
-    for (region, settings, locs) in &squares {
-        world.add_terrain_and_locs(*region, settings, locs, &|id| defs.get(&id).copied());
-    }
-    Ok(world)
-}
-
 fn map_square_files(regions: &[u32]) -> Vec<[i32; 2]> {
     regions
         .iter()
@@ -2171,7 +2123,7 @@ fn map_square_files(regions: &[u32]) -> Vec<[i32; 2]> {
 const WORLD_SQUARE_BATCH: usize = 16;
 const WORLD_FORMAT: u64 = 9;
 
-type WorldMovement = Arc<crate::collision::WorldCollision<crate::collision::Movement>>;
+type WorldMovement = Arc<crate::collision::WorldCollision>;
 static WORLD: Mutex<Option<(u64, u32, WorldMovement)>> = Mutex::new(None);
 
 fn world_cache_dir() -> PathBuf {
@@ -2212,22 +2164,13 @@ fn world_movement(pid: u32) -> Result<WorldMovement, String> {
         maps.ids.len(),
         loc_ids.ids.len()
     );
-    let files: Vec<[i32; 2]> = loc_ids
-        .ids
-        .iter()
-        .map(|&id| [LOC_ARCHIVE, id as i32])
-        .collect();
-    let mut defs = vec![None; loc_ids.ids.iter().max().map_or(0, |&m| m as usize + 1)];
+    let locs = config_group(pid, LOC_ARCHIVE)?;
+    let mut defs = vec![None; locs.last().map_or(0, |(id, _)| *id as usize + 1)];
     let mut undecoded = Vec::new();
-    for (&id, data) in loc_ids
-        .ids
-        .iter()
-        .zip(cache_files(pid, CONFIG_INDEX, &files)?)
-    {
-        match data.as_deref().map(decode_loc) {
-            Some(Some(def)) => defs[id as usize] = Some(def),
-            Some(None) => undecoded.push(id),
-            None => {}
+    for (id, data) in locs.iter() {
+        match decode_loc(data) {
+            Some(def) => defs[*id as usize] = Some(def),
+            None => undecoded.push(*id),
         }
     }
     if !undecoded.is_empty() {
@@ -2239,7 +2182,7 @@ fn world_movement(pid: u32) -> Result<WorldMovement, String> {
     }
     let def = |id: u32| defs.get(id as usize).copied().flatten();
 
-    let mut world = WorldCollision::<Movement>::default();
+    let mut world = WorldCollision::default();
     for &region in &maps.ids {
         world.add_square(region);
     }
@@ -2419,7 +2362,7 @@ pub fn sea_route(
     dangers: &[crate::sea::Danger],
 ) -> Result<Vec<[i32; 2]>, String> {
     let world = world_movement(pid)?;
-    let open = |x, y| world.flags(0, x, y).is_some_and(|m| m.0 == 0);
+    let open = |x, y| world.flags(0, x, y) == Some(0);
     crate::sea::sea_route(open, (from[0], from[1]), (to[0], to[1]), hull, dangers)
         .map(|legs| legs.into_iter().map(|(x, y)| [x, y]).collect())
         .map_err(|e| e.to_string())
@@ -2427,17 +2370,13 @@ pub fn sea_route(
 
 pub fn sea_room(pid: u32, at: [i32; 2]) -> Result<i32, String> {
     let world = world_movement(pid)?;
-    let open = |x, y| world.flags(0, x, y).is_some_and(|m| m.0 == 0);
+    let open = |x, y| world.flags(0, x, y) == Some(0);
     Ok(crate::sea::sea_room(open, (at[0], at[1])))
 }
 
 static SEEN_SCENES: Mutex<Vec<Arc<crate::scene_collision::SceneCollision>>> =
     Mutex::new(Vec::new());
 const SEEN_SCENES_KEPT: usize = 4;
-
-type RegionFlags = HashMap<u32, Arc<crate::collision::WorldCollision>>;
-
-static REGION_FLAGS: LazyLock<Mutex<RegionFlags>> = LazyLock::new(Default::default);
 
 fn whole_squares((x1, y1, x2, y2): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     use crate::collision::REGION_SIZE;
@@ -2450,34 +2389,11 @@ fn whole_squares((x1, y1, x2, y2): (i32, i32, i32, i32)) -> (i32, i32, i32, i32)
     )
 }
 
-fn region_flags(regions: &RegionFlags, plane: i32, x: i32, y: i32) -> Option<u32> {
-    use crate::collision::{REGION_SIZE, region_id};
-    let region = region_id(x.div_euclid(REGION_SIZE), y.div_euclid(REGION_SIZE));
-    regions.get(&region)?.flags(plane, x, y)
+fn within((x1, y1, x2, y2): (i32, i32, i32, i32), x: i32, y: i32) -> bool {
+    (x1..=x2).contains(&x) && (y1..=y2).contains(&y)
 }
 
 const SCENE_EDGE: i32 = 4;
-
-fn cache_regions(pid: u32, (x1, y1, x2, y2): (i32, i32, i32, i32)) -> Result<RegionFlags, String> {
-    use crate::collision::{REGION_SIZE, region_id};
-    let wanted: Vec<u32> = (x1.div_euclid(REGION_SIZE)..=x2.div_euclid(REGION_SIZE))
-        .flat_map(|rx| {
-            (y1.div_euclid(REGION_SIZE)..=y2.div_euclid(REGION_SIZE))
-                .map(move |ry| region_id(rx, ry))
-        })
-        .collect();
-    let mut cached = lock(&REGION_FLAGS);
-    let missing: Vec<u32> = wanted
-        .iter()
-        .copied()
-        .filter(|r| !cached.contains_key(r))
-        .collect();
-    if !missing.is_empty() {
-        let world = Arc::new(world_collision(pid, &missing)?);
-        cached.extend(missing.into_iter().map(|r| (r, world.clone())));
-    }
-    Ok(wanted.iter().map(|r| (*r, cached[r].clone())).collect())
-}
 
 struct HollowMark {
     plane: i32,
@@ -2600,23 +2516,25 @@ fn live_scene(pid: u32, from: [i32; 2]) -> Result<crate::scene_collision::SceneC
     Ok(scene)
 }
 
+fn world_unless_instance(pid: u32, instance: bool) -> Result<Option<WorldMovement>, String> {
+    (!instance).then(|| world_movement(pid)).transpose()
+}
+
 fn reach_flags(
     pid: u32,
     scene: crate::scene_collision::SceneCollision,
-    window: (i32, i32, i32, i32),
 ) -> Result<impl Fn(i32, i32) -> Option<u32>, String> {
-    let regions = if in_instance(pid).unwrap_or(true) {
-        RegionFlags::new()
-    } else {
-        cache_regions(pid, window)?
-    };
+    let world = world_unless_instance(pid, in_instance(pid).unwrap_or(true))?;
     let inner =
         |v: i32, base: i32| (base + SCENE_EDGE..base + SCENE_TILES - SCENE_EDGE).contains(&v);
     Ok(move |x: i32, y: i32| {
         if inner(x, scene.base_x) && inner(y, scene.base_y) {
             return scene.flags(x, y);
         }
-        region_flags(&regions, scene.plane, x, y).or_else(|| scene.flags(x, y))
+        world
+            .as_ref()
+            .and_then(|world| world.flags(scene.plane, x, y))
+            .or_else(|| scene.flags(x, y))
     })
 }
 
@@ -2625,10 +2543,7 @@ pub fn reach_route(
     from: [i32; 2],
     target: crate::pathfinding::Target,
 ) -> Result<crate::pathfinding::Route, String> {
-    use crate::pathfinding::GRAPH;
-    let scene = live_scene(pid, from)?;
-    let (x, y) = (from[0] - GRAPH / 2, from[1] - GRAPH / 2);
-    let flags = reach_flags(pid, scene, (x, y, x + GRAPH - 1, y + GRAPH - 1))?;
+    let flags = reach_flags(pid, live_scene(pid, from)?)?;
     crate::pathfinding::target_route(flags, (from[0], from[1]), &target)
         .ok_or_else(|| format!("no tile near {}, {} can be walked to", target.x, target.y))
 }
@@ -2638,14 +2553,8 @@ pub fn reach_tiles(
     target: crate::pathfinding::Target,
 ) -> Result<Vec<crate::pathfinding::Tile>, String> {
     let scene = live_scene(pid, [target.x, target.y])?;
-    let window = (
-        target.x - 1,
-        target.y - 1,
-        target.x + target.width,
-        target.y + target.length,
-    );
     Ok(crate::pathfinding::stand_tiles(
-        reach_flags(pid, scene, window)?,
+        reach_flags(pid, scene)?,
         &target,
     ))
 }
@@ -2696,7 +2605,8 @@ pub fn scene_route(
                     to.0, to.1, from.0, from.1
                 ));
             }
-            let regions = cache_regions(pid, bounds)?;
+            let world = world_movement(pid)?;
+            let area = whole_squares(bounds);
             let plane = scene.plane;
             let live = |s: &crate::scene_collision::SceneCollision, x: i32, y: i32| {
                 let inner = |v: i32, base: i32| {
@@ -2710,7 +2620,11 @@ pub fn scene_route(
             let flags = |x: i32, y: i32| {
                 live(&scene, x, y)
                     .or_else(|| seen.iter().find_map(|s| live(s, x, y)))
-                    .or_else(|| region_flags(&regions, plane, x, y))
+                    .or_else(|| {
+                        within(area, x, y)
+                            .then(|| world.flags(plane, x, y))
+                            .flatten()
+                    })
             };
             crate::scene_graph::route(&flags, bounds, from, to, &options)
         }
@@ -2950,30 +2864,20 @@ pub fn nav_plan(
     let defs = shown_locs(pid, &ids)?;
     let lookup = |id: i32| defs.get(&(id as u32));
 
+    let world = world_unless_instance(pid, instance)?;
     let attempt = |across: bool,
                    bounds: (i32, i32, i32, i32),
                    goal: crate::nav::Point|
      -> Result<Option<crate::nav::Plan>, String> {
-        let regions = if instance {
-            RegionFlags::new()
-        } else {
-            let squares = |north: i32| {
-                cache_regions(
-                    pid,
-                    whole_squares((bounds.0, bounds.1 + north, bounds.2, bounds.3 + north)),
-                )
-            };
-            let mut regions = squares(shift)?;
-            if across {
-                regions.extend(squares(UNDERGROUND - shift)?);
-            }
-            regions
-        };
+        let area = whole_squares(bounds);
         let cache = |x: i32, y: i32, plane: i32| {
-            let flags = region_flags(&regions, plane, x, y)?;
-            Some(flags & !flag::door_blocks(flags) & !flag::DOORS)
+            if !within(area, x, folded(y)) || (!across && across_to((x, y, plane))) {
+                return None;
+            }
+            let flags = world.as_ref()?.movement(plane, x, y)?.opened().flags();
+            Some(flags & !flag::DOORS)
         };
-        let edge = if regions.is_empty() { 0 } else { SCENE_EDGE };
+        let edge = if instance { 0 } else { SCENE_EDGE };
         let flags = |x: i32, y: i32, plane: i32| -> Option<u32> {
             let scene = live.get(plane as usize).and_then(Option::as_ref);
             if in_scene(x, y, edge) {
@@ -3108,27 +3012,16 @@ pub fn nav_plan(
     })
 }
 
-type SceneCollision = (i32, i32, i32, Vec<Vec<u32>>);
-
-pub fn scene_collision(pid: u32) -> Result<SceneCollision, String> {
+pub fn scene_collision(pid: u32) -> Result<crate::scene_collision::SceneCollision, String> {
     let (layout, memory) = reader(pid, part::COLLISION, "the scene's collision maps")?;
     let mut scene = crate::scene_collision::read(&memory, &layout)
         .ok_or("the scene's collision map can't be read")?;
     block_hollow_locs(pid, &mut [&mut scene])?;
-    let (x1, y1, x2, y2) = scene.bounds();
-    let flags = (x1..=x2)
-        .map(|x| {
-            (y1..=y2)
-                .map(|y| scene.flags(x, y).unwrap_or(u32::MAX))
-                .collect()
-        })
-        .collect();
-    Ok((x1, y1, scene.plane, flags))
+    Ok(scene)
 }
 
 pub fn player_plane(pid: u32) -> Result<i32, String> {
-    let (layout, memory) = reader(pid, part::PROJECTION, "the scene")?;
-    state::game_state(&memory, &layout)
+    game_state(pid)?
         .position
         .and_then(|p| p.plane)
         .ok_or_else(|| "not logged in".into())
@@ -3166,16 +3059,7 @@ pub fn collision_area(
     x2: i32,
     y2: i32,
 ) -> Result<Vec<Vec<Option<u32>>>, String> {
-    use crate::collision::{REGION_SIZE, region_id};
-    let mut regions = Vec::new();
-    for rx in (x1 / REGION_SIZE - 1)..=(x2 / REGION_SIZE + 1) {
-        for ry in (y1 / REGION_SIZE - 1)..=(y2 / REGION_SIZE + 1) {
-            if rx >= 0 && ry >= 0 {
-                regions.push(region_id(rx, ry));
-            }
-        }
-    }
-    let world = world_collision(pid, &regions)?;
+    let world = world_movement(pid)?;
     Ok((x1..=x2)
         .map(|x| (y1..=y2).map(|y| world.flags(plane, x, y)).collect())
         .collect())
@@ -3992,7 +3876,7 @@ pub fn packet_layouts(pid: u32) -> Result<Option<Vec<crate::PacketLayout>>, Stri
 }
 
 pub fn movement(pid: u32) -> Result<Option<crate::Movement>, String> {
-    let Some(seen) = PACKET_LOG.read(pid, |log| log.movement())? else {
+    let Some(seen) = session(pid)?.packets(pid)?.movement() else {
         return Ok(None);
     };
     let (layout, memory) = reader(
@@ -4222,12 +4106,12 @@ fn current_connection(pid: u32) -> Result<Connection, String> {
 struct AgentView(View);
 
 impl AgentView {
-    fn open(pid: u32, unmapped: impl FnOnce(io::Error) -> String) -> Result<Self, String> {
+    fn open(pid: u32) -> Result<Self, String> {
         let mapping = open_mapping(shared_memory_name(pid), FILE_MAP_WRITE)
             .ok_or_else(|| no_shared_memory(pid))?;
         View::new(mapping, FILE_MAP_WRITE, AGENT_DATA_SIZE)
             .map(Self)
-            .map_err(unmapped)
+            .map_err(|e| format!("Cannot map the shared memory of client {pid}: {e}"))
     }
 
     fn data(&self) -> Mapped<'_, AgentData> {
@@ -4236,23 +4120,14 @@ impl AgentView {
 }
 
 pub fn screenshot(pid: u32, path: &Path) -> Result<(i32, i32), String> {
-    let connection = connection(pid).ok_or_else(|| no_shared_memory(pid))?;
-    if connection.protocol != ipc::PROTOCOL_VERSION {
-        return Err(format!(
-            "Client {pid} runs agent protocol {}, this is {}: reload agent",
-            connection.protocol,
-            ipc::PROTOCOL_VERSION
-        ));
-    }
+    let connection = current_connection(pid)?;
     let (width, height) = (connection.width, connection.height);
     let size = width.max(0) as usize * height.max(0) as usize * 4;
     if size == 0 || size > IMAGE_DATA_SIZE {
         return Err(format!("Client {pid} hasn't captured a frame yet"));
     }
 
-    let view = AgentView::open(pid, |_| {
-        format!("Cannot map the shared memory of client {pid}")
-    })?;
+    let view = AgentView::open(pid)?;
     let data = view.data();
     let was_capturing = data.capturing();
     if !was_capturing {
@@ -4283,9 +4158,7 @@ pub fn screenshot(pid: u32, path: &Path) -> Result<(i32, i32), String> {
 }
 
 pub fn dev_options(pid: u32) -> Result<u32, String> {
-    let view = AgentView::open(pid, |_| {
-        format!("Cannot map the shared memory of client {pid}")
-    })?;
+    let view = AgentView::open(pid)?;
     let header = view.data().header();
     header
         .read()
@@ -5120,7 +4993,7 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
         let here = here()?;
         let (origin_x, origin_y) = scene_origin(&here);
         let collision = collision.get(|| crate::scene_collision(pid))?;
-        let flag_at = |x: i32, y: i32| collision_at(collision, x, y);
+        let flag_at = |x: i32, y: i32| collision.flags(x, y).unwrap_or(0);
         let from = (here.x, here.y);
         for x in here.x - LOS_RANGE..=here.x + LOS_RANGE {
             for y in here.y - LOS_RANGE..=here.y + LOS_RANGE {
@@ -5140,13 +5013,12 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
         let here = here()?;
         let plane = here.plane.ok_or("the player's plane isn't known")?;
         let world = world_movement(pid)?;
+        let walked = |x: i32, y: i32| world.flags(plane, x, y);
         let (origin_x, origin_y) = scene_origin(&here);
         for dx in -1..=1 {
             for dy in -1..=1 {
                 let tile = [here.x + dx - origin_x, here.y + dy - origin_y];
-                if (dx, dy) != (0, 0)
-                    && in_scene(tile)
-                    && crate::pathfinding::can_step(&world, plane, here.x, here.y, dx, dy)
+                if in_scene(tile) && crate::pathfinding::step_open(&walked, here.x, here.y, dx, dy)
                 {
                     plan.path(&tile_corners(tile), LOCAL_VALID_MOVEMENT_COLOR, true);
                 }
@@ -5164,16 +5036,16 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
             .map(|t| (t.x, t.y))
             .collect();
         let flags = |x: i32, y: i32| {
-            let tile = collision_at(collision, x, y);
-            let known = in_scene([x - origin_x, y - origin_y])
-                && tile != crate::scene_collision::RING
-                && tile != u32::MAX;
-            known.then(|| {
-                if npc_tiles.contains(&(x, y)) {
-                    tile | crate::collision::flag::OBJECT
-                } else {
-                    tile
-                }
+            let tile = collision
+                .flags(x, y)
+                .filter(|&tile| tile != crate::scene_collision::RING)?;
+            if !in_scene([x - origin_x, y - origin_y]) {
+                return None;
+            }
+            Some(if npc_tiles.contains(&(x, y)) {
+                tile | crate::collision::flag::OBJECT
+            } else {
+                tile
             })
         };
         let open =
@@ -5326,11 +5198,9 @@ fn highlights(pid: u32, options: u32) -> Result<Vec<Shape>, String> {
                 lines.push(format!("Flags: {settings}"));
             }
             if on("movement-flags") {
-                let names = crate::devtools::movement_flag_names(collision_at(
-                    collision.get(|| crate::scene_collision(pid))?,
-                    x,
-                    y,
-                ));
+                let collision = collision.get(|| crate::scene_collision(pid))?;
+                let flags = collision.flags(x, y).unwrap_or(0);
+                let names = crate::devtools::movement_flag_names(flags);
                 if names.is_empty() {
                     lines.push("No movement flags".to_string());
                 }
@@ -5385,14 +5255,6 @@ impl<T> Fetched<T> {
     }
 }
 
-fn collision_at((x1, y1, _, flags): &SceneCollision, x: i32, y: i32) -> u32 {
-    flags
-        .get((x - x1) as usize)
-        .and_then(|column| column.get((y - y1) as usize))
-        .copied()
-        .unwrap_or(0)
-}
-
 fn with_overlay(
     pid: u32,
     mode: u8,
@@ -5405,13 +5267,12 @@ fn with_overlay(
         return Err(format!("Client {pid} hasn't rendered a frame yet"));
     }
 
-    let unmapped = |e| format!("Cannot map agent's shared memory in client {pid}: {e}");
     let session = session(pid).ok();
     let owned;
     let view = match session.as_deref() {
-        Some(session) => session.shared(pid, unmapped)?,
+        Some(session) => session.shared(pid)?,
         None => {
-            owned = AgentView::open(pid, unmapped)?;
+            owned = AgentView::open(pid)?;
             &owned
         }
     };

@@ -87,25 +87,12 @@ export type Deposit = {
 }
 export type Entry = Item | Deposit
 
-local function child(child_id: number, index: number): Widget?
-	local kids = widget_children(GROUP, child_id)
-	if kids == nil then
-		return nil
-	end
-	for _, k in ipairs(kids) do
-		if k.index == index then
-			return k
-		end
-	end
-	return nil
-end
-
 local function component(child_id: number): Widget?
 	return Host.widget(GROUP, child_id)
 end
 
 local function title(): string?
-	local w = child(PANEL_CHILD, TITLE_INDEX)
+	local w = Widgets.child(GROUP, PANEL_CHILD, TITLE_INDEX)
 	if w == nil then
 		return nil
 	end
@@ -412,17 +399,7 @@ function DepositBox.enable_slot_locks(): boolean
 end
 
 function DepositBox.lock_slot(slot: number, locked: boolean): boolean
-	local slots = Inventory.locked_slots()
-	if slots == nil then
-		return false
-	end
-	if (slots[slot] == true) == locked then
-		return true
-	end
-	if not items.interact_slot(slot, if locked then "Lock-slot" else "Unlock-slot") then
-		return false
-	end
-	return Inventory.wait_slot_locked(slot, locked)
+	return Inventory.lock_slot(items, slot, locked)
 end
 
 function DepositBox.deposit_inventory(): boolean
@@ -439,7 +416,7 @@ end
 
 function DepositBox.close(key_probability: number?, timeout_ms: number?): boolean
 	return Toplevel.close(GROUP, function()
-		return child(PANEL_CHILD, CLOSE_INDEX)
+		return Widgets.child(GROUP, PANEL_CHILD, CLOSE_INDEX)
 	end, key_probability, timeout_ms)
 end
 

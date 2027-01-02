@@ -85,7 +85,7 @@ Definition:
 ```luau
 function Inventory.locked_slots(): { [number]: boolean }?
 ```
-Slots locked from the bank or deposit box side panel (`Lock-slot`), by slot index; `nil` when unreadable. A lock belongs to the slot, not the item: the "Deposit inventory" buttons skip locked slots unless `locks_ignored`, while depositing a locked slot's item from its own menu still works. Lock and unlock with `Bankmain.lock_slot` or `DepositBox.lock_slot`.
+Slots locked from the bank or deposit box side panel (`Lock-slot`), by slot index; `nil` when unreadable. A lock belongs to the slot, not the item: the "Deposit inventory" buttons skip locked slots unless `locks_ignored`, while depositing a locked slot's item from its own menu still works. Lock and unlock with `Bankmain.lock_slot` or `DepositBox.lock_slot`, which find their own side panel and call `Inventory.lock_slot`.
 
 Example:
 ```luau
@@ -94,6 +94,22 @@ local Inventory = require("@volcren/inventory")
 for slot in pairs(Inventory.locked_slots() or {}) do
 	print("locked", slot)
 end
+```
+
+## Inventory.lock_slot
+
+Definition:
+```luau
+function Inventory.lock_slot(shown: Inv.Inv, slot: number, locked: boolean): boolean
+```
+Locks or unlocks a slot with "Lock-slot" or "Unlock-slot" on `shown`, the inventory as the open side panel draws it, and waits for the change. True without a click when the slot is already that way; false when the locks are unreadable or the option isn't there (`Inventory.lock_options_shown`).
+
+Example:
+```luau
+local Bankmain = require("@volcren/bankmain")
+local Inventory = require("@volcren/inventory")
+
+print(Inventory.lock_slot(Bankmain.inventory, 0, true))
 ```
 
 ## Inventory.is_full

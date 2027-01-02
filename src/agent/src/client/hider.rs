@@ -14,10 +14,8 @@ use ipc::{
     state::{game_state, part, Layout},
 };
 
-use retour::GenericDetour;
-
 use super::{
-    detour,
+    detour::Hook,
     lower_planes::{self, LowerPlanes},
     minimap,
     offsets::{loc_kind, Hider},
@@ -155,8 +153,8 @@ static CHOICE: Saved<Choice> = Saved::new();
 static TRACKED: Mutex<Option<Tracked>> = Mutex::new(None);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
-static QUEUE_TEXT: OnceLock<GenericDetour<QueueText>> = OnceLock::new();
-static DRAW_SPOT_ANIMS: OnceLock<GenericDetour<DrawSpotAnims>> = OnceLock::new();
+static QUEUE_TEXT: Hook<QueueText> = Hook::new("Overhead text queue");
+static DRAW_SPOT_ANIMS: Hook<DrawSpotAnims> = Hook::new("Actor spot animation draw");
 
 pub fn set_rule(module_base: u64, hider: Hider) {
     let at = |rva: u32| unsafe { std::mem::transmute::<u64, Predicate>(module_base + rva as u64) };
@@ -173,38 +171,16 @@ pub fn set_rule(module_base: u64, hider: Hider) {
 }
 
 pub unsafe fn hook_overhead_text(module_base: u64, queue: u32) {
-    let Some(detour) = detour::create::<QueueText>(
-        module_base + queue as u64,
-        queue_text,
-        "overhead text queue",
-    ) else {
-        return;
-    };
-    detour::enable(
-        QUEUE_TEXT.get_or_init(|| detour),
-        "overhead text hook",
-        "Overhead text hooked",
-    );
-}
-
-pub unsafe fn unhook() {
-    detour::disable(QUEUE_TEXT.get(), "overhead text hook", None);
-    detour::disable(DRAW_SPOT_ANIMS.get(), "actor spot animation hook", None);
+    QUEUE_TEXT.install(module_base + queue as u64, queue_text, ());
 }
 
 pub unsafe fn hook_actor_spot_anims(module_base: u64, draw: u32) {
-    let Some(detour) = detour::create::<DrawSpotAnims>(
-        module_base + draw as u64,
-        draw_spot_anims,
-        "actor spot animation draw",
-    ) else {
-        return;
-    };
-    detour::enable(
-        DRAW_SPOT_ANIMS.get_or_init(|| detour),
-        "actor spot animation hook",
-        "Actor spot animations hooked",
-    );
+    DRAW_SPOT_ANIMS.install(module_base + draw as u64, draw_spot_anims, ());
+}
+
+pub unsafe fn unhook() {
+    QUEUE_TEXT.disable();
+    DRAW_SPOT_ANIMS.disable();
 }
 
 unsafe extern "system" fn draw_spot_anims(
@@ -222,8 +198,7 @@ unsafe extern "system" fn draw_spot_anims(
             .is_some_and(|rule| *((actor + rule.hider.hidden as u64) as *const u8) != 0);
     if !hidden {
         DRAW_SPOT_ANIMS
-            .get()
-            .unwrap()
+            .original()
             .call(client, view, actor, tint, height, tag);
     }
 }
@@ -234,7 +209,7 @@ unsafe extern "system" fn queue_text(client: u64, actor: u64, point: u64, player
         .get()
         .is_none_or(|rule| *((actor + rule.hider.shows_2d as u64) as *const u8) != 0);
     if shown {
-        QUEUE_TEXT.get().unwrap().call(client, actor, point, player);
+        QUEUE_TEXT.original().call(client, actor, point, player);
     }
 }
 

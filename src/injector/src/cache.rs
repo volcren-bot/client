@@ -16,6 +16,12 @@ pub struct CacheIds {
     pub fingerprint: u64,
 }
 
+pub fn file_in(group: &[(u32, Vec<u8>)], file: i32) -> Option<&[u8]> {
+    let file = u32::try_from(file).ok()?;
+    let at = group.binary_search_by_key(&file, |(id, _)| *id).ok()?;
+    Some(&group[at].1)
+}
+
 pub fn game_val_name(kind: u32, data: &[u8]) -> &[u8] {
     let data = match kind {
         ipc::state::game_val::TABLE => data.get(1..).unwrap_or_default(),
@@ -31,11 +37,20 @@ mod tests {
     use ipc::state::game_val;
 
     #[test]
+    fn finds_a_file_by_its_id_and_nothing_for_a_missing_one() {
+        let group = [(2, vec![20]), (5, vec![50]), (9, vec![])];
+        assert_eq!(file_in(&group, 2), Some(&[20][..]));
+        assert_eq!(file_in(&group, 5), Some(&[50][..]));
+        assert_eq!(file_in(&group, 9), Some(&[][..]));
+        for missing in [-1, 0, 3, 10] {
+            assert_eq!(file_in(&group, missing), None);
+        }
+        assert_eq!(file_in(&[], 0), None);
+    }
+
+    #[test]
     fn parses_each_game_val_format() {
-        assert_eq!(
-            game_val_name(game_val::OBJ, b"bucket_empty"),
-            b"bucket_empty"
-        );
+        assert_eq!(game_val_name(0, b"bucket_empty"), b"bucket_empty");
         assert_eq!(
             game_val_name(game_val::INTERFACE, b"inventory\0\0\0items\0\xff\xff"),
             b"inventory"

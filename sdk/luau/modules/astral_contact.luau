@@ -4,7 +4,6 @@ type Widget = Host.Widget
 local Interact = require("@volcren/interact")
 local Magic = require("@volcren/magic")
 local Minimenu = require("@volcren/minimenu")
-local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local Toplevel = require("@volcren/toplevel")
 local Widgets = require("@volcren/widgets")
@@ -40,26 +39,20 @@ function AstralContact.entry(name: string): Widget?
 end
 
 function AstralContact.scroll_to(name: string): Widget?
-	local last: number? = nil
-	for _ = 1, AstralContact.MAX_SCROLLS do
-		local view = Host.widget(AstralContact.GROUP, AstralContact.VIEW)
-		local entry = AstralContact.entry(name)
-		if view == nil or entry == nil then
-			return nil
-		end
-		if entry.y >= view.y and entry.y + entry.height <= view.y + view.height then
-			return entry
-		end
-		if last == entry.y then
-			return nil
-		end
-		last = entry.y
-		local down = entry.y > view.y
-		local away = if down then entry.y + entry.height - (view.y + view.height) else view.y - entry.y
-		Mouse.scroll(math.clamp(math.ceil(away / AstralContact.NOTCH_PIXELS), 1, 3), down, view)
-		Random.sleep(150, 300)
-	end
-	return nil
+	return Widgets.scroll_to({
+		view = function(): Widget?
+			return Host.widget(AstralContact.GROUP, AstralContact.VIEW)
+		end,
+		find = function(): Widget?
+			return AstralContact.entry(name)
+		end,
+		area = function(found: Widget): Widget
+			return found
+		end,
+		notches = Widgets.notches(AstralContact.NOTCH_PIXELS, 3),
+		pause = { 150, 300 },
+		tries = AstralContact.MAX_SCROLLS,
+	})
 end
 
 function AstralContact.shortcut(options: { string }): string?

@@ -61,6 +61,21 @@ Example:
 print(Toplevel.interface_name())
 ```
 
+## Toplevel.escape_chance
+
+Definition:
+```luau
+function Toplevel.escape_chance(key_probability: number?): number?
+```
+Turns a module's `key_probability`, where `nil` and 0 both mean "the player's own habit", into the argument for `Toplevel.close`, where 0 means never press Escape: a chance above 0 comes back as it is, anything else as `nil`.
+
+Example:
+```luau
+local Lamp = require("@volcren/lamp")
+
+Toplevel.close(Lamp.GROUP, Lamp.close_button, Toplevel.escape_chance(0))
+```
+
 ## Toplevel.close
 
 Definition:

@@ -3,19 +3,6 @@ use super::{
     *,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Chat {
-    pub messages: u32,
-    pub cycle: u32,
-    pub message_cycle: u32,
-    pub kind: u32,
-    pub name: u32,
-    pub sender: u32,
-    pub text: u32,
-    pub time_utc: u32,
-    pub time_local: u32,
-}
-
 const CHAT_OPS: u32 = 5000;
 const HISTORY_BY_UID: usize = 4;
 const HISTORY_EX: usize = 30;
@@ -144,7 +131,7 @@ fn client_clock(pe: &Pe) -> Result<u32, ScanError> {
     .ok_or(ScanError::NotFound)
 }
 
-pub fn find_chat(pe: &Pe) -> Result<Chat, ScanError> {
+pub fn find_chat(pe: &Pe) -> Result<ChatLayout, ScanError> {
     let cases = switch_cases(pe, range_handler(pe, CHAT_OPS + 100)?, CHAT_OPS)?;
     let by_uid = case_code(pe, &cases, HISTORY_BY_UID).ok_or(ScanError::NotFound)?;
     let History {
@@ -176,7 +163,7 @@ pub fn find_chat(pe: &Pe) -> Result<Chat, ScanError> {
         .filter_map(|(_, target)| stamps(pe, target))
         .collect())?;
 
-    Ok(Chat {
+    Ok(ChatLayout {
         messages,
         cycle: client_clock(pe)?,
         message_cycle: cycle,
@@ -186,5 +173,6 @@ pub fn find_chat(pe: &Pe) -> Result<Chat, ScanError> {
         text,
         time_utc,
         time_local,
+        reserved: 0,
     })
 }

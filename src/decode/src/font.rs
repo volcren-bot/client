@@ -100,31 +100,6 @@ impl Font {
             .sum::<i32>()
             * scale
     }
-
-    pub fn plot(&self, text: &str, x: i32, y: i32, scale: i32, mut plot: impl FnMut(i32, i32)) {
-        let mut pen = x;
-        for c in text.bytes() {
-            if (32..127).contains(&c) {
-                let glyph = &self.glyphs[c as usize];
-                for row in 0..glyph.height {
-                    for col in 0..glyph.width {
-                        if glyph.alpha[(row * glyph.width + col) as usize] >= 128 {
-                            let (px, py) = (
-                                pen + (glyph.offset_x + col) * scale,
-                                y + (glyph.offset_y + row) * scale,
-                            );
-                            for dy in 0..scale {
-                                for dx in 0..scale {
-                                    plot(px + dx, py + dy);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            pen += self.advances[c as usize] as i32 * scale;
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

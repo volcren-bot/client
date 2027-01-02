@@ -3,17 +3,19 @@ use std::{
     time::Duration,
 };
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 
 use super::{
     auth::{self, Session, TokenError, TokenStore},
     config::Config,
     error::{ApiError, ErrorBody},
     models::{
-        Achievement, AgentBeat, AgentSession, Ended, Heartbeat, Impersonation, Me, MessageReplied,
-        Messages, MessagesRead, Quote, RecentSession, RecentSessions, Redeemed, Removed, Report,
-        Reported, Scored, ScriptContent, ScriptList, ScriptManifest, StartedSession, Stats,
-        StoreScript,
+        Achievement, AgentBeat, AgentSession, Ended, Heartbeat, Impersonation, Me, Messages,
+        MessagesRead, Quote, RecentSession, RecentSessions, Report, Scored, ScriptContent,
+        ScriptList, ScriptManifest, StartedSession, Stats, StoreScript,
     },
 };
 
@@ -180,6 +182,10 @@ impl Api {
         self.call("POST", path, &[], Some(body))
     }
 
+    fn tell(&self, path: &str, body: &impl Serialize) -> Result<(), ApiError> {
+        self.post(path, body).map(|IgnoredAny| ())
+    }
+
     fn send<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -248,8 +254,8 @@ impl Api {
         )
     }
 
-    pub fn reply_message(&self, message: i64, body: &str) -> Result<MessageReplied, ApiError> {
-        self.post(
+    pub fn reply_message(&self, message: i64, body: &str) -> Result<(), ApiError> {
+        self.tell(
             &format!("/launcher/messages/{message}/replies"),
             &serde_json::json!({ "body": body }),
         )
@@ -274,20 +280,21 @@ impl Api {
         self.get("/launcher/scripts", &query)
     }
 
-    pub fn redeem(&self, code: &str) -> Result<Redeemed, ApiError> {
-        self.post(
+    pub fn redeem(&self, code: &str) -> Result<(), ApiError> {
+        self.tell(
             "/launcher/scripts/redeem",
             &serde_json::json!({ "code": code }),
         )
     }
 
-    pub fn remove_grant(&self, script_id: &str) -> Result<Removed, ApiError> {
+    pub fn remove_grant(&self, script_id: &str) -> Result<(), ApiError> {
         self.call(
             "DELETE",
             &format!("/launcher/scripts/{}/grant", path_id(script_id, "script")?),
             &[],
             None::<&()>,
         )
+        .map(|IgnoredAny| ())
     }
 
     pub fn quote(&self, script_id: &str) -> Result<Quote, ApiError> {
@@ -340,14 +347,13 @@ impl Api {
     }
 
     pub fn announce(&self, session_id: &str, achievement: &Achievement) -> Result<(), ApiError> {
-        self.post(
+        self.tell(
             &format!(
                 "/launcher/sessions/{}/achievements",
                 path_id(session_id, "session")?
             ),
             achievement,
         )
-        .map(|serde::de::IgnoredAny| ())
     }
 
     pub fn end_session(&self, session_id: &str) -> Result<Ended, ApiError> {
@@ -397,8 +403,8 @@ impl Api {
         )
     }
 
-    pub fn report_session(&self, session_id: &str, report: &Report) -> Result<Reported, ApiError> {
-        self.post(
+    pub fn report_session(&self, session_id: &str, report: &Report) -> Result<(), ApiError> {
+        self.tell(
             &format!(
                 "/launcher/sessions/{}/report",
                 path_id(session_id, "session")?
@@ -407,8 +413,8 @@ impl Api {
         )
     }
 
-    pub fn report_client(&self, report: &Report) -> Result<Reported, ApiError> {
-        self.post("/launcher/reports", report)
+    pub fn report_client(&self, report: &Report) -> Result<(), ApiError> {
+        self.tell("/launcher/reports", report)
     }
 
     pub fn impersonate(&self, user: &str) -> Result<Impersonation, ApiError> {

@@ -4,11 +4,11 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::{Entity, SharedString, Size, Subscription};
+use gpui_kit::{Entity, Size, Subscription};
 
 use super::*;
 use crate::store::Action;
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 
 const CARD_GAP: Pixels = px(12.0);
 const CARD_MIN_WIDTH: Pixels = px(300.0);
@@ -57,12 +57,8 @@ impl Ui {
     }
 
     fn sync(&self, store: &Store, window: &mut Window, cx: &mut App) {
-        for (input, value) in [(&self.search, &store.search), (&self.code, &store.code)] {
-            if input.read(cx).value().as_ref() != value.as_str() {
-                let value = SharedString::from(value.clone());
-                input.update(cx, |input, cx| input.set_value(value, window, cx));
-            }
-        }
+        fields::sync_input(&self.search, &store.search, window, cx);
+        fields::sync_input(&self.code, &store.code, window, cx);
     }
 }
 
@@ -133,10 +129,7 @@ impl LoaderApp {
                     "store-sign-in",
                     "Sign in",
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.start_sign_in();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.start_sign_in()),
                 )),
         }
         .into_any_element()
@@ -150,16 +143,9 @@ impl LoaderApp {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
-        let app = cx.entity().downgrade();
         let category = |name: String, label: String, selected: bool| {
-            let app = app.clone();
-            widgets::Choice::new(label, selected, move |_, cx| {
-                let name = name.clone();
-                app.update(cx, |app, cx| {
-                    app.store.category = name;
-                    cx.notify();
-                })
-                .ok();
+            pick(cx, label, selected, move |app| {
+                app.store.category.clone_from(&name)
             })
         };
         let choices = std::iter::once(category(
@@ -178,7 +164,10 @@ impl LoaderApp {
             self.store.category.clone()
         };
         let community = me.is_tester_or_above().then(|| {
-            let app = app.clone();
+            let set = on_change(cx, |app, on| {
+                app.store.community = on;
+                app.store_action(Action::Refresh);
+            });
             Checkbox::new("store-community")
                 .label("Community")
                 .checked(self.store.community)
@@ -186,15 +175,7 @@ impl LoaderApp {
                     "List every community script you can see. They stay out of the default list.",
                 )
                 .small()
-                .on_click(move |checked, _, cx| {
-                    let checked = *checked;
-                    app.update(cx, |app, cx| {
-                        app.store.community = checked;
-                        app.store_action(Action::Refresh);
-                        cx.notify();
-                    })
-                    .ok();
-                })
+                .on_click(move |on, _, cx| set(*on, cx))
         });
         div()
             .flex()
@@ -208,7 +189,13 @@ impl LoaderApp {
                     .w((width * 0.4).clamp(px(100.0), px(220.0))),
             )
             .when(section == Section::Scripts, |this| {
-                this.child(widgets::combo("store-category", current, choices))
+                this.child(fields::select(
+                    "store-category",
+                    current,
+                    choices,
+                    true,
+                    None,
+                ))
             })
             .child(widgets::button(
                 "store-refresh",
@@ -247,10 +234,7 @@ impl LoaderApp {
                 "store-redeem",
                 "Redeem",
                 self.store.can_redeem(),
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.redeem_code();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.redeem_code()),
             ))
             .when(self.store.redeeming, |this| this.child(Spinner::new()))
             .children(result)
@@ -371,11 +355,10 @@ impl LoaderApp {
             "Run",
             width,
             blocked.is_none(),
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
+            on_click(cx, move |app| {
                 if let Some(pid) = pid {
                     app.store_action(Action::Run(Box::new(run.clone()), pid));
                 }
-                cx.notify();
             }),
         )
         .when_some(blocked, |this, reason| {
@@ -416,7 +399,7 @@ impl LoaderApp {
             Some(crate::store::Content::Loaded(text)) if !text.trim().is_empty() => {
                 Some(div().child(text.clone()))
             }
-            Some(crate::store::Content::Failed(message)) => Some(error_label(message.clone())),
+            Some(crate::store::Content::Failed(message)) => Some(widgets::error(message.clone())),
             Some(crate::store::Content::Loading) => Some(
                 div()
                     .flex()
@@ -444,10 +427,7 @@ impl LoaderApp {
             "Back",
             width,
             true,
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                app.go(Page::Store(section), None);
-                cx.notify();
-            }),
+            on_click(cx, move |app| app.go(Page::Store(section), None)),
         );
         let website = (!self.api.config().site_url.is_empty()).then(|| {
             let path = format!("/{}/{}", section.name(), script.url);
@@ -613,7 +593,7 @@ impl LoaderApp {
                 self.render_store_redeem(&code, width, cx)
                     .mb(theme::LINE_GAP),
             )
-            .children(self.store.error.clone().map(error_label))
+            .children(self.store.error.clone().map(widgets::error))
             .when(
                 self.store.loaded
                     && !self.store.loading
@@ -652,7 +632,6 @@ pub(super) fn fake_script(title: &str, price: i64) -> StoreScript {
         price,
         revision: Some(3),
         updated_at: Some("2026-11-28T01:32:12.123+00:00".into()),
-        cover_url: None,
         can_access: true,
         author: "volcren".into(),
         online: 0,

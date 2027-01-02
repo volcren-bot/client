@@ -8,6 +8,7 @@ type Npc = Host.Npc
 local Item = require("@volcren/item")
 type Item = Item.Item
 local Interact = require("@volcren/interact")
+local Inventory = require("@volcren/inventory")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Npcs = require("@volcren/npcs")
@@ -18,13 +19,10 @@ local Widgets = require("@volcren/widgets")
 local GROUP = 300
 local FRAME_CHILD = 1
 local TITLE_INDEX = 1
-local CLOSE_INDEX = 11
-local CLOSE_MAX_SIZE = 60
 local ITEMS_CHILD = 16
 local INVENTORY_GROUP = 301
 local INVENTORY_CHILD = 0
 local INVENTORY_CONTAINER = 93
-local INVENTORY_SIZE = 28
 local POLL_MS = 50
 local OPEN_TIMEOUT_MS = 4000
 local TRANSFER_TIMEOUT_MS = 2400
@@ -73,28 +71,12 @@ function Shopmain.title(): string?
 	if not Shopmain.is_open() then
 		return nil
 	end
-	for _, k in ipairs(widget_children(GROUP, FRAME_CHILD) or {}) do
-		if k.index == TITLE_INDEX then
-			return k.text
-		end
-	end
-	return nil
+	local title = Widgets.child(GROUP, FRAME_CHILD, TITLE_INDEX)
+	return title and title.text
 end
 
 function Shopmain.close_button(): Widget?
-	local kids = widget_children(GROUP, FRAME_CHILD)
-	if kids == nil then
-		return nil
-	end
-	for _, k in ipairs(kids) do
-		if k.index == CLOSE_INDEX then
-			if k.hidden or k.width > CLOSE_MAX_SIZE or k.height > CLOSE_MAX_SIZE then
-				return nil
-			end
-			return k
-		end
-	end
-	return nil
+	return Widgets.close_button(GROUP, FRAME_CHILD)
 end
 
 function Shopmain.close(key_probability: number?, timeout_ms: number?): boolean
@@ -148,41 +130,14 @@ function Shopmain.slots(): { Slot }?
 	return found
 end
 
-local function with_names(found: { Slot }?): { Slot }?
-	if found == nil or #found == 0 then
-		return found
-	end
-	local ids: { number } = {}
-	for i, s in ipairs(found) do
-		ids[i] = s.id
-	end
-	local names = Item.names(ids)
-	if names == nil then
-		return nil
-	end
-	for i, s in ipairs(found) do
-		s.name = names[i]
-	end
-	return found
-end
-
 function Shopmain.items(): { Slot }?
-	return with_names(Shopmain.slots())
+	local all = Shopmain.slots()
+	return if all then Item.with_names(all) else nil
 end
 
 local function matching(items: Item | { Item }): { Slot }?
-	local matcher = Item.matcher(items)
-	local all = if Item.needs_names(matcher) then Shopmain.items() else Shopmain.slots()
-	if all == nil then
-		return nil
-	end
-	local found: { Slot } = {}
-	for _, s in ipairs(all) do
-		if Item.matches(matcher, s.id, s.name) then
-			table.insert(found, s)
-		end
-	end
-	return found
+	local all = Shopmain.slots()
+	return if all then Item.matching(items, all) else nil
 end
 
 function Shopmain.index_of(items: Item | { Item }): number?
@@ -224,12 +179,8 @@ local function stock_grid(): Widget?
 end
 
 local function stock_widget(slot: number): Widget?
-	for _, k in ipairs(widget_children(GROUP, ITEMS_CHILD) or {}) do
-		if k.index == slot + 1 and k.item_id ~= -1 then
-			return k
-		end
-	end
-	return nil
+	local w = Widgets.child(GROUP, ITEMS_CHILD, slot + 1)
+	return if w ~= nil and w.item_id ~= -1 then w else nil
 end
 
 local function shown(grid: Widget, w: Widget): boolean
@@ -295,33 +246,7 @@ function Shopmain.interact_slot(slot: number, option: string): boolean
 end
 
 local function held(items: Item | { Item }): number
-	local matcher = Item.matcher(items)
-	local slots: { Host.ItemSlot } = item_container(INVENTORY_CONTAINER) or {}
-	local names: { string? } = {}
-	if Item.needs_names(matcher) then
-		local ids: { number } = {}
-		for i, s in ipairs(slots) do
-			ids[i] = s.id
-		end
-		names = Item.names(ids) or {}
-	end
-	local total = 0
-	for i, s in ipairs(slots) do
-		if s.id ~= -1 and Item.matches(matcher, s.id, names[i]) then
-			total += s.quantity
-		end
-	end
-	return total
-end
-
-local function free_slots(): number
-	local used = 0
-	for _, s in ipairs(item_container(INVENTORY_CONTAINER) or {}) do
-		if s.id ~= -1 then
-			used += 1
-		end
-	end
-	return INVENTORY_SIZE - used
+	return Inventory.count_ex(items) or 0
 end
 
 local function wait_held_change(items: Item | { Item }, before: number, timeout_ms: number): number
@@ -357,7 +282,7 @@ function Shopmain.buy(item: Item, amount: number?, overshoot: boolean?): number
 			table.insert(delivered, name)
 		end
 		local held_before = held(delivered)
-		if free_slots() == 0 and (held_before == 0 or (Host.item_stackable({ id }) or {})[1] ~= true) then
+		if Inventory.count_empty() == 0 and (held_before == 0 or (Host.item_stackable({ id }) or {})[1] ~= true) then
 			break
 		end
 		local remaining = wanted - bought
@@ -415,17 +340,11 @@ function Shopmain.sell_slot(slot: number, quantity: number): boolean
 end
 
 function Shopmain.sell(item: Item, amount: number?): number
-	local matcher = Item.matcher(item)
 	local wanted = amount or 1
 	local sold = 0
 	while sold < wanted do
-		local target: Slot? = nil
-		for _, s in ipairs(with_names(Shopmain.inventory_slots()) or {}) do
-			if Item.matches(matcher, s.id, s.name) then
-				target = s
-				break
-			end
-		end
+		local targets = Item.matching(item, Shopmain.inventory_slots() or {})
+		local target = targets and targets[1]
 		if target == nil then
 			break
 		end

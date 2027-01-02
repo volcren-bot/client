@@ -201,10 +201,6 @@ impl Manifest {
             .as_ref()
             .map_or_else(|| json!({}), crate::form::defaults)
     }
-
-    pub fn goal(&self, id: &str) -> Option<&Goal> {
-        self.goals.iter().find(|g| g.id == id)
-    }
 }
 
 #[cfg(test)]
@@ -236,7 +232,7 @@ mod tests {
         assert!(manifest.queueable);
         assert_eq!(manifest.finish_grace_minutes, 10);
         assert!(!manifest.auto_forward);
-        assert_eq!(manifest.goal("kills").unwrap().label, "Kills");
+        assert_eq!(manifest.goals[0].label, "Kills");
         assert_eq!(manifest.defaults(), json!({ "eat_at": 50 }));
     }
 

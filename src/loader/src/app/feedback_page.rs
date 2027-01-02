@@ -131,9 +131,8 @@ impl LoaderApp {
         }
         self.fetch_sessions_if_stale();
         let running: Vec<String> = self.store_runs().map(|s| s.session_id.clone()).collect();
-        let on_refresh = cx.listener(|app, _: &ClickEvent, _, cx| {
-            app.apply_feedback_actions(vec![feedback::Action::Refresh]);
-            cx.notify();
+        let on_refresh = on_click(cx, |app| {
+            app.apply_feedback_actions(vec![feedback::Action::Refresh])
         });
         let content = match tab {
             FeedbackTab::Ratings => {

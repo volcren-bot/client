@@ -1,9 +1,6 @@
 use std::{
     panic::catch_unwind,
-    sync::{
-        atomic::{AtomicBool, AtomicI64, Ordering},
-        OnceLock,
-    },
+    sync::atomic::{AtomicBool, AtomicI64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,10 +8,9 @@ use ipc::{
     read::{self, short_string, Memory},
     state::{part, Layout},
 };
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::Hook,
     offsets::ComponentInvalidate,
     own::{note_game_thread, OwnMemory, LAYOUT},
     unload::HookCall,
@@ -28,7 +24,7 @@ static OFFSET: AtomicI64 = AtomicI64::new(0);
 
 type Invalidate = unsafe extern "system" fn(u64, u64) -> usize;
 
-static HOOK: OnceLock<(GenericDetour<Invalidate>, ComponentInvalidate)> = OnceLock::new();
+static HOOK: Hook<Invalidate, ComponentInvalidate> = Hook::new("Component invalidation");
 
 fn commas(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();
@@ -105,30 +101,11 @@ fn swap(memory: &impl Memory, text: u64, from: i64, to: i64) -> bool {
 }
 
 pub unsafe fn hook(module_base: u64, rule: ComponentInvalidate) {
-    if HOOK.get().is_some() {
-        return;
-    }
-    let Some(created) = detour::create::<Invalidate>(
-        module_base + rule.function as u64,
-        invalidated,
-        "component invalidation",
-    ) else {
-        return;
-    };
-    let (hooked, _) = HOOK.get_or_init(|| (created, rule));
-    detour::enable(
-        hooked,
-        "component invalidation hook",
-        "Component invalidation hooked",
-    );
+    HOOK.install(module_base + rule.function as u64, invalidated, rule);
 }
 
 pub unsafe fn unhook() {
-    detour::disable(
-        HOOK.get().map(|(detour, _)| detour),
-        "component invalidation hook",
-        Some("Component invalidation unhooked"),
-    );
+    HOOK.disable();
 }
 
 unsafe extern "system" fn invalidated(client: u64, holder: u64) -> usize {
@@ -193,7 +170,7 @@ fn offset_for(total: i64) -> i64 {
 }
 
 pub fn available() -> bool {
-    HOOK.get().is_some_and(|(detour, _)| detour.is_enabled())
+    HOOK.is_enabled()
 }
 
 pub fn faked() -> bool {
@@ -221,7 +198,7 @@ pub fn fake(on: bool) {
 
 fn redraw_counter(memory: &impl Memory, from: i64, to: i64) -> Option<()> {
     let layout = LAYOUT.get().filter(|layout| layout.has(part::INTERFACES))?;
-    let (detour, rule) = HOOK.get().filter(|(detour, _)| detour.is_enabled())?;
+    let (detour, rule) = HOOK.get().filter(|_| HOOK.is_enabled())?;
     let client = read::client(memory, layout)?;
     let component = read::component(memory, &layout.interfaces, client, XP_COUNTER)?;
     let slot = rule.holder_component as usize / 8;

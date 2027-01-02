@@ -1,3 +1,4 @@
+use decode::worker::{self, put};
 use ipc::state::{worker_kind, worker_status};
 use windows::Win32::{Foundation::HANDLE, System::Threading::SetEvent};
 
@@ -14,6 +15,23 @@ fn launched_as() -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
+fn serve(kind: u32, args: [i32; 4], data: &mut [u8]) -> Result<usize, i32> {
+    let layout = LAYOUT.get().ok_or(worker_status::NOT_FOUND)?;
+    match kind {
+        worker_kind::MENU => {
+            let menu = super::menu::captured().ok_or(worker_status::NOT_FOUND)?;
+            put(&menu, data)
+        }
+        worker_kind::LOCS => put(&super::scene::locs(args[0], args[1]), data),
+        worker_kind::LAUNCHED_AS => put(&launched_as(), data),
+        worker_kind::MODEL => {
+            let model = super::model::served(args).ok_or(worker_status::NOT_FOUND)?;
+            put(&model, data)
+        }
+        _ => worker::serve(&OwnMemory, layout, kind, args, data),
+    }
+}
+
 pub fn on_work(done: HANDLE) {
     let Some(mapping) = mapping() else { return };
     let shared = mapping.shared();
@@ -25,68 +43,9 @@ pub fn on_work(done: HANDLE) {
     };
     shared.write_worker_reply_with(|reply| {
         reply.sequence = sequence;
-        reply.length = 0;
-        reply.status = match LAYOUT.get() {
-            None => worker_status::NOT_FOUND,
-            Some(_) if request.kind == worker_kind::MENU => {
-                match super::menu::captured()
-                    .map(|menu| decode::worker::put(&menu, &mut reply.data))
-                {
-                    Some(Ok(length)) => {
-                        reply.length = length as u32;
-                        worker_status::OK
-                    }
-                    Some(Err(status)) => status,
-                    None => worker_status::NOT_FOUND,
-                }
-            }
-            Some(_) if request.kind == worker_kind::LOCS => {
-                match decode::worker::put(
-                    &super::scene::locs(request.args[0], request.args[1]),
-                    &mut reply.data,
-                ) {
-                    Ok(length) => {
-                        reply.length = length as u32;
-                        worker_status::OK
-                    }
-                    Err(status) => status,
-                }
-            }
-            Some(_) if request.kind == worker_kind::LAUNCHED_AS => {
-                match decode::worker::put(&launched_as(), &mut reply.data) {
-                    Ok(length) => {
-                        reply.length = length as u32;
-                        worker_status::OK
-                    }
-                    Err(status) => status,
-                }
-            }
-            Some(_) if request.kind == worker_kind::MODEL => {
-                match super::model::served(request.args)
-                    .map(|model| decode::worker::put(&model, &mut reply.data))
-                {
-                    Some(Ok(length)) => {
-                        reply.length = length as u32;
-                        worker_status::OK
-                    }
-                    Some(Err(status)) => status,
-                    None => worker_status::NOT_FOUND,
-                }
-            }
-            Some(layout) => match decode::worker::serve(
-                &OwnMemory,
-                layout,
-                request.kind,
-                request.args,
-                &mut reply.data,
-            ) {
-                Ok(length) => {
-                    reply.length = length as u32;
-                    worker_status::OK
-                }
-                Err(status) => status,
-            },
-        };
+        let served = serve(request.kind, request.args, &mut reply.data);
+        reply.length = served.unwrap_or(0) as u32;
+        reply.status = served.err().unwrap_or(worker_status::OK);
     });
     let _ = unsafe { SetEvent(done) };
 }

@@ -116,9 +116,7 @@ function Ates.select(name: string): boolean
 		return false
 	end
 	Mouse.click()
-	return Widgets.wait_for(function()
-		return not Ates.is_open()
-	end, Ates.CLOSE_TIMEOUT_MS, Ates.POLL_MS)
+	return Widgets.wait_gone(Ates.is_open, Ates.CLOSE_TIMEOUT_MS, Ates.POLL_MS)
 end
 
 function Ates.close_button(): Widget?
@@ -127,14 +125,7 @@ function Ates.close_button(): Widget?
 end
 
 function Ates.close(key_probability: number?): boolean
-	if not Ates.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Ates.GROUP,
-		Ates.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Ates.GROUP, Ates.close_button, Toplevel.escape_chance(key_probability))
 end
 
 return Ates

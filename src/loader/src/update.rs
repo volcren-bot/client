@@ -228,18 +228,25 @@ impl Release {
     }
 }
 
+pub fn trusted_signature(
+    bytes: &[u8],
+    signature: &str,
+    keys: &[&str],
+) -> Option<minisign_verify::Signature> {
+    let signature = minisign_verify::Signature::decode(signature).ok()?;
+    keys.iter()
+        .any(|key| {
+            minisign_verify::PublicKey::from_base64(key)
+                .and_then(|key| key.verify(bytes, &signature, false))
+                .is_ok()
+        })
+        .then_some(signature)
+}
+
 fn verify(body: &[u8], keys: &[&str]) -> Result<Release, CheckError> {
     let signed: Signed = serde_json::from_slice(body).map_err(|_| CheckError::BadSignature)?;
-    let signature = minisign_verify::Signature::decode(&signed.signature)
-        .map_err(|_| CheckError::BadSignature)?;
-    let trusted = keys.iter().any(|key| {
-        minisign_verify::PublicKey::from_base64(key)
-            .and_then(|key| key.verify(signed.manifest.as_bytes(), &signature, false))
-            .is_ok()
-    });
-    if !trusted {
-        return Err(CheckError::BadSignature);
-    }
+    trusted_signature(signed.manifest.as_bytes(), &signed.signature, keys)
+        .ok_or(CheckError::BadSignature)?;
     serde_json::from_str(&signed.manifest)
         .map_err(|e| CheckError::Unavailable(format!("unexpected update manifest: {e}")))
 }

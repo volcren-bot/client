@@ -224,7 +224,6 @@ mod tests {
             price,
             revision: Some(1),
             updated_at: None,
-            cover_url: None,
             can_access: true,
             author: "a".into(),
             online: 0,

@@ -15,9 +15,6 @@ use ipc::{Header, Incompatible};
 pub use ipc::{PROTOCOL_VERSION, state::varp};
 use serde::{Deserialize, Serialize};
 
-pub const HOST_API: u32 = 30;
-pub const HOST_API_MIN: u32 = 22;
-
 pub mod account;
 pub mod accounts;
 pub mod antiban;
@@ -33,6 +30,7 @@ pub mod debug_shapes;
 pub mod devtools;
 pub mod entry_swaps;
 pub use entry_swaps::EntrySwaps;
+pub mod files;
 pub mod form;
 pub mod house;
 pub mod http;
@@ -182,6 +180,46 @@ pub struct CacheLocFilter {
     pub ids: Option<Vec<u32>>,
     pub names: Option<Vec<String>>,
     pub actions: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LocFilter {
+    pub all_planes: bool,
+    pub clickable: bool,
+    pub ids: Option<Vec<i32>>,
+    pub names: Option<Vec<String>>,
+}
+
+impl LocFilter {
+    pub fn apply(&self, reply: &mut decode::locs::Locs) {
+        if let Some(ids) = &self.ids {
+            reply.locs.retain(|loc| ids.contains(&loc.id));
+        }
+        if let Some(wanted) = &self.names {
+            let matching: Vec<bool> = reply
+                .names
+                .iter()
+                .map(|name| untagged(&name.replace('\u{a0}', " ")))
+                .map(|name| wanted.iter().any(|w| w.eq_ignore_ascii_case(&name)))
+                .collect();
+            reply.locs.retain(|loc| {
+                loc.name
+                    .is_some_and(|name| matching.get(usize::from(name)) == Some(&true))
+            });
+        }
+    }
+}
+
+fn untagged(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, tag)) = rest.split_once('<')
+        && let Some((_, after)) = tag.split_once('>')
+    {
+        out.push_str(before);
+        rest = after;
+    }
+    out + rest
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -962,6 +1000,50 @@ mod tests {
             Input::from_args(&["button", "1", "left", "held"]),
             Some(Err(_))
         ));
+    }
+
+    #[test]
+    fn a_loc_filter_keeps_the_wanted_ids_and_whole_names() {
+        let names = ["<col=00ffff>Oak\u{a0}tree</col>", "Oak tree stump", "a < b"];
+        let loc = |id, name| decode::locs::Loc {
+            id,
+            x: 0,
+            y: 0,
+            size_x: 1,
+            size_y: 1,
+            kind: 0,
+            shape: None,
+            rotation: None,
+            plane: 0,
+            clickable: true,
+            name,
+            decoration_height: 0,
+            animation: NO_ANIMATION,
+        };
+        let kept = |ids: Option<&[i32]>, wanted: Option<&[&str]>| {
+            let mut reply = decode::locs::Locs {
+                locs: vec![
+                    loc(1, Some(0)),
+                    loc(2, Some(1)),
+                    loc(3, Some(2)),
+                    loc(4, None),
+                ],
+                names: names.map(str::to_owned).to_vec(),
+                ..Default::default()
+            };
+            LocFilter {
+                ids: ids.map(<[i32]>::to_vec),
+                names: wanted.map(|w| w.iter().map(|&n| n.to_owned()).collect()),
+                ..Default::default()
+            }
+            .apply(&mut reply);
+            reply.locs.iter().map(|loc| loc.id).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(None, None), [1, 2, 3, 4]);
+        assert_eq!(kept(Some(&[4, 2]), None), [2, 4]);
+        assert_eq!(kept(None, Some(&["OAK TREE"])), [1]);
+        assert_eq!(kept(None, Some(&["oak", "A < B"])), [3]);
+        assert_eq!(kept(Some(&[2]), Some(&["oak tree"])), [0; 0]);
     }
 
     #[test]

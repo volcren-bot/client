@@ -4,51 +4,44 @@ use std::{
     process::Command,
 };
 
-fn version() -> String {
-    let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .args(args)
-            .env("TZ", "UTC")
-            .output()
-            .ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    };
-    std::env::var("VOLCREN_VERSION")
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .args(args)
+        .env("TZ", "UTC")
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn given(variable: &str) -> Option<String> {
+    std::env::var(variable)
         .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| {
-            let date = git(&[
-                "show",
-                "-s",
-                "--format=%cd",
-                "--date=format-local:%Y.%m.%d",
-                "HEAD",
-            ]);
-            let commit = git(&["rev-parse", "--short=7", "HEAD"]);
-            date.zip(commit).map_or_else(
-                || "dev".to_owned(),
-                |(date, commit)| format!("{date}-{commit}"),
-            )
-        })
+        .filter(|value| !value.is_empty())
+}
+
+fn version() -> String {
+    let from_git = || {
+        let date = git(&[
+            "show",
+            "-s",
+            "--format=%cd",
+            "--date=format-local:%Y.%m.%d",
+            "HEAD",
+        ])?;
+        let commit = git(&["rev-parse", "--short=7", "HEAD"])?;
+        Some(format!("{date}-{commit}"))
+    };
+    given("VOLCREN_VERSION")
+        .or_else(from_git)
+        .unwrap_or_else(|| "dev".to_owned())
 }
 
 fn build() -> String {
-    std::env::var("VOLCREN_BUILD")
-        .ok()
-        .filter(|build| !build.is_empty())
-        .or_else(|| {
-            let output = Command::new("git")
-                .args(["show", "-s", "--format=%ct", "HEAD"])
-                .output()
-                .ok()?;
-            output
-                .status
-                .success()
-                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        })
+    given("VOLCREN_BUILD")
+        .or_else(|| git(&["show", "-s", "--format=%ct", "HEAD"]))
         .unwrap_or_else(|| "0".to_owned())
 }
 

@@ -83,17 +83,8 @@ local GrandExchange = {
 	OPTION = OPTION,
 }
 
-local function part(child: number, index: number): Widget?
-	for _, k in ipairs(widget_children(GROUP, child) or {}) do
-		if k.index == index then
-			return k
-		end
-	end
-	return nil
-end
-
 local function text_at(child: number, index: number): string?
-	local w = part(child, index)
+	local w = Widgets.child(GROUP, child, index)
 	return if w then w.text else nil
 end
 
@@ -125,7 +116,7 @@ function GrandExchange.wait_open(timeout_ms: number?): boolean
 end
 
 function GrandExchange.close_button(): Widget?
-	return shown(part(FRAME_CHILD, CLOSE_INDEX))
+	return shown(Widgets.child(GROUP, FRAME_CHILD, CLOSE_INDEX))
 end
 
 function GrandExchange.close(key_probability: number?, timeout_ms: number?): boolean
@@ -180,11 +171,14 @@ function GrandExchange.offer(slot: number): Offer?
 		return nil
 	end
 	local child = FIRST_SLOT_CHILD + slot
-	local title = part(child, SLOT_PART.TITLE)
+	local title = Widgets.child(GROUP, child, SLOT_PART.TITLE)
 	if title == nil or title.text == nil then
 		return nil
 	end
-	local item, bar, back = part(child, SLOT_PART.ITEM), part(child, SLOT_PART.BAR), part(child, SLOT_PART.BAR_BACK)
+	local item, bar, back =
+		Widgets.child(GROUP, child, SLOT_PART.ITEM),
+		Widgets.child(GROUP, child, SLOT_PART.BAR),
+		Widgets.child(GROUP, child, SLOT_PART.BAR_BACK)
 	local state = state_of(title.text, bar)
 	local filled = if bar and back and back.width > 0 then bar.width / back.width else 0
 	return {
@@ -214,7 +208,7 @@ end
 
 function GrandExchange.free_slot(): number?
 	for _, offer in ipairs(GrandExchange.offers() or {}) do
-		if offer.state == "empty" and shown(part(FIRST_SLOT_CHILD + offer.slot, SLOT_PART.BUY)) then
+		if offer.state == "empty" and shown(Widgets.child(GROUP, FIRST_SLOT_CHILD + offer.slot, SLOT_PART.BUY)) then
 			return offer.slot
 		end
 	end
@@ -222,11 +216,11 @@ function GrandExchange.free_slot(): number?
 end
 
 function GrandExchange.can_collect(): boolean
-	return GrandExchange.is_overview() and shown(part(TOP_BAR_CHILD, COLLECT_INDEX)) ~= nil
+	return GrandExchange.is_overview() and shown(Widgets.child(GROUP, TOP_BAR_CHILD, COLLECT_INDEX)) ~= nil
 end
 
 function GrandExchange.collect(to_bank: boolean?): boolean
-	local button = if GrandExchange.can_collect() then part(TOP_BAR_CHILD, COLLECT_INDEX) else nil
+	local button = if GrandExchange.can_collect() then Widgets.child(GROUP, TOP_BAR_CHILD, COLLECT_INDEX) else nil
 	if button == nil then
 		return false
 	end
@@ -249,7 +243,7 @@ function GrandExchange.start_buy(slot: number?): boolean
 		return false
 	end
 	local free = slot or GrandExchange.free_slot()
-	local button = if free then shown(part(FIRST_SLOT_CHILD + free, SLOT_PART.BUY)) else nil
+	local button = if free then shown(Widgets.child(GROUP, FIRST_SLOT_CHILD + free, SLOT_PART.BUY)) else nil
 	if button == nil then
 		Log.log(NAME, "start_buy: no free slot to buy in")
 		return false
@@ -292,7 +286,7 @@ local function settled_result(name: string): (Widget?, number?)
 end
 
 function GrandExchange.setup_item(): number?
-	local w = if GrandExchange.is_setup() then part(SETUP_CHILD, SETUP_PART.ITEM) else nil
+	local w = if GrandExchange.is_setup() then Widgets.child(GROUP, SETUP_CHILD, SETUP_PART.ITEM) else nil
 	return if w and w.item_id ~= -1 then w.item_id else nil
 end
 
@@ -332,7 +326,7 @@ function GrandExchange.total(): number?
 end
 
 local function click_setup(index: number, option: string): boolean
-	local button = shown(part(SETUP_CHILD, index))
+	local button = shown(Widgets.child(GROUP, SETUP_CHILD, index))
 	if button == nil then
 		return false
 	end
@@ -391,7 +385,7 @@ function GrandExchange.set_quantity(amount: number, typed: boolean?): boolean
 		return GrandExchange.quantity() == amount
 	end
 	local before = prompt()
-	local button = shown(part(SETUP_CHILD, SETUP_PART.ENTER_QUANTITY))
+	local button = shown(Widgets.child(GROUP, SETUP_CHILD, SETUP_PART.ENTER_QUANTITY))
 	if button == nil or not Interact.with(button, "Enter quantity", nil, false) then
 		return false
 	end

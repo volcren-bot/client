@@ -6,7 +6,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{Entity, Focusable};
 
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 
 const FIELD_MIN: Pixels = px(120.0);
 const FIELD_MAX: Pixels = px(760.0);
@@ -120,11 +120,11 @@ struct Admin {
     error: Option<String>,
 }
 
-fn sync_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
-    if input.read(cx).value().as_ref() != value {
-        let value = value.to_owned();
-        input.update(cx, |state, cx| state.set_value(value, window, cx));
-    }
+fn notify_change(
+    cx: &Context<LoaderApp>,
+    edit: fn(&mut crate::notifications::Settings, bool),
+) -> impl Fn(bool, &mut App) + use<> {
+    on_change(cx, move |app, on| edit(&mut app.notifier.settings, on))
 }
 
 impl LoaderApp {
@@ -359,7 +359,7 @@ impl LoaderApp {
         if opening && let Some(inputs) = &self.settings_page.inputs {
             for (field, input) in crate::proxies::Field::ALL.iter().zip(&inputs.proxy) {
                 let value = self.proxies.draft_value(*field).unwrap_or_default();
-                sync_input(input, value, window, cx);
+                fields::sync_input(input, value, window, cx);
             }
             inputs.proxy[0].update(cx, |state, cx| state.focus(window, cx));
         }
@@ -481,7 +481,7 @@ impl LoaderApp {
             .focus_handle(cx)
             .is_focused(window)
         {
-            sync_input(
+            fields::sync_input(
                 &inputs.log_lines,
                 &self.settings.log_lines.to_string(),
                 window,
@@ -493,7 +493,7 @@ impl LoaderApp {
             .into_iter()
             .map(|font| {
                 let app = app.clone();
-                widgets::Choice::new(font.label(), font == self.ui_font, move |_, cx| {
+                fields::Pick::new(font.label(), font == self.ui_font, move |cx| {
                     app.update(cx, |app, cx| {
                         if app.ui_font != font {
                             app.ui_font = font;
@@ -516,7 +516,13 @@ impl LoaderApp {
             ),
             (
                 label("Interface font:", Some(UI_FONT_TOOLTIP)),
-                grid_cell().child(widgets::combo("ui-font", self.ui_font.label(), fonts)),
+                grid_cell().child(fields::select(
+                    "ui-font",
+                    self.ui_font.label(),
+                    fonts,
+                    true,
+                    None,
+                )),
             ),
         ])
     }
@@ -531,7 +537,7 @@ impl LoaderApp {
             .into_iter()
             .map(|field| {
                 let value = field.of(&mut self.settings).clone();
-                sync_input(inputs.path(field), &value, window, cx);
+                fields::sync_input(inputs.path(field), &value, window, cx);
                 let control = grid_cell()
                     .gap(theme::ITEM_GAP)
                     .child(
@@ -581,7 +587,7 @@ impl LoaderApp {
         match tab {
             NetworkTab::Http => {
                 if let Some(text) = self.whitelist_page.draft_input().map(str::to_owned) {
-                    sync_input(&inputs.whitelist, &text, window, cx);
+                    fields::sync_input(&inputs.whitelist, &text, window, cx);
                 }
                 let on_click = cx.entity().downgrade();
                 self.whitelist_page.render(
@@ -598,7 +604,7 @@ impl LoaderApp {
             NetworkTab::Proxies => {
                 for (field, input) in crate::proxies::Field::ALL.iter().zip(&inputs.proxy) {
                     if let Some(value) = self.proxies.draft_value(*field) {
-                        sync_input(input, value, window, cx);
+                        fields::sync_input(input, value, window, cx);
                     }
                 }
                 let on_click = cx.entity().downgrade();
@@ -619,29 +625,12 @@ impl LoaderApp {
 
     fn render_announcements(&mut self, cx: &mut Context<Self>) -> Div {
         use crate::notifications::Announce;
-        use crate::ui::fields;
         let settings = self.notifier.settings.clone();
-        let app = cx.entity().downgrade();
-        let change = |edit: fn(&mut crate::notifications::Settings, bool)| {
-            let app = app.clone();
-            move |on: bool, cx: &mut App| {
-                app.update(cx, |app, cx| {
-                    edit(&mut app.notifier.settings, on);
-                    cx.notify();
-                })
-                .ok();
-            }
-        };
         let choices = Announce::ALL
             .into_iter()
             .map(|choice| {
-                let app = app.clone();
-                widgets::Choice::new(choice.text(), choice == settings.discord, move |_, cx| {
-                    app.update(cx, |app, cx| {
-                        app.notifier.settings.discord = choice;
-                        cx.notify();
-                    })
-                    .ok();
+                pick(cx, choice.text(), choice == settings.discord, move |app| {
+                    app.notifier.settings.discord = choice
                 })
             })
             .collect();
@@ -672,10 +661,12 @@ impl LoaderApp {
                     .flex_col()
                     .gap(theme::LINE_GAP)
                     .child(label("Announce:", None))
-                    .child(grid_cell().child(widgets::combo(
+                    .child(grid_cell().child(fields::select(
                         "notifications-discord",
                         settings.discord.text(),
                         choices,
+                        true,
+                        None,
                     )))
                     .children(explanation.map(widgets::weak)),
             )
@@ -688,14 +679,14 @@ impl LoaderApp {
                         "Level-ups",
                         settings.discord_levels,
                         on,
-                        change(|s, on| s.discord_levels = on),
+                        notify_change(cx, |s, on| s.discord_levels = on),
                     )))
                     .child(grid_cell().child(fields::checkbox(
                         "announce-drops",
                         "Drops",
                         settings.discord_drops,
                         on,
-                        change(|s, on| s.discord_drops = on),
+                        notify_change(cx, |s, on| s.discord_drops = on),
                     ))),
             )
     }
@@ -707,7 +698,6 @@ impl LoaderApp {
         cx: &mut Context<Self>,
     ) -> Div {
         use crate::notifications::Kind;
-        use crate::ui::fields;
         let unfocused = |input: &Entity<InputState>, window: &Window, cx: &App| {
             !input.read(cx).focus_handle(cx).is_focused(window)
         };
@@ -715,11 +705,11 @@ impl LoaderApp {
         for kind in std::iter::once(None).chain(Kind::ALL.map(Some)) {
             let input = inputs.webhook(kind);
             if unfocused(input, window, cx) {
-                sync_input(input, settings.url(kind), window, cx);
+                fields::sync_input(input, settings.url(kind), window, cx);
             }
         }
         if unfocused(&inputs.min_level, window, cx) {
-            sync_input(
+            fields::sync_input(
                 &inputs.min_level,
                 &settings.min_level.to_string(),
                 window,
@@ -727,24 +717,13 @@ impl LoaderApp {
             );
         }
         if unfocused(&inputs.min_value, window, cx) {
-            sync_input(
+            fields::sync_input(
                 &inputs.min_value,
                 &settings.min_value.to_string(),
                 window,
                 cx,
             );
         }
-        let app = cx.entity().downgrade();
-        let change = move |edit: fn(&mut crate::notifications::Settings, bool)| {
-            let app = app.clone();
-            move |on: bool, cx: &mut App| {
-                app.update(cx, |app, cx| {
-                    edit(&mut app.notifier.settings, on);
-                    cx.notify();
-                })
-                .ok();
-            }
-        };
         let status = match &self.notifier.last {
             Some(outcome) => match &outcome.result {
                 Ok(()) if outcome.test => Some(widgets::weak("The test message was sent.")),
@@ -803,7 +782,7 @@ impl LoaderApp {
                             "Level ups",
                             settings.level_ups,
                             true,
-                            change(|s, on| s.level_ups = on),
+                            notify_change(cx, |s, on| s.level_ups = on),
                         ),
                         "from level",
                         &inputs.min_level,
@@ -817,7 +796,7 @@ impl LoaderApp {
                             "Drops scripts report",
                             settings.drops,
                             true,
-                            change(|s, on| s.drops = on),
+                            notify_change(cx, |s, on| s.drops = on),
                         ),
                         "worth at least",
                         &inputs.min_value,
@@ -830,7 +809,7 @@ impl LoaderApp {
                         "Runs that finish, can't go on or fail",
                         settings.run_ended,
                         true,
-                        change(|s, on| s.run_ended = on),
+                        notify_change(cx, |s, on| s.run_ended = on),
                     )))
                     .child(self.webhook_field(inputs, Some(Kind::RunEnded), cx))
                     .child(grid_cell().child(fields::checkbox(
@@ -838,7 +817,7 @@ impl LoaderApp {
                         "Messages from scripts",
                         settings.messages,
                         true,
-                        change(|s, on| s.messages = on),
+                        notify_change(cx, |s, on| s.messages = on),
                     )))
                     .child(self.webhook_field(inputs, Some(Kind::Messages), cx)),
             )
@@ -883,11 +862,10 @@ impl LoaderApp {
                 id,
                 if kind.is_none() { "Send test" } else { "Test" },
                 can_test,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                on_click(cx, move |app| {
                     if let Err(error) = app.notifier.test(kind) {
                         app.error(error);
                     }
-                    cx.notify();
                 }),
             ))
             .when(self.notifier.testing_for(kind), |this| {
@@ -911,7 +889,7 @@ impl LoaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        sync_input(
+        fields::sync_input(
             &inputs.impersonate,
             &self.settings_page.admin.user,
             window,
@@ -948,10 +926,7 @@ impl LoaderApp {
                         "admin-impersonate",
                         "Log in as",
                         enabled,
-                        cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.impersonate();
-                            cx.notify();
-                        }),
+                        on_click(cx, |app| app.impersonate()),
                     ))
                     .when(admin.busy, |this| this.child(Spinner::new().small())),
             )

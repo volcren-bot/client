@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use super::*;
 use crate::packets::{NameState, UNKNOWN, name_state, with_name};
-use crate::ui::{theme, widgets};
+use crate::ui::{fields, theme, widgets};
 
 const INDENT: Pixels = px(18.0);
 const MIN_COLUMN: Pixels = px(24.0);
@@ -251,13 +251,6 @@ impl Ui {
     }
 }
 
-fn sync_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
-    if input.read(cx).value() != value {
-        let value = value.to_owned();
-        input.update(cx, |state, cx| state.set_value(value, window, cx));
-    }
-}
-
 fn wrapped_row() -> Div {
     div()
         .flex()
@@ -287,13 +280,10 @@ pub(super) fn page_tabs(
             .map(|(i, (icon, name, pick, selected))| {
                 let tab = selectable((id, i), icon_label(icon, name), selected);
                 match pick {
-                    Some((page, run)) => {
-                        tab.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                            app.go(page, run);
-                            app.wake.wake();
-                            cx.notify();
-                        }))
-                    }
+                    Some((page, run)) => tab.on_click(on_click(cx, move |app| {
+                        app.go(page, run);
+                        app.wake.wake();
+                    })),
                     None => tab.text_color(theme::COMMENT).cursor_default(),
                 }
             }),
@@ -352,6 +342,35 @@ fn client_caption(pid: Option<u32>) -> Div {
         Some(pid) => widgets::weak(format!("Client {pid}.")),
         None => div().child("Load the agent into this client first."),
     }
+}
+
+fn inspector_split(
+    controls: Div,
+    pid: Option<u32>,
+    error: Option<String>,
+    left: impl IntoElement + Styled,
+    right: impl IntoElement + Styled,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(controls.flex_none())
+        .child(client_caption(pid).flex_none())
+        .when_some(error, |this, error| {
+            this.child(widgets::error(error).flex_none())
+        })
+        .child(widgets::separator().flex_none())
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .gap(theme::ITEM_GAP)
+                .child(left.flex_1().min_w_0())
+                .child(right.flex_1().min_w_0()),
+        )
 }
 
 fn cell(width: Pixels, rest: Option<Pixels>) -> Div {
@@ -584,11 +603,11 @@ impl LoaderApp {
             name_search,
         } = inputs;
         if varp.read(cx).value().trim().parse::<usize>().ok() != Some(self.dev.varp) {
-            sync_input(varp, &self.dev.varp.to_string(), window, cx);
+            fields::sync_input(varp, &self.dev.varp.to_string(), window, cx);
         }
-        sync_input(blacklist, &self.dev.script_inspector.blacklist, window, cx);
-        sync_input(filter, &self.dev.packets.filter, window, cx);
-        sync_input(name_search, &self.dev.packets.name_search, window, cx);
+        fields::sync_input(blacklist, &self.dev.script_inspector.blacklist, window, cx);
+        fields::sync_input(filter, &self.dev.packets.filter, window, cx);
+        fields::sync_input(name_search, &self.dev.packets.name_search, window, cx);
     }
 
     pub(super) fn dev_target(&self) -> Option<&Target> {
@@ -640,10 +659,9 @@ impl LoaderApp {
                 label,
                 self.dev.inspector_tab == tab,
             )
-            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+            .on_click(on_click(cx, move |app| {
                 app.dev.inspector_tab = tab;
                 app.wake.wake();
-                cx.notify();
             }))
         }));
         let body = match self.dev.inspector_tab {
@@ -709,11 +727,10 @@ impl LoaderApp {
                 ("read-state", index),
                 label,
                 enabled,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                on_click(cx, move |app| {
                     if let Some(target) = target.clone() {
                         app.read_state(target, read);
                     }
-                    cx.notify();
                 }),
             )
         });
@@ -734,11 +751,10 @@ impl LoaderApp {
                     id,
                     label,
                     enabled,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    on_click(cx, move |app| {
                         if let Some(target) = target.clone() {
                             app.read_state(target, read);
                         }
-                        cx.notify();
                     }),
                 )
             };
@@ -895,10 +911,9 @@ impl LoaderApp {
                             .when_some(row.pick, |this, sequence| {
                                 this.cursor_pointer()
                                     .hover(|style| style.bg(theme::BG_HL))
-                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                    .on_click(on_click(cx, move |app| {
                                         app.dev.packets.selected = Some(sequence);
                                         app.dev.packets.follow = false;
-                                        cx.notify();
                                     }))
                             })
                     })
@@ -950,11 +965,10 @@ impl LoaderApp {
                 "widgets-refresh",
                 "Refresh",
                 pid.is_some() && !busy,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
+                on_click(cx, |app| {
                     if let Some(target) = app.dev_target().cloned() {
                         app.refresh_widgets(target);
                     }
-                    cx.notify();
                 }),
             ))
             .child(check(
@@ -1050,7 +1064,7 @@ impl LoaderApp {
                             .whitespace_nowrap()
                             .cursor_pointer()
                             .children(guides)
-                            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                            .on_click(on_click(cx, move |app| {
                                 app.dev.widgets.selected = Some(key);
                                 if row.open.is_some() {
                                     let open = &mut app.dev.ui.widget_open;
@@ -1059,7 +1073,6 @@ impl LoaderApp {
                                     }
                                 }
                                 app.wake.wake();
-                                cx.notify();
                             }));
                         Some(match row.open {
                             Some(open) => line
@@ -1121,38 +1134,13 @@ impl LoaderApp {
                 "Pick a widget in the tree, or tick Follow mouse and point at one in the client.",
             ),
         };
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(controls.flex_none())
-            .child(client_caption(pid).flex_none())
-            .when_some(self.dev.widgets.error.clone(), |this, error| {
-                this.child(error_label(error).flex_none())
-            })
-            .child(widgets::separator().flex_none())
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(theme::ITEM_GAP)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .relative()
-                            .child(tree)
-                            .vertical_scrollbar(&scroll),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(fields.overflow_y_scrollbar().id("widget-fields")),
-                    ),
-            )
+        inspector_split(
+            controls,
+            pid,
+            self.dev.widgets.error.clone(),
+            div().relative().child(tree).vertical_scrollbar(&scroll),
+            div().child(fields.overflow_y_scrollbar().id("widget-fields")),
+        )
     }
 
     fn render_inventory(&mut self, cx: &mut Context<Self>) -> Div {
@@ -1170,10 +1158,7 @@ impl LoaderApp {
                     "inventory-refresh",
                     format!("Refresh ({})", self.dev.inventory.pending()),
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.dev.inventory.refresh();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.dev.inventory.refresh()),
                 )
                 .tooltip(widgets::tooltip(
                     "Adds the changes read since the last refresh to the list.",
@@ -1183,10 +1168,7 @@ impl LoaderApp {
                 "inventory-clear",
                 "Clear",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.dev.inventory.clear();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.dev.inventory.clear()),
             ));
         let error = self
             .dev
@@ -1211,12 +1193,11 @@ impl LoaderApp {
                     .hover(|style| style.text_color(theme::BLUE))
                     .child(caret(opened))
                     .child(self.dev.inventory.container_label(id))
-                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    .on_click(on_click(cx, move |app| {
                         let open = &mut app.dev.ui.containers_open;
                         if !open.remove(&id) {
                             open.insert(id);
                         }
-                        cx.notify();
                     }));
                 div().flex().flex_col().child(header).when(opened, |this| {
                     this.child(div().flex().flex_col().items_start().pl(INDENT).children(
@@ -1230,12 +1211,9 @@ impl LoaderApp {
                                 label,
                                 self.dev.inventory.selected == Some((id, index)),
                             )
-                            .on_click(cx.listener(
-                                move |app, _: &ClickEvent, _, cx| {
-                                    app.dev.inventory.selected = Some((id, index));
-                                    cx.notify();
-                                },
-                            ))
+                            .on_click(on_click(cx, move |app| {
+                                app.dev.inventory.selected = Some((id, index))
+                            }))
                         }),
                     ))
                 })
@@ -1247,36 +1225,13 @@ impl LoaderApp {
             None => widgets::weak("Pick a tick to see the items."),
         };
         self.wake_for_icons();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(controls.flex_none())
-            .child(client_caption(pid).flex_none())
-            .when_some(error, |this, error| {
-                this.child(error_label(error).flex_none())
-            })
-            .child(widgets::separator().flex_none())
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(theme::ITEM_GAP)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(tree.overflow_y_scrollbar().id("inventory-tree")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(items.overflow_y_scrollbar().id("inventory-items")),
-                    ),
-            )
+        inspector_split(
+            controls,
+            pid,
+            error,
+            div().child(tree.overflow_y_scrollbar().id("inventory-tree")),
+            div().child(items.overflow_y_scrollbar().id("inventory-items")),
+        )
     }
 }
 
@@ -1401,13 +1356,12 @@ impl LoaderApp {
                     "script-load-names",
                     if loading { "Loading names…" } else { "Load names" },
                     !loading,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                    on_click(cx, |app| {
                         app.dev.script_inspector.loading_names = true;
                         app.dev.script_inspector.names_error = None;
                         app.background(|_| {
                             Event::ScriptNames(crate::script_names::Names::download())
                         });
-                        cx.notify();
                     }),
                 )
                 .when(!loading, |this| {
@@ -1418,10 +1372,7 @@ impl LoaderApp {
                 "script-clear",
                 "Clear",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.dev.script_inspector.clear();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.dev.script_inspector.clear()),
             ))
             .children(buttons);
         let inspector = &self.dev.script_inspector;
@@ -1432,7 +1383,7 @@ impl LoaderApp {
             .flex_col()
             .child(client_caption(pid).flex_none())
             .when_some(inspector.names_error.clone(), |this, error| {
-                this.child(error_label(error))
+                this.child(widgets::error(error))
             })
             .when(!names.is_empty(), |this| {
                 this.child(widgets::weak(format!(
@@ -1447,7 +1398,7 @@ impl LoaderApp {
                 missed(inspector.dropped)
             )))
             .when_some(inspector.error.clone(), |this, error| {
-                this.child(error_label(error))
+                this.child(widgets::error(error))
             });
         let follow = inspector.follow;
         let table = self.render_log_table(
@@ -1484,9 +1435,8 @@ impl LoaderApp {
                     .hover(|style| style.text_color(theme::BLUE))
                     .child(caret(varps_open))
                     .child("Varps")
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.dev.ui.varps_open = !app.dev.ui.varps_open;
-                        cx.notify();
+                    .on_click(on_click(cx, |app| {
+                        app.dev.ui.varps_open = !app.dev.ui.varps_open
                     })),
             )
             .when(varps_open, |this| {
@@ -1550,10 +1500,7 @@ impl LoaderApp {
                 "vars-clear",
                 "Clear",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.dev.vars.clear();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.dev.vars.clear()),
             ))
             .children(buttons);
         let inspector = &self.dev.vars;
@@ -1567,7 +1514,7 @@ impl LoaderApp {
                 inspector.kept()
             )))
             .when_some(inspector.error.clone(), |this, error| {
-                this.child(error_label(error))
+                this.child(widgets::error(error))
             })
             .when_some(inspector.varc_error.clone(), |this, error| {
                 this.child(widgets::warning(format!("Client variables: {error}")))
@@ -1649,10 +1596,7 @@ impl LoaderApp {
                     "packets-clear",
                     "Clear",
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.dev.packets.clear();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.dev.packets.clear()),
                 )
                 .tooltip(widgets::tooltip("Forget the packets read so far.")),
             )
@@ -1677,10 +1621,7 @@ impl LoaderApp {
                     "packet-filter-clear",
                     "✖",
                     filtered,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.dev.packets.filter.clear();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.dev.packets.filter.clear()),
                 )
                 .when(filtered, |this| this.tooltip(widgets::tooltip("Clear the filter"))),
             );
@@ -1696,7 +1637,7 @@ impl LoaderApp {
                 missed(monitor.dropped)
             )))
             .when_some(monitor.error.clone(), |this, error| {
-                this.child(error_label(error))
+                this.child(widgets::error(error))
             });
         let follow = monitor.follow;
         let table = self.render_log_table(
@@ -1749,10 +1690,7 @@ impl LoaderApp {
                 "packet-copy-hex",
                 "Copy hex",
                 true,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.copy = Some(hex.clone());
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.copy = Some(hex.clone())),
             ));
         let values = crate::packets::leading_values(&bytes);
         let table = monitor.table();

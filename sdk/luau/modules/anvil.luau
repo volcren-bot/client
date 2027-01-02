@@ -85,12 +85,8 @@ function Anvil.title(): string?
 	if not Anvil.is_open() then
 		return nil
 	end
-	for _, k in ipairs(widget_children(Anvil.GROUP, Anvil.FRAME) or {}) do
-		if k.index == Anvil.TITLE_INDEX then
-			return k.text
-		end
-	end
-	return nil
+	local title = Widgets.child(Anvil.GROUP, Anvil.FRAME, Anvil.TITLE_INDEX)
+	return title and title.text
 end
 
 local function read_slot(child: number): Slot?
@@ -150,36 +146,12 @@ function Anvil.slots(): { Slot }?
 			table.insert(found, slot)
 		end
 	end
-	if #found == 0 then
-		return found
-	end
-	local ids: { number } = {}
-	for i, s in ipairs(found) do
-		ids[i] = s.id
-	end
-	local names = Item.names(ids)
-	if names == nil then
-		return nil
-	end
-	for i, s in ipairs(found) do
-		s.name = names[i]
-	end
-	return found
+	return Item.with_names(found)
 end
 
 function Anvil.find(items: Item | { Item }): Slot?
-	local matcher = Item.matcher(items)
-	for _, s in ipairs(Anvil.slots() or {}) do
-		if Item.matches(matcher, s.id, s.name) then
-			return s
-		end
-	end
-	return nil
-end
-
-function Anvil.can_smith(items: Item | { Item }): boolean
-	local slot = Anvil.find(items)
-	return slot ~= nil and slot.available and slot.enough_bars
+	local found = Item.matching(items, Anvil.slots() or {})
+	return found and found[1]
 end
 
 function Anvil.buttons(): { Button }?
@@ -289,9 +261,7 @@ function Anvil.smith(items: Item | { Item }, quantity: Quantity?, key_probabilit
 	elseif not Interact.with(slot.area, slot.option, owns(slot.child), false) then
 		return false
 	end
-	if not Widgets.wait_for(function()
-		return not Anvil.is_open()
-	end, Anvil.CLOSE_TIMEOUT_MS, Anvil.POLL_MS) then
+	if not Widgets.wait_gone(Anvil.is_open, Anvil.CLOSE_TIMEOUT_MS, Anvil.POLL_MS) then
 		Log.log("Anvil", "the anvil didn't close")
 		return false
 	end
@@ -317,33 +287,13 @@ function Anvil.nearest(): Loc?
 	if me == nil then
 		return nil
 	end
-	local near: { Loc } = {}
+	local anvils: { Loc } = {}
 	for _, loc in ipairs(Objects.find() or {}) do
 		if loc.name ~= nil and string.find(string.lower(loc.name), Anvil.OBJECT, 1, true) then
-			table.insert(near, loc)
+			table.insert(anvils, loc)
 		end
 	end
-	if #near == 0 then
-		return nil
-	end
-	local ids: { number } = {}
-	for i, loc in ipairs(near) do
-		ids[i] = loc.id
-	end
-	local views = Host.loc_shown(ids)
-	if views == nil then
-		return nil
-	end
-	local best: Loc? = nil
-	local best_distance = math.huge
-	for i, loc in ipairs(near) do
-		local view = views[i]
-		local d = Objects.distance(loc, me)
-		if view and table.find(view.actions, Anvil.OPTION) and d < best_distance then
-			best, best_distance = loc, d
-		end
-	end
-	return best
+	return Objects.nearest_with(Anvil.OPTION, anvils, me)
 end
 
 function Anvil.hover(anvil: Loc?): boolean

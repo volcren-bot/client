@@ -237,6 +237,10 @@ function Toplevel.escape_clear(timeout_ms: number?): boolean
 	return mouse_clear(timeout_ms)
 end
 
+function Toplevel.escape_chance(key_probability: number?): number?
+	return if key_probability ~= nil and key_probability > 0 then key_probability else nil
+end
+
 function Toplevel.close(
 	group: number | string,
 	button: () -> Widget?,

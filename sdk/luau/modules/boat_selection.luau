@@ -9,17 +9,13 @@ type MenuEntry = Host.MenuEntry
 local BankpinKeypad = require("@volcren/bankpin_keypad")
 local Biometrics = require("@volcren/biometrics")
 local Chat = require("@volcren/chat")
-local Geometry = require("@volcren/geometry")
 local Interact = require("@volcren/interact")
-local Mouse = require("@volcren/mouse")
 local Npcs = require("@volcren/npcs")
 local Objects = require("@volcren/objects")
 local Player = require("@volcren/player")
-local Random = require("@volcren/random")
 local Sailing = require("@volcren/sailing")
 local Toplevel = require("@volcren/toplevel")
 local Widgets = require("@volcren/widgets")
-local Box = Geometry.Box
 
 export type Mode = "board" | "recover"
 
@@ -207,24 +203,26 @@ function BoatSelection.recent(): Boat?
 end
 
 function BoatSelection.scroll_to(boat: string | number): Boat?
-	local last: number? = nil
-	for _ = 1, BoatSelection.MAX_SCROLLS do
-		local b = BoatSelection.find(boat)
-		local view = widget(BoatSelection.GROUP, BoatSelection.LIST)
-		if b == nil or view == nil then
-			return nil
-		end
-		if b.visible then
-			return b
-		end
-		if last == b.button.y then
-			return nil
-		end
-		last = b.button.y
-		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), b.button.y > view.y, Box.from_area(view))
-		Random.sleep(80, 250)
+	local shown = BoatSelection.find(boat)
+	if shown ~= nil and shown.recent then
+		return shown
 	end
-	return nil
+	return Widgets.scroll_to({
+		view = function(): Widget?
+			return widget(BoatSelection.GROUP, BoatSelection.LIST)
+		end,
+		find = function(): Boat?
+			return BoatSelection.find(boat)
+		end,
+		area = function(found: Boat): Widget
+			return found.button
+		end,
+		notches = function(): number
+			return Biometrics.random_mode_integer(2, 1, 3)
+		end,
+		pause = { 80, 250 },
+		tries = BoatSelection.MAX_SCROLLS,
+	})
 end
 
 local function press(mode: Mode, boat: string | number): (Boat?, string?)
@@ -325,53 +323,13 @@ function BoatSelection.nearest_gangplank(): Loc?
 	if me == nil then
 		return nil
 	end
-	local near = Objects.find(BoatSelection.GANGPLANK) or {}
-	if #near == 0 then
-		return nil
-	end
-	local ids: { number } = {}
-	for i, loc in ipairs(near) do
-		ids[i] = loc.id
-	end
-	local views = Host.loc_shown(ids)
-	if views == nil then
-		return nil
-	end
-	local best: Loc? = nil
-	local best_distance = math.huge
-	for i, loc in ipairs(near) do
-		local view = views[i]
-		local d = Objects.distance(loc, me)
-		if view and table.find(view.actions, BoatSelection.BOARD_OPTION) and d < best_distance then
-			best, best_distance = loc, d
-		end
-	end
-	return best
+	local gangplanks = Objects.find(BoatSelection.GANGPLANK) or {}
+	return Objects.nearest_with(BoatSelection.BOARD_OPTION, gangplanks, me)
 end
 
 function BoatSelection.nearest_shipwright(): Npc?
 	local me = Player.position()
-	local all = Npcs.find()
-	if me == nil or all == nil or #all == 0 then
-		return nil
-	end
-	local ids: { number } = {}
-	for i, npc in ipairs(all) do
-		ids[i] = npc.id
-	end
-	local options = Host.npc_actions(ids)
-	if options == nil then
-		return nil
-	end
-	local best: Npc? = nil
-	local best_distance = math.huge
-	for _, npc in ipairs(all) do
-		local d = Npcs.distance(npc, me)
-		if table.find(options[npc.id] or {}, BoatSelection.SHIPWRIGHT_OPTION) and d < best_distance then
-			best, best_distance = npc, d
-		end
-	end
-	return best
+	return if me then Npcs.nearest_with(BoatSelection.SHIPWRIGHT_OPTION, me) else nil
 end
 
 local function prepare(mode: Mode): (boolean?, string?)

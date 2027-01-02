@@ -108,10 +108,10 @@ end
 Definition:
 
 ```luau
-function Bankmain.counter_tiles(npc: Npc): { Tile }
+function Bankmain.counter_tiles(npc: Npc, banks: { Loc }?): { Tile }
 ```
 
-The tiles across a bank object from the banker: past a booth or counter beside it, when neither the banker nor that tile has a wall between it and the object. The server lets a banker be used from there, though `Host.reach_route` counts only tiles beside it.
+The tiles across a bank object from the banker: past a booth or counter beside it, when neither the banker nor that tile has a wall between it and the object. The server lets a banker be used from there, though `Host.reach_route` counts only tiles beside it. Pass the scene's bank objects as `banks` when asking for several bankers; otherwise each call lists the scene.
 
 Example:
 

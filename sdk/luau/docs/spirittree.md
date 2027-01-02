@@ -1,6 +1,6 @@
 # Spirittree
 
-The spirit tree travel list titled "Spirit Tree Locations": the game shows it in group 187 (the older generic list, also used by mounted jewellery) or group 947 (the generic `menu_new` list), so every function reads whichever `LISTS` layout is open with that title. It is opened with "Travel" on a spirit tree or "Tree" on a house Spiritual Fairy Tree. Each row reads `K: Name` and is chosen by click or by its key (1-9, then A, B, ...); keys depend on the list, so pick by name. Locked places are drawn grey but still clickable, so `available` comes from the colour. The list also shows your current place, which is not marked.
+The spirit tree travel list titled "Spirit Tree Locations": the game shows it in group 187 (the older generic list, also used by mounted jewellery) or group 947 (the generic `menu_new` list), so every function reads whichever is open with that title, through [ListMenu](list_menu.md). It is opened with "Travel" on a spirit tree or "Tree" on a house Spiritual Fairy Tree. Each row reads `K: Name` and is chosen by click or by its key (1-9, then A, B, ...); keys depend on the list, so pick by name. Locked places are drawn grey but still clickable, so `available` comes from the colour. The list also shows your current place, which is not marked.
 
 A `Destination` has `key`, `name`, `available` and `row` (the widget to click).
 
@@ -12,12 +12,7 @@ local Spirittree = require("@volcren/spirittree")
 
 Definition:
 ```luau
-Spirittree.LISTS = {
-	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
-	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
-}
 Spirittree.TITLE_TEXT = "Spirit Tree Locations"
-Spirittree.LOCKED_COLOUR = "5f5f5f"
 Spirittree.CANCEL = "Cancel"
 Spirittree.OBJECT = "Spirit tree"
 Spirittree.OPTION = "Travel"
@@ -29,8 +24,7 @@ Spirittree.CONFIRM_TIMEOUT_MS = 4000
 Spirittree.POLL_MS = 50
 Spirittree.SETTLE_MS = { 250, 500 }
 ```
-- `LISTS`: each layout's group and children (a `close_index` picks the close button among `close`'s children; without one `close` is the button), and the title that tells this list from other users of the groups.
-- `LOCKED_COLOUR`: colour tag of a locked place.
+- `TITLE_TEXT`: tells this list from other users of the groups.
 - `OBJECT`/`OPTION`, `SPIRITUAL`/`SPIRITUAL_OPTION`: the trees and the options that open the list.
 - `KEY_CHANCE`: mean of the biometric for choosing by key.
 - Waits: open, list closing after a choice, poll, and the random pause after opening (the game ignores keys pressed right away).

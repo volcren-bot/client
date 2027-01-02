@@ -1,6 +1,6 @@
 # Minecart
 
-The Lovakengj minecart stop list, opened by "Travel" on a minecart. The game shows it in either generic list, group 187 or group 947 (`menu_new`), like the mounted teleport menus; `LISTS` holds both layouts, and the list is told apart by a title starting "Minecart rides" (the rest is the fare). Rows read `<col=...>K</col>: Name`, followed by a Cancel row, and are chosen by click or by key (1 to 9, then A, B, ...); keys depend on the list, so pick stops by name. The current stop is listed and isn't told apart; no locked stop has been observed, but rows in `LOCKED_COLOUR` are marked unavailable.
+The Lovakengj minecart stop list, opened by "Travel" on a minecart. The game shows it in either generic list, group 187 or group 947 (`menu_new`), read through [ListMenu](list_menu.md) and told apart by a title starting "Minecart rides" (the rest is the fare). Rows read `<col=...>K</col>: Name`, followed by a Cancel row, and are chosen by click or by key (1 to 9, then A, B, ...); keys depend on the list, so pick stops by name. The current stop is listed and isn't told apart; no locked stop has been observed, but grey rows are marked unavailable.
 
 ```luau
 local Minecart = require("@volcren/minecart")
@@ -12,12 +12,7 @@ A `Destination` has `key`, `name`, `available` and `row` (the row widget).
 
 Definition:
 ```luau
-Minecart.LISTS = {
-	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
-	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
-}
 Minecart.TITLE_PREFIX = "Minecart rides"
-Minecart.LOCKED_COLOUR = "5f5f5f"
 Minecart.CANCEL = "(Cancel)"
 Minecart.OBJECT = "Minecart"
 Minecart.OPTION = "Travel"
@@ -27,7 +22,7 @@ Minecart.CONFIRM_TIMEOUT_MS = 4000
 Minecart.POLL_MS = 50
 Minecart.SETTLE_MS = { 250, 500 }
 ```
-Widget ids and the title prefix, the locked row colour, the cart object and option, the biometric centre for key-vs-click, and timings. `SETTLE_MS` is the pause after opening, since the client ignores keys pressed right after the list appears.
+The title prefix and the Cancel row, the cart object and option, the biometric centre for key-vs-click, and timings. `SETTLE_MS` is the pause after opening, since the client ignores keys pressed right after the list appears.
 
 ## Minecart.is_open
 

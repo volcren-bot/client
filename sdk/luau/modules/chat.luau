@@ -215,32 +215,6 @@ function Chat.find_message(text: string, match_case: boolean?, kinds: { number }
 	return nil
 end
 
-function Chat.contains_message(text: string, match_case: boolean?, kinds: { number }?): boolean
-	return Chat.find_message(text, match_case, kinds) ~= nil
-end
-
-function Chat.count_new_message(text: string, match_case: boolean?): number?
-	local all = raw()
-	if all == nil then
-		return nil
-	end
-	local lowered = string.lower(text)
-	local function same(a: string): boolean
-		return if match_case then a == text else string.lower(a) == lowered
-	end
-	local count = 0
-	for i = #all, 1, -1 do
-		local m = all[i]
-		if m.kind ~= Chat.MessageType.DIALOG then
-			if not same(message(m).text) then
-				break
-			end
-			count += 1
-		end
-	end
-	return count
-end
-
 function Chat.wait_message(text: string, timeout_ms: number?, since: number?, match_case: boolean?): Message?
 	local after = since
 	if after == nil then
@@ -265,18 +239,6 @@ function Chat.wait_message(text: string, timeout_ms: number?, since: number?, ma
 		Host.sleep(POLL_MS)
 		waited += POLL_MS
 	end
-end
-
-function Chat.messages_string(kinds: { number }?): string?
-	local all = Chat.messages(kinds)
-	if all == nil then
-		return nil
-	end
-	local lines: { string } = {}
-	for _, m in ipairs(all) do
-		table.insert(lines, if m.name ~= "" then `{m.name}: {m.text}` else m.text)
-	end
-	return table.concat(lines, "\n")
 end
 
 function Chat.lines(): { string }?

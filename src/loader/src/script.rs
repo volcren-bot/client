@@ -498,48 +498,32 @@ impl Script {
             .try_iter()
             .map(|line| {
                 if let Some(payload) = line.strip_prefix(injector::form::STATS_PREFIX) {
-                    return ScriptEvent::Output(format!("Bad stats from the script: {payload}"));
+                    return bad("stats", payload);
                 }
                 if let Some(text) = line.strip_prefix(injector::form::WARN_PREFIX) {
                     return ScriptEvent::Warning(text.to_owned());
                 }
                 if let Some(payload) = line.strip_prefix(injector::form::BREAKS_PREFIX) {
-                    return match injector::form::parse_breaks(payload) {
-                        Some(plan) => ScriptEvent::Breaks(plan),
-                        None => {
-                            ScriptEvent::Output(format!("Bad breaks from the script: {payload}"))
-                        }
-                    };
+                    return injector::form::parse_breaks(payload)
+                        .map_or_else(|| bad("breaks", payload), ScriptEvent::Breaks);
                 }
                 if let Some(payload) = line.strip_prefix(injector::form::COUNTERS_PREFIX) {
-                    return match injector::form::parse_counters(payload) {
-                        Some(counters) => ScriptEvent::Counters(counters),
-                        None => {
-                            ScriptEvent::Output(format!("Bad counters from the script: {payload}"))
-                        }
-                    };
+                    return injector::form::parse_counters(payload)
+                        .map_or_else(|| bad("counters", payload), ScriptEvent::Counters);
                 }
                 if let Some(payload) = line.strip_prefix(injector::ledger::PREFIX) {
-                    return match injector::ledger::parse(payload) {
-                        Some(report) => ScriptEvent::Loot(report),
-                        None => ScriptEvent::Output(format!("Bad loot from the script: {payload}")),
-                    };
+                    return injector::ledger::parse(payload)
+                        .map_or_else(|| bad("loot", payload), ScriptEvent::Loot);
                 }
                 if let Some(payload) = line.strip_prefix(injector::form::NOTIFY_PREFIX) {
-                    return match injector::form::parse_notification(payload) {
-                        Some(notification) => ScriptEvent::Notify(notification),
-                        None => ScriptEvent::Output(format!(
-                            "Bad notification from the script: {payload}"
-                        )),
-                    };
+                    return injector::form::parse_notification(payload)
+                        .map_or_else(|| bad("notification", payload), ScriptEvent::Notify);
                 }
-                match line.strip_prefix(injector::form::EXIT_PREFIX) {
-                    Some(payload) => match injector::form::parse_exit(payload) {
-                        Some(exit) => ScriptEvent::Exit(exit),
-                        None => ScriptEvent::Output(format!("Bad exit from the script: {payload}")),
-                    },
-                    None => ScriptEvent::Output(line),
+                if let Some(payload) = line.strip_prefix(injector::form::EXIT_PREFIX) {
+                    return injector::form::parse_exit(payload)
+                        .map_or_else(|| bad("exit", payload), ScriptEvent::Exit);
                 }
+                ScriptEvent::Output(line)
             })
             .collect();
         if !self.finished
@@ -559,6 +543,10 @@ impl Script {
         }
         events
     }
+}
+
+fn bad(what: &str, payload: &str) -> ScriptEvent {
+    ScriptEvent::Output(format!("Bad {what} from the script: {payload}"))
 }
 
 fn failure(stderr: &[String], status: ExitStatus) -> String {
@@ -593,28 +581,6 @@ fn is_out_of_memory(line: &str) -> bool {
 
 #[cfg(test)]
 impl Script {
-    pub fn idle(paused: bool) -> Self {
-        let mut child = std::process::Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("`cat` runs");
-        let stdin = child.stdin.take().expect("piped");
-        Self {
-            process: Process::new(child),
-            client: None,
-            stdin: Arc::new(Mutex::new(stdin)),
-            output: channel().1,
-            stderr: Arc::new(Mutex::new(Vec::new())),
-            finished: false,
-            paused,
-            pausable: Arc::new(AtomicBool::new(true)),
-            stop_requested: None,
-            stop_ignored_reported: false,
-        }
-    }
-
     pub fn finish_now(&mut self) {
         self.finished = true;
     }

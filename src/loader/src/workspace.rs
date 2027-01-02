@@ -45,6 +45,5 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(());
     }
-    crate::paths::write_atomic(path, text.as_bytes())
-        .map_err(|e| format!("Couldn't write {}: {e}", path.display()))
+    injector::files::write_atomic(path, text.as_bytes()).map_err(|e| format!("Couldn't write {e}"))
 }

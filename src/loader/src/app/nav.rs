@@ -78,6 +78,10 @@ impl LoaderApp {
         self.queue_runners.iter().find(|r| r.pid == pid)
     }
 
+    pub(super) fn queue_on_mut(&mut self, pid: u32) -> Option<&mut crate::queue::Runner> {
+        self.queue_runners.iter_mut().find(|r| r.pid == pid)
+    }
+
     pub(super) fn client_busy(&self, pid: u32) -> bool {
         self.live_run_on(pid).is_some() || self.queue_on(pid).is_some()
     }
@@ -451,7 +455,7 @@ mod tests {
     fn a_restarted_file_waits_once_and_cancelling_keeps_the_old_run(cx: &mut TestAppContext) {
         let mut app = app(cx);
         let old = ended_run(&mut app, None);
-        app.run_by_id_mut(old).unwrap().file = Some(ScriptFile::default());
+        app.run_by_id_mut(old).unwrap().source = Some(Source::File(ScriptFile::default()));
 
         app.restart_run(old);
         let waiting = app.active_run.unwrap();
@@ -463,7 +467,7 @@ mod tests {
         assert_eq!(app.active_run, Some(waiting));
         assert_eq!(app.runs.len(), 2);
 
-        app.answer_form(waiting, crate::form::Outcome::Cancelled);
+        app.close_run(waiting);
         assert_eq!(app.runs.len(), 1);
         assert_eq!(app.runs[0].id, old);
     }
@@ -480,10 +484,7 @@ mod tests {
         assert_eq!(app.page, Page::Run(RunPage::Tools(ToolsTab::Settings)));
         app.run_by_id_mut(id).unwrap().source = None;
 
-        app.answer_form(
-            id,
-            crate::form::Outcome::Submitted(serde_json::json!({ "ore": "Coal" })),
-        );
+        app.submit_form(id, serde_json::json!({ "ore": "Coal" }));
         assert_eq!(app.page, Page::Run(RunPage::Overview));
         assert_eq!(app.active_run, Some(id));
     }

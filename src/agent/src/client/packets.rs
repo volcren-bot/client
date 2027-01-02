@@ -1,21 +1,20 @@
 use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
 };
 
 use ipc::{
     packets::{
         direction, packet_wake_event_name, packets_memory_name, Layout, Log, Movement, Name,
-        LOG_SIZE, NO_TICK, PAYLOAD_SIZE,
+        NO_TICK, PAYLOAD_SIZE,
     },
     read::{client, Memory},
     state::part,
 };
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::Hook,
     log::{wake, SharedLog},
     offsets::{NamedPacket, PacketLayouts, Packets, BUFFER_SIZE},
     own::{OwnMemory, LAYOUT},
@@ -27,8 +26,8 @@ const MAX_PAYLOAD: u64 = 1 << 20;
 type Receive = unsafe extern "system" fn(*mut c_void, *mut u8) -> u8;
 type Send = unsafe extern "system" fn(*mut c_void, *mut c_void, *const u8) -> *mut c_void;
 
-static RECEIVE: OnceLock<(GenericDetour<Receive>, Packets)> = OnceLock::new();
-static SEND: OnceLock<(GenericDetour<Send>, Packets)> = OnceLock::new();
+static RECEIVE: Hook<Receive, Packets> = Hook::new("Packet receive");
+static SEND: Hook<Send, Packets> = Hook::new("Packet send");
 
 static LOG: SharedLog<Log> = SharedLog::new();
 
@@ -160,9 +159,7 @@ pub unsafe fn hook(
     layouts: Option<&PacketLayouts>,
     names: &[(Name, NamedPacket)],
 ) {
-    if RECEIVE.get().is_some()
-        || !LOG.open(packets_memory_name, LOG_SIZE, "packet", |log| log.init())
-    {
+    if RECEIVE.get().is_some() || !LOG.open(packets_memory_name, "packet", |log| log.init()) {
         return;
     }
     if let (Some(layouts), Some(log)) = (layouts, LOG.get()) {
@@ -186,27 +183,17 @@ pub unsafe fn hook(
             .collect();
         log.publish_layouts(&published);
     }
-    let what = "packet functions";
     let (Some(receive), Some(send)) = (
-        detour::create::<Receive>(module_base + rule.receive as u64, received, what),
-        detour::create::<Send>(module_base + rule.send as u64, sent, what),
+        RECEIVE.create(module_base + rule.receive as u64, received),
+        SEND.create(module_base + rule.send as u64, sent),
     ) else {
         return;
     };
-    let (receive, _) = RECEIVE.get_or_init(|| (receive, rule));
-    let (send, _) = SEND.get_or_init(|| (send, rule));
-    detour::enable_both(receive, send, "packet", "Packet log hooked");
+    RECEIVE.enable(receive, rule);
+    SEND.enable(send, rule);
 }
 
 pub unsafe fn unhook() {
-    detour::disable(
-        RECEIVE.get().map(|(detour, _)| detour),
-        "packet receive hook",
-        None,
-    );
-    detour::disable(
-        SEND.get().map(|(detour, _)| detour),
-        "packet send hook",
-        Some("Packet log unhooked"),
-    );
+    RECEIVE.disable();
+    SEND.disable();
 }

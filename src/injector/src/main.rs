@@ -325,7 +325,7 @@ fn dispatch(args: &[&str]) -> String {
             })
         }
         ["scene-collision", pid] => with_pid(pid, injector::scene_collision),
-        ["locs", pid] => with_pid(pid, |pid| injector::locs(pid, None)),
+        ["locs", pid] => with_pid(pid, |pid| injector::locs(pid, None, &Default::default())),
         ["house", pid] => with_pid(pid, injector::house),
         ["loc-model", pid, kind, x, y, id] => {
             checked(args, "loc-model command (kind scene_x scene_y id)", || {

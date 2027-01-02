@@ -91,14 +91,7 @@ end
 
 function Gnomeglider.names(): { string }?
 	local all = Gnomeglider.destinations()
-	if all == nil then
-		return nil
-	end
-	local names: { string } = {}
-	for _, d in ipairs(all) do
-		table.insert(names, d.name)
-	end
-	return names
+	return if all then Widgets.names(all) else nil
 end
 
 function Gnomeglider.find(name: string): Destination?
@@ -109,12 +102,6 @@ function Gnomeglider.find(name: string): Destination?
 	return Widgets.find_by_name(all, name, function(d: Destination): string?
 		return d.name
 	end)
-end
-
-local function gone(): boolean
-	return Widgets.wait_for(function()
-		return not Gnomeglider.is_open()
-	end, Gnomeglider.CONFIRM_TIMEOUT_MS, Gnomeglider.POLL_MS)
 end
 
 function Gnomeglider.select(site: Site): boolean
@@ -130,7 +117,7 @@ function Gnomeglider.select(site: Site): boolean
 		return false
 	end
 	Mouse.click()
-	if gone() then
+	if Widgets.wait_gone(Gnomeglider.is_open, Gnomeglider.CONFIRM_TIMEOUT_MS, Gnomeglider.POLL_MS) then
 		return true
 	end
 	Log.log("Gnomeglider", `clicking {d.name} left the map open`)
@@ -146,14 +133,7 @@ function Gnomeglider.close_button(): Widget?
 end
 
 function Gnomeglider.close(key_probability: number?): boolean
-	if not Gnomeglider.is_open() then
-		return true
-	end
-	return Toplevel.close(
-		Gnomeglider.GROUP,
-		Gnomeglider.close_button,
-		if key_probability ~= nil and key_probability > 0 then key_probability else nil
-	)
+	return Toplevel.close(Gnomeglider.GROUP, Gnomeglider.close_button, Toplevel.escape_chance(key_probability))
 end
 
 function Gnomeglider.find_pilot(near: Tile?, range: number?): Npc?

@@ -8,6 +8,8 @@ export type Matcher = {
 	names: { [string]: boolean },
 }
 
+type Named = { id: number, name: string? }
+
 local Item = {}
 
 local known: { [number]: string } = {}
@@ -53,6 +55,21 @@ function Item.names(ids: { number }): { string? }?
 	return names
 end
 
+function Item.with_names<T>(slots: { T & Named }): { T & Named }?
+	local ids: { number } = {}
+	for i, slot in ipairs(slots) do
+		ids[i] = slot.id
+	end
+	local names = Item.names(ids)
+	if names == nil then
+		return nil
+	end
+	for i, slot in ipairs(slots) do
+		slot.name = names[i]
+	end
+	return slots
+end
+
 function Item.has_amount(item: string): boolean
 	return string.sub(item, -1) == ")"
 end
@@ -95,6 +112,21 @@ end
 
 function Item.matches(matcher: Matcher, id: number, name: string?): boolean
 	return matcher.ids[id] == true or (name ~= nil and matcher.names[string.lower(name)] == true)
+end
+
+function Item.matching<T>(items: Item | { Item }, slots: { T & Named }): { T & Named }?
+	local matcher = Item.matcher(items)
+	local all = if Item.needs_names(matcher) then Item.with_names(slots) else slots
+	if all == nil then
+		return nil
+	end
+	local found: { T & Named } = {}
+	for _, slot in ipairs(all) do
+		if Item.matches(matcher, slot.id, slot.name) then
+			table.insert(found, slot)
+		end
+	end
+	return found
 end
 
 return Item

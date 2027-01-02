@@ -1,18 +1,6 @@
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SpotAnims {
-    pub list: u32,
-    pub cycle: u32,
-    pub start_cycle: u32,
-    pub level: u32,
-    pub x: u32,
-    pub y: u32,
-    pub z: u32,
-    pub id: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Fields {
     start_cycle: u32,
     level: u32,
@@ -155,7 +143,7 @@ fn creation_site(instrs: &[Instruction], call: usize) -> Option<(u32, u32)> {
     Some((list, cycle))
 }
 
-pub fn find_spot_anims(pe: &Pe) -> Result<SpotAnims, ScanError> {
+pub fn find_spot_anims(pe: &Pe) -> Result<SpotAnimLayout, ScanError> {
     let mut constructors = Vec::new();
     for &(begin, end) in &pe.functions {
         if end - begin > 0x200 {
@@ -190,7 +178,7 @@ pub fn find_spot_anims(pe: &Pe) -> Result<SpotAnims, ScanError> {
         }
     }
     let (list, cycle) = one(found)?;
-    Ok(SpotAnims {
+    Ok(SpotAnimLayout {
         list,
         cycle,
         start_cycle: fields.start_cycle,

@@ -23,58 +23,8 @@ use crate::ui::{theme, widgets};
 
 const LOGOUT_SOURCE: &str = "local Logout = require(\"@volcren/logout\")\nif not Logout.logout() then\n\terror(\"Couldn't log out\", 0)\nend\n";
 
-pub(super) struct Check {
-    me: Me,
-    scripts: Vec<StoreScript>,
-    manifests: HashMap<String, Result<ScriptManifest, String>>,
-    quotes: HashMap<String, Result<crate::api::models::Quote, String>>,
-    injectors: HashMap<String, Result<crate::injectors::Pinned, String>>,
-    proxy_lost: Vec<String>,
-}
-
-fn check(
-    api: &Api,
-    bundled: &std::path::Path,
-    ids: &[String],
-    proxied: Option<&(Target, Settings)>,
-) -> Result<Box<Check>, ApiError> {
-    let me = api.me()?;
-    let mut scripts = api.scripts(false)?;
-    if me.is_tester_or_above() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
-        scripts.extend(api.scripts(true)?);
-    }
-    let mut manifests = HashMap::new();
-    let mut quotes = HashMap::new();
-    for id in ids {
-        if manifests.contains_key(id) {
-            continue;
-        }
-        manifests.insert(id.clone(), api.manifest(id).map_err(|e| e.to_string()));
-        quotes.insert(id.clone(), api.quote(id).map_err(|e| e.to_string()));
-    }
-    let injectors: HashMap<_, _> = quotes
-        .iter()
-        .filter_map(|(id, quote)| {
-            let version = quote.as_ref().ok()?.injector.as_deref()?;
-            Some((id.clone(), crate::injectors::pinned(api, bundled, version)))
-        })
-        .collect();
-    let proxy_lost = injectors
-        .iter()
-        .filter(|(_, pinned)| quoted_proxy_lost(proxied, pinned.as_ref().ok()))
-        .map(|(id, _)| id.clone())
-        .collect();
-    Ok(Box::new(Check {
-        me,
-        scripts,
-        manifests,
-        quotes,
-        injectors,
-        proxy_lost,
-    }))
-}
-
 pub(super) struct Inspected {
+    me: Me,
     scripts: Vec<StoreScript>,
     manifests: HashMap<String, Result<ScriptManifest, String>>,
 }
@@ -91,7 +41,57 @@ fn inspect(api: &Api, ids: &[String]) -> Result<Box<Inspected>, ApiError> {
             manifests.insert(id.clone(), api.manifest(id).map_err(|e| e.to_string()));
         }
     }
-    Ok(Box::new(Inspected { scripts, manifests }))
+    Ok(Box::new(Inspected {
+        me,
+        scripts,
+        manifests,
+    }))
+}
+
+pub(super) struct Check {
+    inspected: Box<Inspected>,
+    quotes: HashMap<String, Result<crate::api::models::Quote, String>>,
+    injectors: HashMap<String, Result<crate::injectors::Pinned, String>>,
+    proxy_lost: Vec<String>,
+}
+
+fn check(
+    api: &Api,
+    bundled: &std::path::Path,
+    ids: &[String],
+    proxied: Option<&(Target, Settings)>,
+) -> Result<Box<Check>, ApiError> {
+    let inspected = inspect(api, ids)?;
+    let quotes: HashMap<_, _> = inspected
+        .manifests
+        .keys()
+        .map(|id| (id.clone(), api.quote(id).map_err(|e| e.to_string())))
+        .collect();
+    let injectors: HashMap<_, _> = quotes
+        .iter()
+        .filter_map(|(id, quote)| {
+            let version = quote.as_ref().ok()?.injector.as_deref()?;
+            Some((id.clone(), crate::injectors::pinned(api, bundled, version)))
+        })
+        .collect();
+    let proxy_lost = injectors
+        .iter()
+        .filter(|(_, pinned)| quoted_proxy_lost(proxied, pinned.as_ref().ok()))
+        .map(|(id, _)| id.clone())
+        .collect();
+    Ok(Box::new(Check {
+        inspected,
+        quotes,
+        injectors,
+        proxy_lost,
+    }))
+}
+
+fn settings_spec(manifest: &Manifest) -> Value {
+    manifest
+        .settings
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({ "fields": [] }))
 }
 
 fn unset_fields(
@@ -147,10 +147,7 @@ fn fit_entry(entry: &mut Entry, with_settings: bool, inspected: &Inspected) -> V
             return warnings;
         }
     };
-    let spec = manifest
-        .settings
-        .clone()
-        .unwrap_or_else(|| serde_json::json!({ "fields": [] }));
+    let spec = settings_spec(&manifest);
     let given = with_settings.then_some(&entry.settings);
     let fitted = crate::form::Form::new(spec.clone(), given).remembered();
     if with_settings {
@@ -206,6 +203,7 @@ impl Check {
     fn ready(&self, entry: &Entry, confirmed: &crate::store::Confirmed) -> Result<Ready, String> {
         let title = &entry.title;
         let script = self
+            .inspected
             .scripts
             .iter()
             .find(|s| s.id == entry.script_id)
@@ -216,7 +214,7 @@ impl Check {
         if !script.queueable {
             return Err(format!("{title}'s live revision can't run in a queue."));
         }
-        let fetched = match self.manifests.get(&entry.script_id) {
+        let fetched = match self.inspected.manifests.get(&entry.script_id) {
             Some(Ok(fetched)) => fetched,
             Some(Err(error)) => return Err(format!("{title}: {error}")),
             None => return Err(format!("{title} wasn't checked.")),
@@ -359,10 +357,7 @@ impl LoaderApp {
         let script_id = entry.script_id.clone();
         match self.manifests.get(&script_id) {
             Some((_, manifest)) => {
-                let spec = manifest
-                    .settings
-                    .clone()
-                    .unwrap_or_else(|| serde_json::json!({ "fields": [] }));
+                let spec = settings_spec(manifest);
                 let mut form = crate::form::Form::new(spec, Some(&entry.settings));
                 form.title = entry.title.clone();
                 self.queue_page.form = Some((slot, script_id, form));
@@ -397,13 +392,23 @@ impl LoaderApp {
         }
     }
 
-    fn queueable_scripts(&self) -> Vec<StoreScript> {
-        let mut scripts: Vec<StoreScript> = self
+    fn cache_manifests(&mut self, inspected: &Inspected) {
+        for (id, fetched) in &inspected.manifests {
+            if let Ok(fetched) = fetched
+                && let Ok(manifest) = Manifest::parse(fetched.manifest.clone())
+            {
+                self.manifests
+                    .insert(id.clone(), (fetched.revision, manifest));
+            }
+        }
+    }
+
+    fn queueable_scripts(&self) -> Vec<&StoreScript> {
+        let mut scripts: Vec<&StoreScript> = self
             .store
             .scripts
             .iter()
             .filter(|s| s.queueable && s.can_access)
-            .cloned()
             .collect();
         scripts.sort_by(|a, b| a.title.cmp(&b.title));
         scripts
@@ -445,15 +450,8 @@ impl LoaderApp {
                 };
             }
         };
-        self.refresh_me(check.me.clone());
-        for (id, fetched) in &check.manifests {
-            if let Ok(fetched) = fetched
-                && let Ok(manifest) = Manifest::parse(fetched.manifest.clone())
-            {
-                self.manifests
-                    .insert(id.clone(), (fetched.revision, manifest));
-            }
-        }
+        self.refresh_me(check.inspected.me.clone());
+        self.cache_manifests(&check.inspected);
         if entry {
             self.start_checked_entry(pid, &check);
         } else {
@@ -507,7 +505,7 @@ impl LoaderApp {
     }
 
     fn start_queue_entry(&mut self, pid: u32) {
-        let Some(runner) = self.queue_runners.iter_mut().find(|r| r.pid == pid) else {
+        let Some(runner) = self.queue_on_mut(pid) else {
             return;
         };
         runner.phase = Phase::Starting;
@@ -524,11 +522,7 @@ impl LoaderApp {
     }
 
     fn start_checked_entry(&mut self, pid: u32, check: &Check) {
-        let Some(runner) = self
-            .queue_runners
-            .iter()
-            .find(|r| r.pid == pid && r.phase == Phase::Starting)
-        else {
+        let Some(runner) = self.queue_on(pid).filter(|r| r.phase == Phase::Starting) else {
             return;
         };
         let Some(entry) = runner.entry().cloned() else {
@@ -565,7 +559,9 @@ impl LoaderApp {
             Some(Ok(quote)) => quote.clone(),
             _ => return self.end_queue(pid, "Queue stopped: no quote.".into()),
         };
-        if let Some(why) = session::start_block(&ready.script, &quote, check.me.microcredits) {
+        if let Some(why) =
+            session::start_block(&ready.script, &quote, check.inspected.me.microcredits)
+        {
             return self.end_queue(pid, format!("Queue stopped: {why}"));
         }
         let injector = match check.injectors.get(&entry.script_id) {
@@ -581,16 +577,9 @@ impl LoaderApp {
         else {
             return self.end_queue(pid, "Queue stopped: its client is gone.".into());
         };
-        let spec = ready
-            .manifest
-            .settings
-            .clone()
-            .unwrap_or_else(|| serde_json::json!({ "fields": [] }));
+        let spec = settings_spec(&ready.manifest);
         let form = crate::form::Form::new(spec, Some(&entry.settings));
-        let values = match form.submitted(&self.layouts, &self.known_items) {
-            crate::form::Outcome::Submitted(values) => values,
-            _ => Value::Object(Default::default()),
-        };
+        let values = form.submitted(&self.layouts, &self.known_items);
         self.start_store_script(PendingStart {
             script: ready.script,
             target,
@@ -603,9 +592,8 @@ impl LoaderApp {
 
     pub(super) fn queue_entry_started(&mut self, pid: u32, run: Option<u64>) {
         let Some(runner) = self
-            .queue_runners
-            .iter_mut()
-            .find(|r| r.pid == pid && r.phase == Phase::Starting)
+            .queue_on_mut(pid)
+            .filter(|r| r.phase == Phase::Starting)
         else {
             return;
         };
@@ -625,7 +613,7 @@ impl LoaderApp {
     }
 
     fn next_queue_entry(&mut self, pid: u32) {
-        let Some(runner) = self.queue_runners.iter_mut().find(|r| r.pid == pid) else {
+        let Some(runner) = self.queue_on_mut(pid) else {
             return;
         };
         if !runner.finishing && runner.advance(Instant::now(), |n| rand::random_range(0..n)) {
@@ -636,7 +624,7 @@ impl LoaderApp {
     }
 
     fn finish_queue(&mut self, pid: u32, message: String) {
-        let Some(runner) = self.queue_runners.iter().find(|r| r.pid == pid) else {
+        let Some(runner) = self.queue_on(pid) else {
             return;
         };
         if runner.queue.when_finished == WhenFinished::StayLoggedIn {
@@ -645,7 +633,7 @@ impl LoaderApp {
         match self.start_logout(pid) {
             Ok(run) => {
                 self.script_info(format!("{message} Logging out."));
-                if let Some(runner) = self.queue_runners.iter_mut().find(|r| r.pid == pid) {
+                if let Some(runner) = self.queue_on_mut(pid) {
                     runner.phase = Phase::LoggingOut { run };
                 }
             }
@@ -720,7 +708,7 @@ impl LoaderApp {
     }
 
     fn drive_queue(&mut self, pid: u32) {
-        let Some(runner) = self.queue_runners.iter().find(|r| r.pid == pid) else {
+        let Some(runner) = self.queue_on(pid) else {
             return;
         };
         match runner.phase.clone() {
@@ -748,7 +736,7 @@ impl LoaderApp {
                     let title = current.title.clone();
                     let outcome = queue::outcome(&result, current.exit.as_ref(), killed, stopped);
                     let breaks = current.last_breaks.clone();
-                    if let Some(runner) = self.queue_runners.iter_mut().find(|r| r.pid == pid) {
+                    if let Some(runner) = self.queue_on_mut(pid) {
                         runner.resume = breaks.or(runner.resume.take());
                     }
                     return match outcome {
@@ -781,9 +769,7 @@ impl LoaderApp {
                             if let Some(run) = self.run_by_id_mut(run) {
                                 run.report(sent, "The queue asked the script to wrap up.");
                             }
-                            if let Some(runner) =
-                                self.queue_runners.iter_mut().find(|r| r.pid == pid)
-                            {
+                            if let Some(runner) = self.queue_on_mut(pid) {
                                 runner.phase = Phase::Running {
                                     run,
                                     finish_sent: Some(Instant::now()),
@@ -798,9 +784,7 @@ impl LoaderApp {
                         );
                         let late = runner.grace(grace).is_some_and(|left| left.is_zero());
                         if late && !runner.killed {
-                            if let Some(runner) =
-                                self.queue_runners.iter_mut().find(|r| r.pid == pid)
-                            {
+                            if let Some(runner) = self.queue_on_mut(pid) {
                                 runner.killed = true;
                             }
                             if let Some(run) = self.run_by_id_mut(run) {
@@ -976,86 +960,48 @@ fn pick_goal(entry: &mut Entry, pick: Option<String>) {
     }
 }
 
-fn edit_entry(
-    cx: &mut Context<LoaderApp>,
-    slot: Slot,
-    change: impl Fn(&mut Entry) + 'static,
-) -> impl Fn(&mut App) + 'static {
-    let app = cx.entity().downgrade();
-    move |cx| {
-        app.update(cx, |app, cx| {
-            if let Some(entry) = app.queues.current.entry_mut(slot) {
-                change(entry);
-            }
-            cx.notify();
-        })
-        .ok();
-    }
-}
-
 impl Limits {
     fn new(slot: Slot, window: &mut Window, cx: &mut Context<LoaderApp>) -> Self {
-        let app = cx.entity().downgrade();
-        let number = |change: fn(&mut Entry, f64)| {
-            let app = app.clone();
-            move |value: f64, _: bool, cx: &mut App| {
-                app.update(cx, |app, cx| {
-                    if let Some(entry) = app.queues.current.entry_mut(slot) {
-                        change(entry, value);
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }
-        };
         let minutes = Range::new(1.0..=f64::from(queue::MAX_MINUTES)).integer();
-        let every = {
-            let app = app.clone();
-            move |value: f64, _: bool, cx: &mut App| {
-                app.update(cx, |app, cx| {
-                    if let Slot::Routine(i) = slot
-                        && let Some(routine) = app.queues.current.routines.get_mut(i)
-                    {
-                        routine.every_minutes = value as u32;
-                    }
-                    cx.notify();
-                })
-                .ok();
+        let set_every = on_change(cx, move |app, value: f64| {
+            if let Slot::Routine(i) = slot
+                && let Some(routine) = app.queues.current.routines.get_mut(i)
+            {
+                routine.every_minutes = value as u32;
             }
+        });
+        let every = NumberField::new(
+            minutes,
+            move |value, _, cx| set_every(value, cx),
+            window,
+            cx,
+        );
+        let mut number = |range: Range, change: fn(&mut Entry, f64)| {
+            let set = on_change(cx, move |app, value| {
+                if let Some(entry) = app.queues.current.entry_mut(slot) {
+                    change(entry, value);
+                }
+            });
+            NumberField::new(range, move |value, _, cx| set(value, cx), window, cx)
         };
         Self {
             slot,
-            every: NumberField::new(minutes, every, window, cx),
-            goal: NumberField::new(
-                Range::new(1.0..=1e9),
-                number(|entry, value| {
-                    if let Some(goal) = entry.goal.as_mut() {
-                        goal.target = value;
-                    }
-                }),
-                window,
-                cx,
-            ),
-            min: NumberField::new(
-                minutes,
-                number(|entry, value| {
-                    if entry.min_minutes.is_some() {
-                        entry.min_minutes = Some(value as u32);
-                    }
-                }),
-                window,
-                cx,
-            ),
-            max: NumberField::new(
-                minutes,
-                number(|entry, value| {
-                    if entry.max_minutes.is_some() {
-                        entry.max_minutes = Some(value as u32);
-                    }
-                }),
-                window,
-                cx,
-            ),
+            every,
+            goal: number(Range::new(1.0..=1e9), |entry, value| {
+                if let Some(goal) = entry.goal.as_mut() {
+                    goal.target = value;
+                }
+            }),
+            min: number(minutes, |entry, value| {
+                if entry.min_minutes.is_some() {
+                    entry.min_minutes = Some(value as u32);
+                }
+            }),
+            max: number(minutes, |entry, value| {
+                if entry.max_minutes.is_some() {
+                    entry.max_minutes = Some(value as u32);
+                }
+            }),
         }
     }
 }
@@ -1123,7 +1069,7 @@ fn minutes_suffix() -> Div {
 
 impl LoaderApp {
     fn ask_queue_to_finish(&mut self, pid: u32) {
-        if let Some(runner) = self.queue_runners.iter_mut().find(|r| r.pid == pid) {
+        if let Some(runner) = self.queue_on_mut(pid) {
             runner.finishing = true;
         }
     }
@@ -1164,9 +1110,8 @@ impl LoaderApp {
         self.info(format!("Deleted the saved queue {name}."));
     }
 
-    fn add_queue_entry(&mut self, kind: Kind, script: &StoreScript) {
+    fn add_queue_entry(&mut self, kind: Kind, entry: Entry) {
         self.sync_queue_form();
-        let entry = Entry::new(script.id.clone(), script.title.clone());
         let queue = &mut self.queues.current;
         let slot = match kind {
             Kind::Queued => {
@@ -1227,14 +1172,7 @@ impl LoaderApp {
             .entries_mut()
             .flat_map(|entry| fit_entry(entry, with_settings, &inspected))
             .collect();
-        for (id, fetched) in &inspected.manifests {
-            if let Ok(fetched) = fetched
-                && let Ok(manifest) = Manifest::parse(fetched.manifest.clone())
-            {
-                self.manifests
-                    .insert(id.clone(), (fetched.revision, manifest));
-            }
-        }
+        self.cache_manifests(&inspected);
         self.queue_page.paste = Some(Paste { code, warnings });
     }
 
@@ -1297,10 +1235,7 @@ impl LoaderApp {
                     id,
                     plain,
                     true,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.copy_queue_code(part, false);
-                        cx.notify();
-                    }),
+                    on_click(cx, move |app| app.copy_queue_code(part, false)),
                 )
                 .tooltip(widgets::tooltip(
                     "Copies a code with the tasks, their goals, times and intervals, and the options, for someone to paste in their loader.",
@@ -1311,10 +1246,7 @@ impl LoaderApp {
                     gpui_kit::SharedString::from(format!("{id}-settings")),
                     with,
                     true,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.copy_queue_code(part, true);
-                        cx.notify();
-                    }),
+                    on_click(cx, move |app| app.copy_queue_code(part, true)),
                 )
                 .tooltip(widgets::tooltip(
                     "Also copies each task's settings, text fields included, and the layouts they pick.",
@@ -1498,10 +1430,7 @@ impl LoaderApp {
         row.cursor_pointer()
             .when(self.queue_page.view == view, |this| this.bg(theme::BG_HL))
             .hover(|style| style.bg(theme::BG_HL))
-            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                app.show_queue_view(view);
-                cx.notify();
-            }))
+            .on_click(on_click(cx, move |app| app.show_queue_view(view)))
     }
 
     fn running_rows(runner: &Runner, kind: Kind) -> Vec<Stateful<Div>> {
@@ -1575,9 +1504,8 @@ impl LoaderApp {
                 "├╴".into(),
                 (title.clone(), None),
             )
-            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                app.show_queue_view(View::Task(slot(i)));
-                cx.notify();
+            .on_click(on_click(cx, move |app| {
+                app.show_queue_view(View::Task(slot(i)))
             }));
             if !draggable {
                 return row;
@@ -1617,9 +1545,8 @@ impl LoaderApp {
                 .cursor_default()
                 .tooltip(widgets::tooltip("This list is full."))
         } else {
-            new_task.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                app.show_queue_view(View::NewTask(kind));
-                cx.notify();
+            new_task.on_click(on_click(cx, move |app| {
+                app.show_queue_view(View::NewTask(kind))
             }))
         };
         rows.chain(std::iter::once(new_task)).collect()
@@ -1644,19 +1571,12 @@ impl LoaderApp {
     }
 
     fn render_queued_view(&self, cx: &mut Context<Self>) -> Div {
-        let app = cx.entity().downgrade();
         let repeat = fields::checkbox(
             "queue-repeat",
             "Repeat",
             self.queues.current.repeat,
             true,
-            move |on, cx| {
-                app.update(cx, |app, cx| {
-                    app.queues.current.repeat = on;
-                    cx.notify();
-                })
-                .ok();
-            },
+            on_change(cx, |app, on| app.queues.current.repeat = on),
         )
         .tooltip("Starts over from the first queued task after the last one.");
         let hint = if self.queues.current.entries.is_empty() {
@@ -1675,18 +1595,12 @@ impl LoaderApp {
 
     fn render_routines_view(&self, cx: &mut Context<Self>) -> Div {
         let queue = &self.queues.current;
-        let app = cx.entity().downgrade();
         let first = |label: &'static str, due: FirstDue| {
-            let app = app.clone();
-            widgets::Choice::new(label, queue.first_due == due, move |_, cx| {
-                app.update(cx, |app, cx| {
-                    app.queues.current.first_due = due;
-                    cx.notify();
-                })
-                .ok();
+            pick(cx, label, queue.first_due == due, move |app| {
+                app.queues.current.first_due = due
             })
         };
-        let first_due = widgets::combo(
+        let first_due = fields::select(
             "queue_first_due",
             match queue.first_due {
                 FirstDue::AfterInterval => "after one interval",
@@ -1696,24 +1610,17 @@ impl LoaderApp {
                 first("after one interval", FirstDue::AfterInterval),
                 first("after the first queued task", FirstDue::AtStart),
             ],
+            true,
+            None,
         );
-        let at_end = {
-            let app = app.clone();
-            fields::checkbox(
-                "queue-routines-at-end",
-                "Run due routines before the queue ends",
-                queue.routines_at_end,
-                true,
-                move |on, cx| {
-                    app.update(cx, |app, cx| {
-                        app.queues.current.routines_at_end = on;
-                        cx.notify();
-                    })
-                    .ok();
-                },
-            )
-            .tooltip("When the last queued task ends, each routine that is due runs once before the queue finishes.")
-        };
+        let at_end = fields::checkbox(
+            "queue-routines-at-end",
+            "Run due routines before the queue ends",
+            queue.routines_at_end,
+            true,
+            on_change(cx, |app, on| app.queues.current.routines_at_end = on),
+        )
+        .tooltip("When the last queued task ends, each routine that is due runs once before the queue finishes.");
         section_view("Routine tasks")
             .child(widgets::weak(
                 "Routine tasks run between queued tasks. Whenever a task ends, each routine whose interval has passed since it last ended runs, in random order, before the next queued task.",
@@ -1737,14 +1644,12 @@ impl LoaderApp {
         section_view(title)
             .child(widgets::weak(hint))
             .children(scripts.into_iter().enumerate().map(|(i, script)| {
+                let entry = Entry::new(script.id.clone(), script.title.clone());
                 selectable(
                     ("queue-new-script", i),
                     script.title.clone(),
                     false,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.add_queue_entry(kind, &script);
-                        cx.notify();
-                    }),
+                    on_click(cx, move |app| app.add_queue_entry(kind, entry.clone())),
                 )
             }))
             .when(none, |this| {
@@ -1775,10 +1680,7 @@ impl LoaderApp {
                         ("queue-finish", pid as usize),
                         "Finish",
                         true,
-                        cx.listener(move |app, _: &ClickEvent, _, cx| {
-                            app.ask_queue_to_finish(pid);
-                            cx.notify();
-                        }),
+                        on_click(cx, move |app| app.ask_queue_to_finish(pid)),
                     )
                     .tooltip(widgets::tooltip(
                         "Lets the current script wrap up, then ends the queue.",
@@ -1789,10 +1691,7 @@ impl LoaderApp {
                         ("queue-stop", pid as usize),
                         "Stop",
                         true,
-                        cx.listener(move |app, _: &ClickEvent, _, cx| {
-                            app.stop_queue(pid);
-                            cx.notify();
-                        }),
+                        on_click(cx, move |app| app.stop_queue(pid)),
                     )
                     .tooltip(widgets::tooltip(
                         "Stops the current script now and ends the queue.",
@@ -1844,20 +1743,14 @@ impl LoaderApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let input = self.save_name_input(window, cx);
-        let app = cx.entity().downgrade();
         let choices = self
             .queues
             .saved
             .iter()
             .map(|saved| {
-                let (app, name) = (app.clone(), saved.name.clone());
-                widgets::Choice::new(saved.name.clone(), false, move |_, cx| {
-                    let name = name.clone();
-                    app.update(cx, |app, cx| {
-                        app.load_saved_queue(name);
-                        cx.notify();
-                    })
-                    .ok();
+                let name = saved.name.clone();
+                pick(cx, name.clone(), false, move |app| {
+                    app.load_saved_queue(name.clone())
                 })
             })
             .collect();
@@ -1869,48 +1762,38 @@ impl LoaderApp {
         row()
             .child(self.render_queue_start(pid, cx))
             .child(vertical_separator())
-            .child(widgets::combo(
+            .child(fields::select(
                 "saved_queues",
                 "Load a saved queue",
                 choices,
+                true,
+                None,
             ))
             .child(Input::new(&input).small().w(SAVE_NAME_WIDTH))
             .child(widgets::button(
                 "queue-save",
                 "Save",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.save_queue();
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.save_queue()),
             ))
             .when(saved, |this| {
                 this.child(widgets::button(
                     "queue-delete-saved",
                     "Delete saved",
                     true,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.delete_saved_queue();
-                        cx.notify();
-                    }),
+                    on_click(cx, |app| app.delete_saved_queue()),
                 ))
             })
     }
 
     fn render_queue_options(&self, cx: &mut Context<Self>) -> Div {
         let queue = &self.queues.current;
-        let app = cx.entity().downgrade();
         let set = |label: &'static str, selected: bool, apply: fn(&mut queue::Queue)| {
-            let app = app.clone();
-            widgets::Choice::new(label, selected, move |_, cx| {
-                app.update(cx, |app, cx| {
-                    apply(&mut app.queues.current);
-                    cx.notify();
-                })
-                .ok();
+            pick(cx, label, selected, move |app| {
+                apply(&mut app.queues.current)
             })
         };
-        let when_finished = widgets::combo(
+        let when_finished = fields::select(
             "queue_when_finished",
             match queue.when_finished {
                 WhenFinished::LogOut => "log out",
@@ -1928,8 +1811,10 @@ impl LoaderApp {
                     |q| q.when_finished = WhenFinished::StayLoggedIn,
                 ),
             ],
+            true,
+            None,
         );
-        let on_change = widgets::combo(
+        let on_change = fields::select(
             "queue_on_change",
             match queue.on_change {
                 OnChange::Stop => "stop the queue",
@@ -1943,6 +1828,8 @@ impl LoaderApp {
                     q.on_change = OnChange::Skip
                 }),
             ],
+            true,
+            None,
         );
         let options = row()
             .child("When finished:")
@@ -1981,10 +1868,7 @@ impl LoaderApp {
             "queue-start",
             "Start queue",
             problem.is_none(),
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                app.check_queue(pid);
-                cx.notify();
-            }),
+            on_click(cx, move |app| app.check_queue(pid)),
         )
         .when_some(problem, |this, why| this.tooltip(widgets::tooltip(why)))
     }
@@ -2001,9 +1885,11 @@ impl LoaderApp {
         };
         let value = *bound.of(entry);
         let label = bound.label();
-        let toggle = edit_entry(cx, slot, move |entry| {
-            let value = bound.of(entry);
-            *value = if value.is_some() { None } else { Some(60) };
+        let toggle = on_change(cx, move |app, _: bool| {
+            if let Some(entry) = app.queues.current.entry_mut(slot) {
+                let value = bound.of(entry);
+                *value = if value.is_some() { None } else { Some(60) };
+            }
         });
         let field = self
             .queue_page
@@ -2024,7 +1910,7 @@ impl LoaderApp {
                 label,
                 value.is_some(),
                 true,
-                move |_, cx| toggle(cx),
+                toggle,
             ))
             .children(input)
     }
@@ -2062,15 +1948,18 @@ impl LoaderApp {
             .and_then(|g| goals.iter().find(|goal| goal.id == g.counter))
             .map_or("none".to_owned(), |g| g.label.clone());
         let target = entry.goal.as_ref().map(|g| g.target);
-        let mut pick = |label: String, selected: bool, counter: Option<String>| {
-            let change = edit_entry(cx, slot, move |entry| pick_goal(entry, counter.clone()));
-            widgets::Choice::new(label, selected, move |_, cx| change(cx))
+        let choice = |label: String, selected: bool, counter: Option<String>| {
+            pick(cx, label, selected, move |app| {
+                if let Some(entry) = app.queues.current.entry_mut(slot) {
+                    pick_goal(entry, counter.clone());
+                }
+            })
         };
-        let choices = std::iter::once(pick("none".into(), target.is_none(), None))
+        let choices = std::iter::once(choice("none".into(), target.is_none(), None))
             .chain(
                 goals
                     .iter()
-                    .map(|goal| pick(goal.label.clone(), false, Some(goal.id.clone()))),
+                    .map(|goal| choice(goal.label.clone(), false, Some(goal.id.clone()))),
             )
             .collect();
         let goal_input = target.and_then(|target| {
@@ -2080,10 +1969,12 @@ impl LoaderApp {
         });
         let goal = row()
             .child("Goal:")
-            .child(widgets::combo(
+            .child(fields::select(
                 ("queue_goal", slot_key(slot)),
                 current,
                 choices,
+                true,
+                None,
             ))
             .children(goal_input)
             .when(goals.is_empty(), |this| {
@@ -2113,10 +2004,7 @@ impl LoaderApp {
                 (label, slot_key(slot)),
                 label,
                 enabled,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.act_on_entry(slot, what);
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.act_on_entry(slot, what)),
             )
         };
         Some(
@@ -2224,19 +2112,13 @@ impl LoaderApp {
                 "queue-prompt-start",
                 "Start",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.answer_queue_prompt(true);
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.answer_queue_prompt(true)),
             ))
             .child(widgets::button(
                 "queue-prompt-cancel",
                 "Cancel",
                 true,
-                cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.answer_queue_prompt(false);
-                    cx.notify();
-                }),
+                on_click(cx, |app| app.answer_queue_prompt(false)),
             ));
         let body = div()
             .flex()
@@ -2271,7 +2153,13 @@ impl LoaderApp {
             .child(widgets::weak("If a script's price or settings change, or a community script gets a new revision, the queue follows the option you picked."))
             .child(div().w_full().child(widgets::separator()))
             .child(buttons);
-        Some(overlay("queue-prompt", "Start the queue?", body, window))
+        Some(overlay(
+            "queue-prompt",
+            "Start the queue?",
+            PROMPT_WIDTH,
+            body,
+            window,
+        ))
     }
 
     fn render_paste_prompt(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2289,10 +2177,7 @@ impl LoaderApp {
                 id,
                 label,
                 true,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.answer_paste(replace);
-                    cx.notify();
-                }),
+                on_click(cx, move |app| app.answer_paste(replace)),
             )
         };
         let body = div()
@@ -2324,44 +2209,11 @@ impl LoaderApp {
         Some(overlay(
             "queue-paste-prompt",
             "Paste the queue code?",
+            PROMPT_WIDTH,
             body,
             window,
         ))
     }
-}
-
-fn overlay(id: &'static str, title: &'static str, body: Div, window: &Window) -> AnyElement {
-    let width = PROMPT_WIDTH
-        .min(window.viewport_size().width - px(32.0))
-        .max(px(0.0));
-    div()
-        .id(id)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0))
-        .occlude()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .max_w(width)
-                .bg(theme::BG_FLOAT)
-                .border_1()
-                .border_color(theme::BORDER)
-                .child(
-                    div()
-                        .px(px(8.0))
-                        .py(theme::LINE_GAP)
-                        .text_size(theme::heading())
-                        .child(title),
-                )
-                .child(divider())
-                .child(body),
-        )
-        .into_any_element()
 }
 
 #[cfg(test)]
@@ -2562,8 +2414,8 @@ mod tests {
         .unwrap()
     }
 
-    fn check(script: StoreScript, manifest: Value, price: i64) -> Check {
-        Check {
+    fn inspected(script: StoreScript, manifest: Value) -> Inspected {
+        Inspected {
             me: serde_json::from_value(serde_json::json!({
                 "username": "u", "microcredits": 1_000_000, "min_balance_minutes": 10, "api_version": 3
             }))
@@ -2573,9 +2425,21 @@ mod tests {
                 "s1".to_owned(),
                 Ok(ScriptManifest { revision: 4, manifest }),
             )]),
+        }
+    }
+
+    fn check(script: StoreScript, manifest: Value, price: i64) -> Check {
+        Check {
+            inspected: Box::new(inspected(script, manifest)),
             quotes: HashMap::from([(
                 "s1".to_owned(),
-                Ok(crate::api::models::Quote { price, rank: 0, fee: 0, required: 0, injector: Some(crate::update::VERSION.into()) }),
+                Ok(crate::api::models::Quote {
+                    price,
+                    rank: 0,
+                    fee: 0,
+                    required: 0,
+                    injector: Some(crate::update::VERSION.into()),
+                }),
             )]),
             injectors: HashMap::new(),
             proxy_lost: Vec::new(),
@@ -2647,17 +2511,8 @@ mod tests {
         assert_eq!(moved(2, 2, 0), 0);
     }
 
-    fn inspected() -> Inspected {
-        Inspected {
-            scripts: vec![script(true, false)],
-            manifests: HashMap::from([(
-                "s1".to_owned(),
-                Ok(ScriptManifest {
-                    revision: 4,
-                    manifest: fake_manifest_value(),
-                }),
-            )]),
-        }
+    fn pasted() -> Inspected {
+        inspected(script(true, false), fake_manifest_value())
     }
 
     #[test]
@@ -2674,7 +2529,7 @@ mod tests {
             counter: "deaths".into(),
             target: 3.0,
         });
-        let warnings = fit_entry(&mut entry, true, &inspected());
+        let warnings = fit_entry(&mut entry, true, &pasted());
         assert_eq!(entry.title, "Bosses");
         assert_eq!(entry.settings["boss"], "Giant mole");
         assert_eq!(entry.settings["eat_at"], 50);
@@ -2689,10 +2544,10 @@ mod tests {
     #[test]
     fn a_pasted_structure_takes_the_defaults_without_warnings() {
         let mut entry = Entry::new("s1".into(), "Bosses".into());
-        assert!(fit_entry(&mut entry, false, &inspected()).is_empty());
+        assert!(fit_entry(&mut entry, false, &pasted()).is_empty());
         assert_eq!(entry.settings["eat_at"], 45);
         let mut missing = Entry::new("s2".into(), "Gone".into());
-        let warnings = fit_entry(&mut missing, false, &inspected());
+        let warnings = fit_entry(&mut missing, false, &pasted());
         assert!(warnings[0].contains("isn't available"));
     }
 
@@ -2700,7 +2555,7 @@ mod tests {
     fn a_script_gone_from_the_list_is_refused() {
         let manifest = serde_json::json!({ "queueable": true });
         let mut check = check(script(true, false), manifest.clone(), 0);
-        check.scripts.clear();
+        check.inspected.scripts.clear();
         assert!(
             check
                 .ready(&entry(&manifest), &Default::default())

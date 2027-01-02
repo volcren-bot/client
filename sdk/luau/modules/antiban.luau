@@ -623,46 +623,10 @@ function Antiban.do_walking_antiban(): boolean
 	return exclusive(Antiban.do_walk_task)
 end
 
-function Antiban.time_until_break(task: Break): string
+function Antiban.time_until_break(task: Break | Sleep): string
 	return format_ms(math.max(0, task.next - running_ms()))
 end
 
-function Antiban.time_until_sleep(task: Sleep): string
-	return format_ms(math.max(0, task.next - running_ms()))
-end
-
-function Antiban.simulate_breaks(botting_days: number?)
-	local days = botting_days or 1000
-	Antiban.sync_config()
-	assert(#Antiban.breaks > 0, "turn breaks on and add one in the Breaks tab before simulating breaks")
-	local copies: { Break } = {}
-	for i, b in Antiban.breaks do
-		copies[i] = table.clone(b)
-	end
-
-	local active, inactive, prev = 0, 0, 0
-	while active + inactive < days * Antiban.DAY do
-		local task = copies[1]
-		for _, b in copies do
-			if b.next < task.next then
-				task = b
-			end
-		end
-
-		local length = math.abs(Random.gauss(task.length, task.length * task.std_var))
-		active += task.next - prev
-		inactive += length
-
-		for _, b in copies do
-			b.next += length
-		end
-
-		prev = task.next
-		task.next += around(task.interval, task.std_var)
-	end
-
-	active /= days
-	Log.log("Antiban", `Running for {format_ms(active)} per day, on average.`)
-end
+Antiban.time_until_sleep = Antiban.time_until_break
 
 return Antiban

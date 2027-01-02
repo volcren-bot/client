@@ -118,15 +118,10 @@ pub struct LocalPlayer {
     pub players: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Skills {
-    pub levels: u32,
-    pub real_levels: u32,
-    pub xp: u32,
-    pub count: u32,
-}
-
-use ipc::state::array;
+use ipc::state::{
+    array, ChatLayout, ProjectileLayout, ProjectionLayout, SkillsLayout, SpotAnimLayout,
+    WorldSelectLayout,
+};
 
 pub mod hash_table {
     pub const BUCKETS: usize = 0x8;
@@ -1046,7 +1041,7 @@ fn client_array_getter(instrs: &[Instruction], client: u32) -> Option<u32> {
     None
 }
 
-pub fn find_skills(pe: &Pe, client: u32) -> Result<Skills, ScanError> {
+pub fn find_skills(pe: &Pe, client: u32) -> Result<SkillsLayout, ScanError> {
     let array = |name: &str| -> Result<u32, ScanError> {
         let getter = lua_binding(pe, name)?;
         client_array_getter(&decode_at(pe, getter, 12), client).ok_or(ScanError::NotFound)
@@ -1063,7 +1058,7 @@ pub fn find_skills(pe: &Pe, client: u32) -> Result<Skills, ScanError> {
     if !evenly_spaced {
         return Err(ScanError::NotFound);
     }
-    Ok(Skills {
+    Ok(SkillsLayout {
         levels,
         real_levels,
         xp,
@@ -1595,7 +1590,6 @@ pub fn find_interfaces(pe: &Pe) -> Result<Interfaces, ScanError> {
 mod tests {
     use super::menu::{MenuClick, Selection};
     use super::projection::Projection;
-    use super::spot_anims::SpotAnims;
     use super::values::{
         ActorLists, ActorNames, AppearanceDecoder, ItemContainers, RunEnergy, Varcs,
     };
@@ -1938,7 +1932,7 @@ mod tests {
         println!("{chat:x?}");
         assert_eq!(
             chat,
-            Ok(chat::Chat {
+            Ok(ChatLayout {
                 messages: 0x15a78d0,
                 cycle: 0xeaff2c,
                 message_cycle: 0x8,
@@ -1947,7 +1941,8 @@ mod tests {
                 sender: 0x70,
                 text: 0xa0,
                 time_utc: 0x28,
-                time_local: 0x10
+                time_local: 0x10,
+                reserved: 0
             })
         );
         let projectiles = find_projectiles(&pe).expect("projectiles not found");
@@ -1980,7 +1975,7 @@ mod tests {
         println!("{spot_anims:x?}");
         assert_eq!(
             spot_anims,
-            SpotAnims {
+            SpotAnimLayout {
                 list: 0x160,
                 cycle: 0xeaff2c,
                 start_cycle: 0x260,
@@ -2048,7 +2043,14 @@ mod tests {
         println!("{local:x?}");
         assert_eq!(
             local,
-            local_projection::LocalProjection {
+            ProjectionLayout {
+                top_world_view: projection.top_world_view,
+                plane: projection.plane,
+                scene: scene.scene,
+                size_x: scene.size_x,
+                size_y: scene.size_y,
+                tiles: scene.tiles,
+                ground_decoration: scene.ground_decoration,
                 zoom: 0x4878,
                 view_holder: 0x1b0,
                 view: 0x8,

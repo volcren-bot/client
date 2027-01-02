@@ -2,20 +2,17 @@ use std::{
     cell::Cell,
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::OnceLock,
 };
 
 use ipc::{
     read::Memory,
     script_runs::{
         arg_kind, phase, script_runs_memory_name, script_wake_event_name, Log, Run, ARG_COUNT,
-        LOG_SIZE,
     },
 };
-use retour::GenericDetour;
 
 use super::{
-    detour,
+    detour::Hook,
     log::{wake, SharedLog, Tick},
     offsets::{ScriptRuns, ARG_KIND, ARG_SIZE, KIND_INT},
     own::OwnMemory,
@@ -26,7 +23,7 @@ const MAX_ARGS: i32 = 4096;
 
 type RunScript = unsafe extern "system" fn(*mut c_void, *mut c_void, i32, i32);
 
-static RUN: OnceLock<(GenericDetour<RunScript>, ScriptRuns)> = OnceLock::new();
+static RUN: Hook<RunScript, ScriptRuns> = Hook::new("Script runner");
 
 static TICK: Tick = Tick::new();
 
@@ -67,27 +64,31 @@ impl Event {
 
 fn read_event(event: u64, rule: &ScriptRuns) -> Option<Event> {
     let memory = OwnMemory;
-    let event_type = memory.i32(event + rule.event_type as u64)?;
-    let count = memory.i32(event + rule.arg_count as u64)?;
+    let [event_type, count, args] =
+        [rule.event_type, rule.arg_count, rule.args].map(|offset| offset as usize);
+    let mut block = [0; EVENT_SIZE];
+    let block = block.get_mut(..(event_type + 4).max(count + 4).max(args + 8))?;
+    if !memory.read(event, block) {
+        return None;
+    }
+    let event_type = i32_at(block, event_type);
+    let count = i32_at(block, count);
+    let args = u64::from_le_bytes(block[args..args + 8].try_into().unwrap());
     if !(0..=MAX_ARGS).contains(&count) {
         return None;
     }
-    let args = memory.u64(event + rule.args as u64)?;
+    let mut variants = [[0; ARG_SIZE as usize]; ARG_COUNT];
+    let variants = &mut variants[..ARG_COUNT.min(count as usize)];
     let mut read = [(arg_kind::OTHER, 0); ARG_COUNT];
     let mut kept = 0;
-    if args != 0 {
-        for (i, slot) in read.iter_mut().enumerate().take(count as usize) {
-            let at = args + i as u64 * ARG_SIZE as u64;
-            let mut kind = [0u8];
-            if !memory.read(at + ARG_KIND as u64, &mut kind) {
-                break;
-            }
-            *slot = match kind[0] {
-                KIND_INT => (arg_kind::INT, memory.i32(at)?),
+    if args != 0 && count > 0 && memory.read(args, variants.as_flattened_mut()) {
+        kept = variants.len();
+        for (slot, arg) in read.iter_mut().zip(variants) {
+            *slot = match arg[ARG_KIND as usize] {
+                KIND_INT => (arg_kind::INT, i32_at(arg, 0)),
                 2 => (arg_kind::STRING, 0),
                 _ => (arg_kind::OTHER, 0),
             };
-            kept = i + 1;
         }
     }
     Some(Event {
@@ -96,6 +97,10 @@ fn read_event(event: u64, rule: &ScriptRuns) -> Option<Event> {
         args: read,
         kept,
     })
+}
+
+fn i32_at(block: &[u8], at: usize) -> i32 {
+    i32::from_le_bytes(block[at..at + 4].try_into().unwrap())
 }
 
 unsafe extern "system" fn run(
@@ -146,20 +151,21 @@ unsafe extern "system" fn run(
     }
 }
 
+const EVENT_SIZE: usize = 0x100;
 const EVENT_CYCLE: usize = 0x88;
 const EVENT_TEXT_ROOM: usize = 0x87;
 const EMPTY_TEXT_ROOM: u8 = 0x17;
 const ORDINARY_SCRIPT: i32 = 76;
 
 struct Started {
-    event: [u64; 32],
+    event: [u64; EVENT_SIZE / 8],
     args: [u64; ARG_SIZE as usize / 8],
 }
 
 impl Started {
     fn new(rule: &ScriptRuns, id: i32, cycle: i32) -> Box<Self> {
         let mut started = Box::new(Self {
-            event: [0; 32],
+            event: [0; EVENT_SIZE / 8],
             args: [0; ARG_SIZE as usize / 8],
         });
         started.args[0] = id as u32 as u64;
@@ -183,27 +189,63 @@ impl Started {
 }
 
 pub unsafe fn hook(module_base: u64, rule: ScriptRuns, tick: Option<(u32, u32)>) {
-    if RUN.get().is_some()
-        || !LOG.open(script_runs_memory_name, LOG_SIZE, "script", |log| {
-            log.init()
-        })
-    {
+    if RUN.get().is_some() || !LOG.open(script_runs_memory_name, "script", |log| log.init()) {
         return;
     }
     TICK.set(module_base, tick);
-    let Some(created) =
-        detour::create::<RunScript>(module_base + rule.function as u64, run, "script runner")
-    else {
-        return;
-    };
-    let (hooked, _) = RUN.get_or_init(|| (created, rule));
-    detour::enable(hooked, "script hook", "Script log hooked");
+    RUN.install(module_base + rule.function as u64, run, rule);
 }
 
 pub unsafe fn unhook() {
-    detour::disable(
-        RUN.get().map(|(detour, _)| detour),
-        "script hook",
-        Some("Script log unhooked"),
-    );
+    RUN.disable();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RULE: ScriptRuns = ScriptRuns {
+        function: 0,
+        event_type: 0x8c,
+        arg_count: 8,
+        args: 0x10,
+    };
+
+    fn with_args(count: i32, args: &[[u64; 5]]) -> Option<Event> {
+        let mut started = Started::new(&RULE, 0, 0);
+        started.event[1] = count as u32 as u64;
+        started.event[2] = args.as_ptr() as u64;
+        read_event(started.event() as u64, &RULE)
+    }
+
+    #[test]
+    fn a_started_script_reads_back() {
+        let mut started = Started::new(&RULE, 6697, 5);
+        let event = read_event(started.event() as u64, &RULE).unwrap();
+        assert_eq!((event.event_type, event.arg_count), (ORDINARY_SCRIPT, 1));
+        assert_eq!(event.args(), [(arg_kind::INT, 6697)]);
+    }
+
+    #[test]
+    fn arguments_keep_their_kinds_and_only_the_first_are_read() {
+        let arg = |value: i32, kind: u64| [value as u32 as u64, 0, 0, 0, kind];
+        let args: Vec<_> = (0..20).map(|i| arg(-i, (i % 3) as u64)).collect();
+        let event = with_args(20, &args).unwrap();
+        assert_eq!((event.arg_count, event.kept), (20, ARG_COUNT));
+        assert_eq!(
+            event.args()[..3],
+            [
+                (arg_kind::OTHER, 0),
+                (arg_kind::INT, -1),
+                (arg_kind::STRING, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_count_out_of_range_is_refused_and_no_arguments_are_fine() {
+        assert!(with_args(-1, &[]).is_none());
+        assert!(with_args(MAX_ARGS + 1, &[]).is_none());
+        assert!(with_args(0, &[]).unwrap().args().is_empty());
+    }
 }

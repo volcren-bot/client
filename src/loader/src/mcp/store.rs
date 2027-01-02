@@ -11,7 +11,7 @@ use crate::api::{
     models::{API_VERSION, Me, Quote, credits_label, fee_per_hour},
 };
 use crate::approval::{self, Answer, Ask, Reply};
-use crate::form::{Form, Outcome};
+use crate::form::Form;
 use crate::layouts::{self, Kind, Known, Layouts};
 use crate::script::Launch;
 use crate::session;
@@ -91,10 +91,21 @@ fn saved_layouts() -> Layouts {
 
 fn details(api: &Api, id: &str) -> Result<Value, String> {
     let script = find(api, id)?;
-    let manifest = manifest(api, &script)?;
-    let me = api.me().map_err(|e| e.to_string())?;
-    let quote = api.quote(&script.id).map_err(|e| e.to_string())?;
-    let about = api.content(&script.id).map_err(|e| e.to_string())?.content;
+    let (manifest, me, quote, about) = std::thread::scope(|scope| {
+        let manifest = scope.spawn(|| manifest(api, &script));
+        let me = scope.spawn(|| api.me());
+        let quote = scope.spawn(|| api.quote(&script.id));
+        let about = api.content(&script.id);
+        (
+            session::joined(manifest),
+            session::joined(me),
+            session::joined(quote),
+            about,
+        )
+    });
+    let (manifest, me) = (manifest?, me.map_err(|e| e.to_string())?);
+    let quote = quote.map_err(|e| e.to_string())?;
+    let about = about.map_err(|e| e.to_string())?.content;
     let mut out = json!({
         "id": script.id,
         "title": script.title,
@@ -140,9 +151,7 @@ fn values(
         } else {
             describe(&required)?
         };
-        let Outcome::Submitted(values) = form.submitted(layouts, &known) else {
-            return Err("The script's settings couldn't be filled in.".into());
-        };
+        let values = form.submitted(layouts, &known);
         refused.extend(
             given
                 .iter()
